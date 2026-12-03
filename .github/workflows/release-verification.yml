@@ -88,6 +88,11 @@ jobs:
           fi
           echo 'eligible=true' >> "$GITHUB_OUTPUT"
 
+      - name: Verify read-only browser guard using only localhost
+        if: steps.current.outputs.eligible == 'true'
+        working-directory: frontend
+        run: node --test scripts/release-read-only.browser.test.mjs
+
       - name: Resolve exact service identities with Git equivalence proof
         id: targets
         if: steps.current.outputs.eligible == 'true'

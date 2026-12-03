@@ -18,6 +18,7 @@ test-results/
 .playwright-mcp/
 /tract-cmhc-starts.png
 out/
+output/
 dist/
 build/
 .DS_Store

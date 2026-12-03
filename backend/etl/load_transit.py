@@ -427,6 +427,9 @@ def main() -> None:
     agencies_with_data: list[str] = []
     for agency in GTFS_FEEDS:
         zip_path = GTFS_CACHE_DIR / f"{agency}.zip"
+        if agency not in failed_agencies and zip_path.is_file():
+            from etl.transit_calendar import validate_route_identity_periods
+            validate_route_identity_periods(zip_path)
         stops = {} if agency in failed_agencies else parse_gtfs_stop_routes(zip_path)
         print(f"  {agency}: {len(stops)} stops")
         all_feeds[agency] = stops

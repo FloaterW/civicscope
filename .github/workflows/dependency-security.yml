@@ -6,7 +6,8 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: '41 9 * * 1'
+    # New advisories can appear between weekly dependency-update PRs.
+    - cron: '41 9 * * *'
   workflow_dispatch:
 
 permissions:

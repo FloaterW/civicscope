@@ -53,6 +53,12 @@ const defaultComparisonNouns: Record<GeographyLevel, string> = {
   census_tract: "the most populous census tracts"
 };
 
+function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [number, number] {
+  // Bar length must represent distance from zero, even for negative-only data.
+  // A cohort of reported zeros still needs a non-degenerate numeric scale.
+  return [Math.min(0, minimum), minimum === 0 && maximum === 0 ? 1 : Math.max(0, maximum)];
+}
+
 export function ComparisonPanel({ comparison, metric, geographyLevel, loading, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
   // Let Recharts manage pointer and keyboard activation. Only override it when
   // dismissing a tooltip; Recharts 3 no longer sends keyboard input to onMouseMove.
@@ -305,6 +311,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
                   tickMargin={16}
                 />
                 <YAxis
+                  domain={zeroInclusiveDomain}
                   tick={{ fontSize: 12, fill: "var(--chart-label)" }}
                   tickFormatter={(value: number) => formatAxisMetric(metric, value)}
                   tickLine={false}

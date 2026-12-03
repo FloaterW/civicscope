@@ -27,7 +27,12 @@ export default defineConfig({
     {
       name: "firefox-smoke",
       testMatch: /cross-browser\.spec\.ts/,
-      use: { ...devices["Desktop Firefox"] }
+      use: {
+        ...devices["Desktop Firefox"],
+        // Headless Firefox in our Linux CI environment cannot create WebGL2.
+        // Xvfb enables real map hit testing with its software renderer.
+        headless: !(process.env.CI && process.platform === "linux")
+      }
     },
     {
       name: "webkit-smoke",

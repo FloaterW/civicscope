@@ -23,12 +23,12 @@
 | `year` | Metric vintage. |
 | `median_income` | Median household income in dollars. |
 | `median_rent` | Median monthly gross rent in dollars. |
-| `population` | Current population estimate. |
-| `previous_population` | Prior comparison population estimate. |
+| `population` | Official 2021 Census population count. |
+| `previous_population` | Official 2016 population count reported for comparison in the 2021 Census Profile. |
 | `renter_households` | Renter household count used as a weight. |
 | `rent_burden_pct` | Percent of tenant households spending 30 percent or more of income on shelter costs. Stored as the **official** Statistics Canada 2021 Census Profile value, or **null** when Statistics Canada suppressed it. No estimate is ever persisted to the database. When the official value is missing the API returns a clearly-labeled **estimate** derived from rent and income (see Field-level provenance). |
 | `affordability_index` | Derived score where 100 equals the 30 percent rent-to-income threshold; higher is more affordable. Computed from median rent and income, not a published Statistics Canada value. |
-| `dwellings_*`, `owner_households` | Dwelling-type and tenure counts. **Populated for municipalities only.** Statistics Canada does not publish these at tract level in the packaged DF_CT extract, so they are null for census tracts and the tract Housing Stock section is hidden. |
+| `dwellings_*`, `owner_households`, `tenure_renter_households` | Official dwelling-type and tenure counts for both municipalities and census tracts, subject to Census rounding and suppression. `tenure_renter_households` uses the same tenure universe as `owner_households`; it is distinct from the renter count used for shelter-cost measures. Missing values remain null. |
 
 ## Field-level provenance (`data_quality`)
 
@@ -62,7 +62,7 @@ Municipal geometries in the seed data come from Statistics Canada 2021 cartograp
 
 Packaged seed metrics use official Statistics Canada 2021 Census Profile values for the selected GTA municipalities. Refresh them with `backend/etl/load_census.py --update-seed`, or refresh the database directly with `backend/etl/load_census.py --official-gta`.
 
-Census tract geometries in the seed data come from Statistics Canada 2021 cartographic census tract boundaries. `backend/etl/load_tracts.py` filters candidate tract features to the current GTA municipalities by tract representative point and assigns them to parent municipalities. Tract Census Profile metrics in the packaged seed are official 2021 Statistics Canada values from the normalized DF_CT extract, stored canonically in `backend/app/data/statcan_ct_metrics.csv` (1,334 rows). Source-suppressed values are preserved as null — the seed bakes in **no** estimates. The exact gaps in the canonical CSV are: `rent_burden_pct` 38, `median_rent` 18, `median_income` 6, `renter_households` 8, `previous_population` 2, `population` 1.
+Census tract geometries in the seed data come from Statistics Canada 2021 cartographic census tract boundaries. `backend/etl/load_tracts.py` filters candidate tract features to the current GTA municipalities by tract representative point and assigns them to parent municipalities. Tract Census Profile metrics in the packaged seed are official 2021 Statistics Canada values from the normalized DF_CT extract, stored canonically in `backend/app/data/statcan_ct_metrics.csv` (1,334 rows). Source-suppressed values are preserved as null — the seed bakes in **no** estimates. Checked against the packaged CSV on December 3, 2026, the missing-cell counts are: `rent_burden_pct` 8, `median_rent` 18, `median_income` 6, `renter_households` 5, and zero gaps for either population field. Each dwelling-type field has two gaps; `owner_households` and `tenure_renter_households` each have five. This documents the existing artifact; it does not advance its source-verification date.
 
 Refresh the packaged seed's tract metrics from the canonical CSV (null-preserving, no estimation) with `python backend/etl/load_tract_census.py --from-csv app/data/statcan_ct_metrics.csv`, or re-fetch the CSV from Statistics Canada with `--generate-csv`. On startup the API compares the database against the packaged seed and automatically re-seeds if a stale volume holds superseded values, so official data loads without manually deleting Docker volumes. `FORCE_RESEED=true` forces a rebuild.
 
@@ -81,3 +81,13 @@ coverage status, included and missing agencies, build timestamp, feed timestamps
 known, and SHA-256 checksums for the route and score artifacts. The current snapshot is
 partial: TTC, MiWay, GO Transit, and Durham Region Transit are included; Brampton Transit
 is explicitly missing. Transit fields are `derived`, not agency-published measures.
+
+Refresh candidates retain the exact GTFS ZIP inputs and identify the all-tract
+normalization as `routes-within-800m-all-tracts-v2`. This method counts all feed
+trips, without selecting an operating date. A semantic validation gate now holds
+distinct route IDs that share the same operator, short name, long name and mode
+but operate in nonoverlapping date ranges. It evaluates both regular service and
+calendar exceptions; weekday/weekend variants with overlapping date ranges are
+allowed. The gate neither merges route names nor changes the published snapshot.
+See [the December 3 candidate review](source-refresh-review-2026-12-03.md) for the
+GO Transit schedule-version problem and the remaining service-window decision.

@@ -23,6 +23,12 @@ npm run smoke:release -- --check
 Linux runners may need `npx playwright install --with-deps chromium`. Browser
 installation is a setup action; the verification command itself installs nothing.
 The unit tests and `--check` are offline and do not contact production.
+After installing Chromium, run `node --test scripts/release-read-only.browser.test.mjs`
+for the maintained localhost-only navigation/unload write regression. Its eight
+lifecycle scenarios use fresh browser contexts and a disposable local HTTP server.
+An additional real-browser pacing regression verifies that cancelled hydration
+requests cannot exhaust the archive's unchanged 15-second application timeout. CI runs
+it in the dashboard browser job and before deployed-release production probes.
 
 ## Run against an exact release
 
@@ -74,6 +80,12 @@ explicitly justified navigation cancellations and external map limitations.
 Unexplained application/network errors fail the run, including errors observed
 during browser cleanup.
 
+Before hard navigation or reload, the harness waits for the current geography's
+summary and comparison responses. Cancelled queued requests do not consume a
+network-start slot; they are retained separately as `skippedApiRequests`. Actual
+API starts retain the configured spacing, and attempted telemetry writes and
+unexplained request failures still fail verification.
+
 Direct API and browser API starts share a pacing queue: public checks are at
 least 3,500ms apart. Lower pacing is allowed only when both origins are loopback.
 It uses anonymous reads, blocks application mutation requests, and does not
@@ -86,8 +98,34 @@ GET requests for `/_vercel/insights/script.js` and
 `/_vercel/speed-insights/script.js` receive an empty script. Each exclusion is
 recorded in `excludedTelemetryScripts`. This avoids generating test analytics
 writes and means telemetry delivery itself is outside the verification scope.
-All POST requests, including `/api/client-errors`, are still blocked and fail the
-run. All application data responses come from the real verified services.
+All attempted writes, including `/api/client-errors`, remain failures. A test-only
+init script rejects non-read fetch methods and `sendBeacon` before invoking their
+native browser implementations. Fetch inputs are normalized once with the native
+Request constructor, preserving GET/HEAD/OPTIONS URLs, options, abort signals and
+real responses while preventing a changing method getter from bypassing the guard.
+The existing browser route blocker stays
+in place as a second layer. Chromium can otherwise send pagehide/unload keepalive
+requests without invoking Playwright routes, request events or CDP URL blocking.
+
+The guard synchronously records only a normalized method, transport, endpoint
+class and timestamp in a random per-run localStorage journal inside the fresh test
+context. It parses request origin/path only to classify the endpoint and never
+retains URLs, payloads, queries, credentials or unrelated browser storage.
+Each origin is bounded to 64 attempts; overflow,
+missing/corrupt records, unavailable storage or a replaced guard fails the run.
+A persistent marker prevents a recording failure from being silently reset by the
+next document. Owned pages are closed first, then `context.storageState()` is read
+only in memory to recover the journal before closing the context/browser. The full
+storage state and cookies are never written to artifacts. Exposed bindings alone
+are insufficient because their unload messages can also disappear.
+
+The recovered attempts enter the same strict `blockedWrites` error gate; client
+error reports are not exempted merely because navigation occurred. This protects
+against accidental writes from this trusted dashboard, not arbitrary hostile
+JavaScript. The pre-native guard covers document fetch/beacon calls; service
+workers are disabled, and other requests retain browser route checks. It is not a
+general network sandbox for arbitrary worker or browser-native channels. All
+application data responses still come from the real verified services.
 
 `results.json` includes expected/observed release identities, check outcomes,
 request timing, error classifications and screenshot names. Screenshots and

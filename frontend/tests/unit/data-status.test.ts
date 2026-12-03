@@ -8,6 +8,7 @@ describe("source-check disclosure", () => {
     const html = renderToStaticMarkup(createElement(DataStatus));
     expect(html).toContain("CMHC checks cover municipality and tract files");
     expect(html).toContain("not the separately maintained survey-zone snapshot");
-    expect(html).toContain("Update status is currently unavailable");
+    expect(html).toContain("Loading update status…");
+    expect(html).not.toContain("Update status is currently unavailable");
   });
 });
