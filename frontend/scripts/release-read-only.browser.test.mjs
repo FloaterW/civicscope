@@ -151,7 +151,10 @@ test('cancelled hydration requests do not exhaust the real 15s archive timeout',
     assert.deepEqual(skips.map(item => item.path), ['/api/old-summary', '/api/old-compare']);
     assert.deepEqual(received.filter(item => item.path.startsWith('/api/')).map(item => item.path),
       ['/api/map', '/api/summary', '/api/compare', '/api/archive']);
-    for (let index = 1; index < starts.length; index += 1) assert(starts[index].ms - starts[index - 1].ms >= 3500);
+    for (let index = 1; index < starts.length; index += 1) {
+      const spacing = starts[index].ms - starts[index - 1].ms;
+      assert(spacing >= 3500, `Actual request starts were only ${spacing}ms apart`);
+    }
     assert.equal(received.filter(item => item.method !== 'GET').length, 0);
   } finally {
     await context?.close();

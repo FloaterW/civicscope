@@ -73,6 +73,36 @@ test('pacing errors remain visible without poisoning subsequent queued work', as
   assert.deepEqual(starts.map(item => item.id), ['next']);
 });
 
+test('pacing rechecks its deadline after early timer wakeups', async () => {
+  let clock = 10000;
+  const starts = [], waits = [];
+  const pacer = createRequestPacer({ intervalMs: 3500, now: () => clock,
+    wait: async ms => { waits.push(ms); clock += ms > 1 ? ms - 1 : ms; },
+    onStart: item => starts.push(item) });
+  await pacer.schedule({ id: 'first' });
+  await pacer.schedule({ id: 'second' });
+  await pacer.schedule({ id: 'third' });
+  assert.deepEqual(starts.map(item => item.ms), [10000, 13500, 17000]);
+  assert.deepEqual(waits, [3500, 1, 3500, 1]);
+});
+
+test('cancellation during a corrective timer wait preserves the last actual start', async () => {
+  let clock = 10000, active = true;
+  const starts = [], skips = [], waits = [];
+  const pacer = createRequestPacer({ intervalMs: 3500, now: () => clock,
+    wait: async ms => {
+      waits.push(ms);
+      if (ms > 1) clock += ms - 1;
+      else if (ms > 0) { clock += ms; active = false; }
+    }, onStart: item => starts.push(item), onSkip: item => skips.push(item) });
+  await pacer.schedule({ id: 'first' });
+  assert.equal(await pacer.schedule({ id: 'cancelled' }, () => active), false);
+  await pacer.schedule({ id: 'replacement' });
+  assert.deepEqual(starts.map(item => [item.id, item.ms]), [['first', 10000], ['replacement', 13500]]);
+  assert.deepEqual(skips.map(item => item.id), ['cancelled']);
+  assert.deepEqual(waits, [3500, 1]);
+});
+
 test('running requires explicit origins and full expected identities', () => {
   assert.equal(parseOptions([]).mode, 'help');
   assert.equal(parseOptions(['--check']).mode, 'check');

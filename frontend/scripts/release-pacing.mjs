@@ -7,10 +7,14 @@ export function createRequestPacer({ intervalMs, onStart, onSkip = () => {},
     schedule(entry, canStart = () => true) {
       const slot = queue.then(async () => {
         if (!canStart()) { onSkip(entry); return false; }
-        await wait(lastStart === null ? 0 : Math.max(0, intervalMs - (now() - lastStart)));
-        // A browser fetch can be cancelled while this slot is waiting. It must
-        // not delay the current selection or consume its application timeout.
-        if (!canStart()) { onSkip(entry); return false; }
+        let remaining;
+        // Timers can wake early, notably on Linux. Recheck the deadline rather
+        // than assuming a resolved timeout guarantees the minimum spacing.
+        while (lastStart !== null && (remaining = intervalMs - (now() - lastStart)) > 0) {
+          await wait(remaining);
+          // Cancellation during any corrective wait must still release the slot.
+          if (!canStart()) { onSkip(entry); return false; }
+        }
         lastStart = now();
         onStart({ ...entry, at: new Date(lastStart).toISOString(), ms: lastStart });
         return true;
