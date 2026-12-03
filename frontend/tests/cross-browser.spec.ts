@@ -24,6 +24,68 @@ test.describe("critical cross-browser journeys", () => {
     await expect(page.getByTestId("summary-panel")).toContainText("1,334 GTA census tracts");
   });
 
+  test("map hover dismisses the previous metric after a keyboard change and recovers on movement", async ({ page }) => {
+    await page.goto("/?level=census_tract&metric=population&geoid=5350400.16");
+    const map = page.getByTestId("civic-map");
+    await expect(map).toHaveAttribute("data-selected-geoid", "5350400.16");
+    await expect(page.getByTestId("map-canvas-host")).toHaveAttribute("data-civic-layer-order", "valid");
+    const metric = page.getByLabel("Map metric", { exact: true });
+    await metric.focus();
+    const canvas = (await map.locator("canvas").boundingBox())!;
+    const point = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+    const popup = page.locator(".civic-map-popup");
+    // Style readiness precedes worker-side GeoJSON hit testing in some engines.
+    // Wait for a real rendered polygon hover before exercising the transition.
+    await expect.poll(async () => {
+      await page.mouse.move(point.x - 1, point.y);
+      await page.mouse.move(point.x, point.y);
+      return popup.count().then(async (count) => count ? popup.textContent() : null);
+    }).toContain("Markham census tract 0400.16");
+    await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Population");
+    await expect(popup.locator(".civic-map-popup__value")).toHaveText("5,203");
+
+    // Keep the pointer over the polygon: no mouseleave should rescue a stale popup.
+    await page.keyboard.press("ArrowDown");
+    await expect(metric).toHaveValue("population_growth_pct");
+    await expect(map).toHaveAttribute("data-metric", "population_growth_pct");
+    await expect(popup).toHaveCount(0);
+
+    // A fresh pointer action must show the new metric and value, not stay dismissed.
+    await expect.poll(async () => {
+      await page.mouse.move(point.x + 1, point.y);
+      await page.mouse.move(point.x + 2, point.y);
+      return popup.count().then(async (count) => count ? popup.textContent() : null);
+    }).toContain("Population growth");
+    await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Population growth");
+    await expect(popup.locator(".civic-map-popup__value")).toHaveText("-3.4% (derived)");
+  });
+
+  for (const succeeds of [true, false]) {
+    test(`source status distinguishes loading from ${succeeds ? "success" : "failure"}`, async ({ page }) => {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      await page.route("**/api/data-status", async (route) => {
+        await pending;
+        await route.fulfill({
+          status: succeeds ? 200 : 503,
+          json: succeeds ? { sources: [{ source: "census", observation_year: 2021, last_checked_at: null, check_status: "unknown", packaged_at: null, coverage: null }] } : { detail: "Unavailable" }
+        });
+      });
+      try {
+        await page.goto("/");
+        const disclosure = page.locator("details").filter({ has: page.getByText("Data dates and update status", { exact: true }) });
+        await disclosure.locator("summary").click();
+        await expect(disclosure).toContainText("Loading update status…");
+        await expect(disclosure).not.toContainText("currently unavailable");
+        release();
+        await expect(disclosure).toContainText(succeeds ? "latest observation year 2021" : "Update status is currently unavailable.");
+        await expect(disclosure).not.toContainText("Loading update status…");
+      } finally {
+        release();
+      }
+    });
+  }
+
   test("supports search, selection, theme, and browser history", async ({ page }) => {
     await page.goto("/?campaign=compatibility#dashboard");
     await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
@@ -375,6 +437,74 @@ test.describe("critical cross-browser journeys", () => {
     expect(eventOrder.pointerOutside).toBe(true);
     await expect(tooltip).toBeHidden();
   });
+
+  for (const [cohort, values] of [
+    ["negative", [-3.4, -2, -1, -4, -5]],
+    ["positive", [3.4, 2, 1, 4, 5]],
+    ["mixed", [-5, -2, 0, 2, 5]],
+    ["zero and missing", [0, null, null, null, null]],
+    ["low confidence", [-3.4, 29580, null, null, null]],
+  ] as const) {
+    test(`comparison bars retain a zero baseline for ${cohort} values`, async ({ page }, testInfo) => {
+      await page.route("**/api/compare?**", async (route) => {
+        const response = await route.fetch();
+        const payload = await response.json();
+        payload.items.forEach((item: { metrics: { population_growth_pct: number | null; data_quality: Record<string, string> } }, index: number) => {
+          item.metrics.population_growth_pct = values[index];
+          item.metrics.data_quality.population_growth_pct = cohort === "low confidence" && index === 1 ? "low_confidence" : values[index] === null ? "unavailable" : "derived";
+        });
+        await route.fulfill({ response, json: payload });
+      });
+      await page.goto("/?level=municipality&metric=population_growth_pct");
+      const panel = page.getByTestId("comparison-panel");
+      const plotted = values.filter((value, index): value is Exclude<typeof value, null> => value !== null && (cohort !== "low confidence" || index !== 1));
+      for (const width of [1440, 320]) {
+        await page.setViewportSize({ width, height: 1000 });
+        await panel.scrollIntoViewIfNeeded();
+        const ticks = panel.locator('.recharts-cartesian-axis-tick-value[orientation="left"]');
+        await expect.poll(() => ticks.count()).toBeGreaterThan(1);
+        // A zero-height bar may omit its SVG label; nonzero values must all
+        // remain visible, including the negative value closest to zero.
+        await expect(panel.locator(".recharts-label-list .recharts-label").filter({ hasNotText: /^0\.0%$/ })).toHaveCount(plotted.filter((value) => value !== 0).length);
+        const tickValues = (await ticks.allTextContents()).map((value) => Number.parseFloat(value));
+        expect(Math.min(...tickValues)).toBeLessThanOrEqual(Math.min(0, ...plotted));
+        expect(Math.max(...tickValues)).toBeGreaterThanOrEqual(Math.max(0, ...plotted));
+        // A mixed-sign axis need not put a tick exactly on zero. Derive its
+        // screen position from two rendered ticks and check the actual bars.
+        const geometry = await panel.evaluate((element) => {
+          const points = [...element.querySelectorAll('.recharts-cartesian-axis-tick-value[orientation="left"]')].map((tick) => {
+            const box = tick.getBoundingClientRect();
+            return { value: Number.parseFloat(tick.textContent ?? ""), y: box.top + box.height / 2 };
+          }).sort((a, b) => a.value - b.value);
+          const first = points[0];
+          const last = points.at(-1)!;
+          const zeroY = first.y + (0 - first.value) * (last.y - first.y) / (last.value - first.value);
+          const bars = [...element.querySelectorAll("path.recharts-rectangle")].map((bar) => {
+            const box = bar.getBoundingClientRect();
+            return { top: box.top, bottom: box.bottom, height: box.height };
+          }).filter((bar) => bar.height > 0);
+          return { zeroY, bars };
+        });
+        const nonzero = plotted.filter((value) => value !== 0);
+        expect(geometry.bars).toHaveLength(nonzero.length);
+        geometry.bars.forEach((bar, index) => {
+          expect(Math.abs((nonzero[index] > 0 ? bar.bottom : bar.top) - geometry.zeroY)).toBeLessThanOrEqual(3);
+        });
+        if (cohort === "zero and missing") {
+          await expect(panel.locator("tbody tr")).toHaveCount(5);
+          await expect(panel.locator("tbody")).toContainText("0.0%");
+          await expect(panel.locator("tbody").getByText("Not available", { exact: false })).toHaveCount(4);
+          await expect(panel).not.toContainText("No comparison data available.");
+        }
+        if (cohort === "low confidence") {
+          await expect(panel.locator("tbody")).toContainText("29580.0%");
+          await expect(panel.locator("tbody")).toContainText("Low confidence");
+          expect(Math.max(...tickValues)).toBeLessThan(100);
+        }
+        await panel.screenshot({ path: testInfo.outputPath(`zero-baseline-${width}.png`) });
+      }
+    });
+  }
 
   for (const metric of ["population", "population_growth_pct", "median_income"]) {
     test(`comparison bar values fit inside the chart at desktop and mobile widths: ${metric}`, async ({ page }, testInfo) => {

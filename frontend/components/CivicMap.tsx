@@ -546,7 +546,9 @@ export function CivicMap({
       map.on("mousemove", fillLayerId, (event) => {
         map.getCanvas().style.cursor = "pointer";
         const feature = event.features?.[0];
-        if (!feature) {
+        // GeoJSON worker updates can lag a metric change. Never label a value
+        // from the previous metric with the newly selected metric's units.
+        if (!feature || feature.properties?.metric !== metricRef.current) {
           popup.remove();
           return;
         }
@@ -611,6 +613,9 @@ export function CivicMap({
 
   useEffect(() => {
     latestDataRef.current = data;
+    // Popups contain imperative HTML; changing data does not rerender them.
+    // Keyboard changes can leave the pointer stationary over the old feature.
+    popupRef.current?.remove();
     const map = mapRef.current;
     if (!map || !data || !mapReadyRef.current) {
       return;

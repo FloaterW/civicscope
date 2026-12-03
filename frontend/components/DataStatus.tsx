@@ -5,11 +5,15 @@ import { fetchJson } from "@/lib/api";
 type Source = { source: string; observation_year: number | null; last_checked_at: string | null; check_status: string; packaged_at: string | null; coverage: string | null };
 export function DataStatus() {
   const [sources, setSources] = useState<Source[] | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     fetchJson<{ sources: Source[] }>("/api/data-status", controller.signal)
       .then((data) => { if (!controller.signal.aborted) setSources(data.sources); })
-      .catch(() => { /* Status failures must not interrupt exploration. */ });
+      .catch(() => {
+        // An aborted/unmounted request must not announce a service failure.
+        if (!controller.signal.aborted) setFailed(true);
+      });
     return () => controller.abort();
   }, []);
   return <details>
@@ -22,7 +26,7 @@ export function DataStatus() {
         {source.coverage ? ` · ${source.coverage} coverage` : ""}
         {source.packaged_at ? ` · packaged ${new Date(source.packaged_at).toLocaleDateString("en-CA", { timeZone: "UTC" })}` : ""}
       </li>)}
-    </ul> : <p>Update status is currently unavailable.</p>}
+    </ul> : <p role="status">{failed ? "Update status is currently unavailable." : "Loading update status…"}</p>}
     <p>Source checks refer to verified packaged files; they do not change the year the figures describe. CMHC checks cover municipality and tract files, not the separately maintained survey-zone snapshot.</p>
   </details>;
 }
