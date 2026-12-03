@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 
-export function selectedDataReady(requests, { documentId, geoid, apiOrigin }) {
+export function selectedDataReady(requests, { documentId, geoid, apiOrigin, year }) {
   return ['/api/summary', '/api/compare'].every(endpoint => {
     const latest = requests.filter(item => item.documentId === documentId && item.method === 'GET' &&
       new URL(item.url).pathname === endpoint).at(-1);
     if (!latest) return false;
     const url = new URL(latest.url);
     return url.origin === apiOrigin && (url.searchParams.get('ids') ?? '').split(',')[0] === geoid &&
+      (year === undefined || url.searchParams.get('year') === year) &&
       latest.status === 200 && Number.isFinite(latest.finishedMs) && latest.finishedMs >= latest.createdMs;
   });
 }

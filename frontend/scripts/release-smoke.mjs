@@ -5,8 +5,11 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 import { externalMapUrl, classifyErrors, verifyClassifierOffline, selectedDataReady } from './release-smoke-diagnostics.mjs';
 import { parseOptions, matchesRelease, classifyApiTarget, isOptionalTelemetryScript } from './release-smoke-options.mjs';
+import { installReadOnlyGuard, readWriteJournals, WRITE_JOURNAL_LIMIT } from './release-read-only.mjs';
+import { createRequestPacer } from './release-pacing.mjs';
 
 const config = parseOptions(process.argv.slice(2));
 if (config.mode === 'help') {
@@ -35,12 +38,14 @@ const { base, api } = config;
 const output = path.resolve(config.output ?? path.join(directory, '../../output/release-smoke', new Date().toISOString().replace(/[:.]/g, '-')));
 assert(!fsSync.existsSync(path.join(output, 'results.json')), 'Refusing to overwrite prior evidence; use a fresh output directory');
 const results = { started: new Date().toISOString(), expectedFrontendSha: config.frontendSha, expectedBackendSha: config.backendSha, base: base.origin, api: api.origin,
-  browser: engineName, output, checks: [], apiRequests: [], apiResponses: [], browserRequests: [],
+  browser: engineName, output, checks: [], apiRequests: [], skippedApiRequests: [], apiResponses: [], browserRequests: [],
   pageErrors: [], console: [], requestFailures: [], httpErrors: [], blockedWrites: [], unexpectedApiOrigins: [],
   screenshots: [], excludedTelemetryScripts: [], note: 'Requests paced; not a performance benchmark. Optional Vercel telemetry is disabled in this browser; dashboard responses are never mocked.' };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-let queue = Promise.resolve();
-let lastStart = 0;
+const pacer = createRequestPacer({ intervalMs: config.paceMs,
+  onStart: entry => results.apiRequests.push(entry),
+  onSkip: entry => results.skippedApiRequests.push({ ...entry, at: new Date().toISOString(), reason: 'request-ended-or-document-replaced' }),
+});
 const inFlightRequests = new Set();
 const expectedAbortReasons = new WeakMap();
 const requestMetadata = new WeakMap();
@@ -50,18 +55,17 @@ let browser;
 let context;
 let page;
 let apiContext;
+const writeJournalKey = `__civicscope_release_readonly_${randomUUID()}`;
 function isApiUrl(raw) {
   return classifyApiTarget(raw, config) !== 'other';
 }
-async function pace(url, channel, requestId) {
-  const slot = queue.then(async () => {
-    await delay(Math.max(0, config.paceMs - (Date.now() - lastStart)));
-    lastStart = Date.now();
-    results.apiRequests.push({ at: new Date(lastStart).toISOString(), ms: lastStart, url, channel,
-      ...(requestId === undefined ? {} : { requestId }) });
-  });
-  queue = slot.catch(() => {});
-  await slot;
+function pace(url, channel, requestId, canStart) {
+  return pacer.schedule({ url, channel, ...(requestId === undefined ? {} : { requestId }) }, canStart);
+}
+async function selectedReady(geoid, year) {
+  await expect.poll(() => selectedDataReady(results.browserRequests, {
+    documentId, geoid, apiOrigin: api.origin, year,
+  }), { timeout: 90000 }).toBe(true);
 }
 async function checkpoint(name, action) {
   const start = Date.now();
@@ -202,7 +206,11 @@ async function instrument() {
     const target = classifyApiTarget(request.url(), config);
     if (target.startsWith('unexpected-')) return route.abort('blockedbyclient');
     if (target === 'other') return route.continue();
-    await pace(request.url(), 'browser', requestMetadata.get(request)?.id);
+    const started = await pace(request.url(), 'browser', requestMetadata.get(request)?.id, () =>
+      inFlightRequests.has(request) && !page.isClosed() && requestMetadata.get(request)?.documentId === documentId);
+    // The browser has already ended these requests; routing them again neither
+    // sends useful work nor merits reserving a future network-start slot.
+    if (!started) return;
     try { await route.continue(); }
     catch (error) { const ms = Date.now(); results.requestFailures.push({ at: new Date(ms).toISOString(), ms,
       requestId: requestMetadata.get(request)?.id, url: request.url(), method: request.method(), phase: 'route-continue',
@@ -280,6 +288,7 @@ async function main() {
   });
   browser = await engine.launch({ headless: true });
   context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light', serviceWorkers: 'block' });
+  await context.addInitScript(installReadOnlyGuard, { key: writeJournalKey, limit: WRITE_JOURNAL_LIMIT });
   page = await context.newPage();
   page.setDefaultTimeout(90000);
   await instrument();
@@ -306,6 +315,7 @@ async function main() {
     return compactLayout('tract-completions-2025-estimated-320');
   });
   await checkpoint('UI municipal 2018 completions SCSS badge', async () => {
+    await selectedReady('5350400.16', '2025');
     await page.setViewportSize({ width: 390, height: 844 });
     markSuperseded('navigation:municipality-completions-2018');
     await page.goto(`${base.origin}/?level=municipality&metric=housing_completions&year=2018&geoid=3520005`, { waitUntil: 'domcontentloaded' });
@@ -477,7 +487,11 @@ async function main() {
     assert(await scroll.evaluate(el => el.scrollHeight > el.clientHeight));
     await scroll.focus();
     await page.keyboard.press('End');
-    await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    // Wait for the native keyboard scroll to finish, not just its first frame.
+    await expect.poll(() => scroll.evaluate(el =>
+      Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop)), { timeout: 15000 }).toBeLessThan(1);
+    const bottomScrollTop = await scroll.evaluate(el => el.scrollTop);
+    assert(bottomScrollTop > 0);
     await expect(panel.getByRole('button', { name: 'Export geography data as CSV' })).toBeVisible();
     const downloadPromise = page.waitForEvent('download');
     await panel.getByRole('button', { name: 'Export geography data as CSV' }).click();
@@ -488,13 +502,20 @@ async function main() {
     assert(csv.includes('"Metric","Value","Period","Source","Method","Status"'));
     assert(csv.includes('"Housing completions","3543","Calendar year 2025","CMHC Starts & Completions Survey — municipality","Published value","official"'));
     assert(csv.includes('"Availability rate","","October 2025 survey"'), 'Missing values must remain empty');
-    await scroll.evaluate(el => { el.scrollTop = 0; });
     await page.getByTestId('map-panel').scrollIntoViewIfNeeded();
+    await scroll.focus();
+    await page.keyboard.press('Home');
+    await expect.poll(() => scroll.evaluate(el => el.scrollTop), { timeout: 15000 }).toBe(0);
+    await expect(panel.locator('details[data-topic] > summary').first()).toBeInViewport({ ratio: 1 });
+    const scrollPosition = await scroll.evaluate(el => ({
+      top: el.scrollTop, height: el.scrollHeight, viewportHeight: el.clientHeight
+    }));
     await page.screenshot({ path: path.join(output, 'desktop-expanded-topics.png'), fullPage: false });
     results.screenshots.push('desktop-expanded-topics.png');
-    return { heights, exportFilename: download.suggestedFilename(), csvBytes: Buffer.byteLength(csv) };
+    return { heights, bottomScrollTop, scrollPosition, exportFilename: download.suggestedFilename(), csvBytes: Buffer.byteLength(csv) };
   });
   await checkpoint('Live TRREB archive historical periods, reload and mobile layout', async () => {
+    await selectedReady('3524001', '2025');
     markSuperseded('navigation:trreb-history');
     await page.goto(`${base.origin}/?level=municipality&metric=population&geoid=3520005&resale_year=2025&resale_open=1`, { waitUntil: 'domcontentloaded' });
     const section = page.locator('details[data-topic="resale"]');
@@ -518,6 +539,7 @@ async function main() {
     await expect(section).toContainText('$725,000');
     await expect(section).toContainText('1,603');
     await expect(section.getByRole('link', { name: /Market Watch/ })).toHaveAttribute('href', 'https://trreb.ca/wp-content/files/market-stats/market-watch/mw2001.pdf');
+    await selectedReady('3520005', null);
     markSuperseded('navigation:trreb-reload');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(section).toContainText('January 2020', { timeout: 90000 });
@@ -533,9 +555,7 @@ async function main() {
     }
     // Archive completion precedes the queued summary/comparison responses after
     // reload. Preserve proof of those replacements before closing our browser.
-    await expect.poll(() => selectedDataReady(results.browserRequests, {
-      documentId, geoid: '3520005', apiOrigin: api.origin,
-    }), { timeout: 90000 }).toBe(true);
+    await selectedReady('3520005', null);
     return { geography: 'Toronto', annual2025: { median: 855000, sales: 23196 }, january2020: { median: 725000, sales: 1603 }, widths: [390, 320] };
   });
   await checkpoint('Browser data came from the verified API origin', async () => {
@@ -559,9 +579,30 @@ main().catch(async error => {
   }
 }).finally(async () => {
   markSuperseded('cleanup:owned-browser-close');
+  if (context) {
+    try {
+      // Bindings and request events can disappear during unload. Check the live
+      // guard, close pages, then recover synchronous evidence before context loss.
+      for (const ownedPage of context.pages()) {
+        if (new URL(ownedPage.url()).origin === base.origin) {
+          assert(await ownedPage.evaluate(key => typeof globalThis[key] === 'function' && globalThis[key](), writeJournalKey),
+            'Read-only browser guard is unavailable or changed');
+        }
+      }
+      await Promise.all(context.pages().map(ownedPage => ownedPage.close()));
+      const writes = readWriteJournals(await context.storageState(), { key: writeJournalKey, baseOrigin: base.origin });
+      results.blockedWrites.push(...writes);
+      results.checks.push({ name: 'Read-only browser guard evidence recovered after page cleanup', passed: true,
+        details: { blockedAttempts: writes.length, perOriginLimit: WRITE_JOURNAL_LIMIT } });
+    } catch {
+      results.checks.push({ name: 'Read-only browser guard evidence recovered after page cleanup', passed: false,
+        error: 'Read-only browser guard or durable evidence was unavailable, invalid or overflowed' });
+      process.exitCode = 1;
+    }
+  }
   if (browser) await browser.close().catch(error => { results.closeError = String(error); });
   if (apiContext) await apiContext.dispose().catch(error => { results.apiDisposeError = String(error); });
-  await queue;
+  await pacer.drain();
   // Include late request/console events from browser shutdown in the final gate.
   await delay(0);
   results.errorAnalysis = classifyErrors(results);

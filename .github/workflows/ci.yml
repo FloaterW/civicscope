@@ -182,6 +182,11 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium firefox webkit
 
+      - name: Verify read-only browser guard against local navigation and unload
+        if: matrix.suite == 'dashboard'
+        working-directory: frontend
+        run: node --test scripts/release-read-only.browser.test.mjs
+
       - name: Start backend API
         working-directory: backend
         env:
