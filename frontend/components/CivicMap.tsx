@@ -291,6 +291,7 @@ export function CivicMap({
   const onSelectRef = useRef(onSelect);
   const popupRef = useRef<Popup | null>(null);
   const latestDataRef = useRef<MapData | null>(data);
+  const latestFeaturesRef = useRef(new Map<string, MapFeature["properties"]>());
   const selectedGeoidRef = useRef(selectedGeoid);
   const transitFiltersRef = useRef<TransitFilters>(transitFilters);
   const transitRoutesRef = useRef<TransitFeatureCollection | null>(null);
@@ -545,14 +546,15 @@ export function CivicMap({
 
       map.on("mousemove", fillLayerId, (event) => {
         map.getCanvas().style.cursor = "pointer";
-        const feature = event.features?.[0];
-        // GeoJSON worker updates can lag a metric change. Never label a value
-        // from the previous metric with the newly selected metric's units.
-        if (!feature || feature.properties?.metric !== metricRef.current) {
+        const geoid = event.features?.[0]?.properties?.geoid;
+        const properties = typeof geoid === "string" ? latestFeaturesRef.current.get(geoid) : undefined;
+        // Workers identify the hovered geometry; the current dataset owns its
+        // values. Cached year/metric changes can outpace worker tile updates.
+        if (!properties || properties.metric !== metricRef.current) {
           popup.remove();
           return;
         }
-        const html = buildTooltipHtml(feature.properties ?? {}, metricRef.current);
+        const html = buildTooltipHtml(properties, metricRef.current);
         if (!html) {
           popup.remove();
           return;
@@ -613,6 +615,9 @@ export function CivicMap({
 
   useEffect(() => {
     latestDataRef.current = data;
+    latestFeaturesRef.current = new Map(
+      data?.features.map(feature => [feature.properties.geoid, feature.properties]) ?? []
+    );
     // Popups contain imperative HTML; changing data does not rerender them.
     // Keyboard changes can leave the pointer stationary over the old feature.
     popupRef.current?.remove();

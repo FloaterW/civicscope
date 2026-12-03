@@ -60,6 +60,91 @@ test.describe("critical cross-browser journeys", () => {
     await expect(popup.locator(".civic-map-popup__value")).toHaveText("-3.4% (derived)");
   });
 
+  test("map hover uses current year values while the geometry worker is delayed and recovers across geography levels", async ({ page }) => {
+    await page.addInitScript(() => {
+      const original = Worker.prototype.postMessage;
+      const pending: Array<() => void> = [];
+      const gate = {
+        hold: false,
+        queued: () => pending.length,
+        release: () => {
+          gate.hold = false;
+          pending.splice(0).forEach(send => send());
+        }
+      };
+      Object.assign(window, { civicWorkerGate: gate });
+      Worker.prototype.postMessage = function (...args: [unknown, (StructuredSerializeOptions | Transferable[])?]) {
+        const message = args[0] as { type?: string; data?: { source?: string } };
+        // MapLibre's LD message refreshes the GeoJSON worker. Retain the real
+        // rendered geometry/properties while React receives the next year.
+        if (gate.hold && message?.type === "LD" && message.data?.source === "civic-geographies") {
+          pending.push(() => Reflect.apply(original, this, args));
+          return;
+        }
+        Reflect.apply(original, this, args);
+      };
+    });
+    type GateWindow = Window & { civicWorkerGate: { hold: boolean; queued: () => number; release: () => void } };
+    // Warm both years: cached transitions keep the existing map/worker alive,
+    // unlike an uncached request whose empty loading state recreates the map.
+    await page.goto("/?level=census_tract&metric=average_rent_total&year=2024&geoid=5350400.16");
+    const map = page.getByTestId("civic-map");
+    const popup = page.locator(".civic-map-popup");
+    const value = page.getByTestId("detail-panel").locator("[data-selected-metric] .tabular-nums");
+    await expect(map).toHaveAttribute("data-selected-geoid", "5350400.16");
+    await expect(page.getByTestId("map-canvas-host")).toHaveAttribute("data-civic-layer-order", "valid");
+    await expect(value).toContainText("$");
+    const cachedValue = (await value.innerText()).trim();
+    const year = page.getByLabel("CMHC data year", { exact: true });
+    await year.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(year).toHaveValue("2025");
+    await expect(value).toContainText("$");
+    await expect(value).not.toHaveText(cachedValue);
+    const originalValue = (await value.innerText()).trim();
+    await year.focus();
+    let canvas = (await map.locator("canvas").boundingBox())!;
+    let point = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+    const hover = async (expected: string) => {
+      await expect.poll(async () => {
+        await page.mouse.move(point.x - 1, point.y);
+        await page.mouse.move(point.x, point.y);
+        return await popup.count() ? popup.textContent() : "";
+      }).toContain(expected);
+    };
+    await hover("Markham census tract 0400.16");
+    await expect(popup.locator(".civic-map-popup__value")).toHaveText(originalValue);
+
+    await page.evaluate(() => { (window as unknown as GateWindow).civicWorkerGate.hold = true; });
+    try {
+      await page.keyboard.press("ArrowUp");
+      await expect(year).toHaveValue("2024");
+      await expect(popup).toHaveCount(0);
+      await expect(value).toContainText("$");
+      await expect(value).not.toHaveText(originalValue);
+      const updatedValue = (await value.innerText()).trim();
+      await expect.poll(() => page.evaluate(() => (window as unknown as GateWindow).civicWorkerGate.queued())).toBeGreaterThan(0);
+      await hover("Markham census tract 0400.16");
+      // The worker is still holding 2025. Its old numeric properties must not
+      // replace the 2024 value already shown in the selected-area details.
+      await expect(popup.locator(".civic-map-popup__value")).toHaveText(updatedValue);
+      await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Average rent (CMHC)");
+    } finally {
+      await page.evaluate(() => (window as unknown as GateWindow).civicWorkerGate.release());
+    }
+    await hover((await value.innerText()).trim());
+    await page.getByRole("button", { name: "Municipalities", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(popup).toHaveCount(0);
+    await expect(map).toHaveAttribute("data-geography-type", "municipality");
+    await expect(map).toHaveAttribute("data-feature-count", "25");
+    await expect(map).toHaveAttribute("data-selected-geoid", "");
+    canvas = (await map.locator("canvas").boundingBox())!;
+    point = { x: canvas.x + canvas.width * 0.47, y: canvas.y + canvas.height * 0.67 };
+    await hover("Toronto");
+    await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Average rent (CMHC)");
+  });
+
   for (const succeeds of [true, false]) {
     test(`source status distinguishes loading from ${succeeds ? "success" : "failure"}`, async ({ page }) => {
       let release!: () => void;
