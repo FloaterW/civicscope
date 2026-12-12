@@ -25,7 +25,7 @@ import {
   type TransitFeatureCollection,
   type TransitFilters
 } from "@/lib/transit-map";
-import { buildTooltipHtml, escapeHtml, safeJsonParse } from "@/lib/tooltip";
+import { buildTooltipHtml, escapeHtml } from "@/lib/tooltip";
 import type { GeographyLevel, MapData, MapFeature, MetricKey } from "@/types";
 
 type Props = {
@@ -528,12 +528,13 @@ export function CivicMap({
         }
       });
 
+      // Rendered tiles can lag behind a year or geography change. Use the
+      // same current, typed records for pointer selection and hover.
+      const currentFeature = (geoid: unknown) =>
+        typeof geoid === "string" ? latestFeaturesRef.current.get(geoid) : undefined;
       map.on("click", fillLayerId, (event) => {
-        const feature = event.features?.[0];
-        if (!feature) {
-          return;
-        }
-        onSelectRef.current(normalizeFeatureProperties(feature));
+        const properties = currentFeature(event.features?.[0]?.properties?.geoid);
+        if (properties?.metric === metricRef.current) onSelectRef.current(properties);
       });
 
       const popup = new maplibregl.Popup({
@@ -546,10 +547,7 @@ export function CivicMap({
 
       map.on("mousemove", fillLayerId, (event) => {
         map.getCanvas().style.cursor = "pointer";
-        const geoid = event.features?.[0]?.properties?.geoid;
-        const properties = typeof geoid === "string" ? latestFeaturesRef.current.get(geoid) : undefined;
-        // Workers identify the hovered geometry; the current dataset owns its
-        // values. Cached year/metric changes can outpace worker tile updates.
+        const properties = currentFeature(event.features?.[0]?.properties?.geoid);
         if (!properties || properties.metric !== metricRef.current) {
           popup.remove();
           return;
@@ -1038,35 +1036,6 @@ function formatPreciseLegendBoundary(metric: MetricKey, value: number): string {
   }
   return PRECISE_LEGEND_NUMBER.format(value);
 }
-
-function normalizeFeatureProperties(feature: {
-  properties?: Record<string, unknown> | null;
-  geometry: unknown;
-}): MapFeature["properties"] {
-  const properties = feature.properties ?? {};
-  const metrics = safeJsonParse(properties.metrics, {} as MapFeature["properties"]["metrics"]);
-  const bbox = safeJsonParse(properties.bbox, null as [number, number, number, number] | null);
-  const cmhc_metrics = safeJsonParse(properties.cmhc_metrics, undefined as MapFeature["properties"]["cmhc_metrics"]);
-
-  return {
-    id: Number(properties.id),
-    geoid: String(properties.geoid),
-    name: String(properties.name),
-    type: String(properties.type),
-    county: properties.county ? String(properties.county) : null,
-    state: String(properties.state ?? "ON"),
-    bbox: bbox as [number, number, number, number],
-    geometry: feature.geometry as unknown as MapFeature["geometry"],
-    geometry_source: properties.geometry_source != null ? String(properties.geometry_source) : "",
-    metric: String(properties.metric) as MetricKey,
-    value: properties.value === null ? null : Number(properties.value),
-    metrics: metrics as MapFeature["properties"]["metrics"],
-    cmhc_metrics: cmhc_metrics,
-    cmhc_year: properties.cmhc_year != null ? Number(properties.cmhc_year) : undefined,
-  };
-}
-
-// (formatLegendValue removed, the legend now renders quantile classes via formatMetric.)
 
 function getDataBounds(data?: MapData | null): LngLatBoundsLike | null {
   if (!data?.features.length) {

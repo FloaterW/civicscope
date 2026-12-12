@@ -94,7 +94,7 @@ function TopicSection({ topic, title, period, children }: { topic: string; title
     <details open={active} data-topic={topic} data-active-topic={active || undefined} className="group border-t border-civic-line pt-3">
       <summary className="cursor-pointer rounded-xs text-sm font-semibold text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
         {title}
-        {period && <span className="ml-2 text-xs font-normal text-civic-muted"> {period}</span>}
+        {period && <span className="ml-4 block text-xs font-normal text-civic-muted min-[400px]:ml-2 min-[400px]:inline-block"> {period}</span>}
       </summary>
       <div className="mt-3">{children}</div>
     </details>
@@ -127,24 +127,24 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
       data-testid="detail-panel"
       className={`rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel ${geography ? "xl:flex xl:h-full xl:min-h-0 xl:flex-col xl:overflow-hidden" : ""}`}
     >
-      <div data-testid="detail-panel-header" className="flex shrink-0 items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-civic-teal">
+      <div data-testid="detail-panel-header" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 sm:flex sm:items-start sm:justify-between sm:gap-3">
+        <div className="contents sm:block sm:min-w-0">
+          <div className="flex items-center gap-1 text-xs font-semibold uppercase text-civic-teal min-[380px]:gap-2 min-[380px]:tracking-wide">
             <MapPin className="h-4 w-4" aria-hidden="true" />
             {geography ? "Selected Geography" : "Explore the map"}
           </div>
-          <h2 className="mt-1 text-lg font-semibold text-civic-ink">
+          <h2 className="col-span-2 mt-1 text-lg font-semibold text-civic-ink">
             {geography?.name ?? "GTA overview"}
           </h2>
-          {geography && <p className="text-xs text-civic-muted">
+          {geography && <p className="col-span-2 text-xs text-civic-muted">
             {`${geography.type === "census_tract" ? "Census tract" : "Municipality"} - ${geography.geoid}`}
           </p>}
-          {geography && <div className="mt-2">
+          {geography && <div className="col-span-2 mt-2">
             <DataQualityBadge geographyLevel={geographyLevel} dataQualityLabel={dataQualityLabel} metricStatus={metricStatus} />
           </div>}
         </div>
         {geography && (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={handleExportCsv}
@@ -152,9 +152,10 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
               aria-describedby={cmhcLoading || cmhcError ? "geography-export-status" : undefined}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-civic-line px-2.5 text-xs font-medium text-civic-muted transition hover:bg-civic-subtle hover:text-civic-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal"
               aria-label="Export geography data as CSV"
+              title="Export geography data as CSV"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              CSV
+              <span className="sr-only min-[380px]:not-sr-only">CSV</span>
             </button>
             <button
               type="button"
@@ -187,7 +188,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
           role="region"
           aria-label="Selected geography statistics"
           tabIndex={0}
-          className="rounded-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-civic-teal xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:[scrollbar-gutter:stable]"
+          className="mt-1 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-civic-teal xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:[scrollbar-gutter:stable]"
         >
         <TopicSections key={`${geography.geoid}:${metric}`}>
           {/* Census Profile */}

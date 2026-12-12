@@ -280,6 +280,52 @@ test.describe("critical cross-browser journeys", () => {
     await expect(page.getByTestId("civic-map")).toHaveAttribute("data-selected-geoid", "3520005");
   });
 
+  test("a delayed shared map preserves a new search", async ({ page }) => {
+    let releaseMap!: () => void;
+    const mapReady = new Promise<void>(resolve => { releaseMap = resolve; });
+    await page.route("**/api/map-data?*", async route => {
+      await mapReady;
+      await route.continue();
+    });
+    await page.goto("/?level=municipality&metric=population&geoid=3520005");
+    const search = page.getByTestId("geography-search");
+    try {
+      await search.fill("Oakville");
+      await expect(page.getByRole("option", { name: /Oakville/ })).toBeVisible();
+    } finally {
+      releaseMap();
+    }
+    const map = page.getByTestId("civic-map");
+    await expect(map).toHaveAttribute("data-selected-geoid", "3520005");
+    await expect(search).toHaveValue("Oakville");
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await expect(map).toHaveAttribute("data-selected-geoid", "3524001");
+  });
+
+  test("keyboard users can restart a dismissed in-flight search without retyping", async ({ page }) => {
+    await page.goto("/?geoid=3520005");
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("data-selected-geoid", "3520005");
+    const search = page.getByTestId("geography-search");
+    let releaseSearch!: () => void;
+    const pending = new Promise<void>(resolve => { releaseSearch = resolve; });
+    await page.route("**/api/geographies?*", async route => {
+      await pending;
+      await route.continue();
+    });
+    try {
+      await search.fill("Oakville");
+      await expect(page.getByTestId("search-empty")).toHaveText("Searching…");
+      await search.press("Escape");
+      await search.press("ArrowDown");
+    } finally {
+      releaseSearch();
+    }
+    await expect(search).toHaveAttribute("aria-activedescendant", "search-option-3524001");
+    await search.press("Enter");
+    await expect(page.getByTestId("detail-panel")).toContainText("Oakville");
+  });
+
   test("search arrows ignore empty results and reopen the last result with ArrowUp", async ({ page }) => {
     await page.goto("/?level=municipality&metric=population&geoid=3520005");
     const map = page.getByTestId("civic-map");
@@ -335,6 +381,23 @@ test.describe("critical cross-browser journeys", () => {
     await detailsToggle.click();
     await expect(detailsToggle).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator("#selected-geography-details")).toBeVisible();
+  });
+
+  test("narrow screens keep the geography heading, dates and long search messages within the panel", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.goto("/?level=census_tract&geoid=5350400.16");
+    const panel = page.getByTestId("detail-panel");
+    const heading = panel.getByRole("heading", { name: /Markham census tract/ });
+    await expect(heading).toBeVisible();
+    const header = page.getByTestId("detail-panel-header");
+    const headingBox = (await heading.boundingBox())!;
+    expect(headingBox.width).toBeGreaterThanOrEqual((await header.boundingBox())!.width - 2);
+    const period = panel.locator('[data-topic="census"] > summary span').first();
+    await expect(period).toContainText("2021 Census");
+    expect(await period.evaluate(el => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1 && el.getClientRects().length === 1)).toBe(true);
+    await page.getByTestId("geography-search").fill("z".repeat(90));
+    await expect(page.getByTestId("search-empty")).toContainText("No census tracts match");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 
   test("comparison values support keyboard navigation, dismissal, and pointer recovery", async ({ page }) => {

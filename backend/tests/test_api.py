@@ -318,6 +318,17 @@ def test_geographies_search_returns_empty_for_no_match(client):
     assert response.json()["items"] == []
 
 
+def test_geographies_search_is_literal_and_trims_whitespace(client):
+    for term in ("%", "_", "Tor%to", "Tor_nto", "   "):
+        response = client.get("/api/geographies", params={"search": term})
+        assert response.status_code == 200
+        assert response.json()["items"] == [], term
+
+    for term in ("  tOrOnTo ", "3520005"):
+        response = client.get("/api/geographies", params={"search": term})
+        assert [item["geoid"] for item in response.json()["items"]] == ["3520005"]
+
+
 def test_geography_not_found_returns_404(client):
     response = client.get("/api/geographies/9999999")
     assert response.status_code == 404

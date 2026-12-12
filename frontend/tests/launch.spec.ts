@@ -47,6 +47,44 @@ test.describe("launch comparison journeys", () => {
     expect(new URL(page.url()).searchParams.get("compare")).toBe(shared.searchParams.get("compare"));
   });
 
+  test("unknown comparison areas do not consume slots or survive in a copied link", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/?geoid=3520005&compare=9999999,3524001,9999998,9999997,9999996,9999995&resale_year=2023&campaign=test#comparison");
+    const panel = page.getByTestId("comparison-panel");
+    await expect(panel.getByRole("button", { name: "Remove Oakville from comparison" })).toBeVisible();
+    await expect(page.getByTestId("detail-panel")).toContainText("Toronto");
+    const add = panel.getByRole("button", { name: "Add selected area to comparison" });
+    await expect(add).toBeEnabled();
+    await panel.getByRole("button", { name: "Copy view link" }).click();
+    await expect(panel.getByRole("status")).toHaveText("View link copied.");
+    const copied = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    expect(copied.searchParams.get("compare")).toBe("3524001");
+    expect(copied.searchParams.get("resale_year")).toBe("2023");
+    expect(copied.searchParams.get("campaign")).toBe("test");
+    expect(copied.hash).toBe("#comparison");
+    await add.click();
+    await expect(panel.getByRole("status")).toBeEmpty();
+    await expect(panel.locator("tbody tr")).toHaveCount(2);
+    await page.goBack();
+    await expect(panel.locator("tbody tr")).toHaveCount(1);
+    expect(new URL(page.url()).searchParams.get("compare")).toBe("3524001");
+  });
+
+  test("a comparison failure preserves the link until a successful retry confirms missing areas", async ({ page }) => {
+    let fail = true;
+    await page.route("**/api/compare?**", route => fail
+      ? route.fulfill({ status: 503, json: { detail: "Temporarily unavailable" } })
+      : route.continue());
+    await page.goto("/?compare=9999999");
+    await expect(page.getByTestId("api-error")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("compare")).toBe("9999999");
+    fail = false;
+    await page.getByTestId("api-error").getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByText("No shared areas were found. Default comparison restored.")).toBeVisible();
+    await expect(page.getByTestId("comparison-panel").locator("tbody")).toContainText("Toronto");
+    expect(new URL(page.url()).searchParams.has("compare")).toBe(false);
+  });
+
   test("search and comparisons remain usable when WebGL2 is unavailable", async ({ page }) => {
     await page.addInitScript(() => {
       const original = HTMLCanvasElement.prototype.getContext;

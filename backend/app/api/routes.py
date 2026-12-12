@@ -380,14 +380,16 @@ def list_geographies(
     normalized_type = normalize_geography_type(geography_type)
     query = db.query(Geography)
 
-    if search:
-        like = f"%{search}%"
+    if search is not None:
+        term = search.strip()
+        # Treat punctuation as input, including SQL LIKE wildcards. A blank
+        # search differs from omitting the filter to list all geographies.
         query = query.filter(
             or_(
-                Geography.name.ilike(like),
-                Geography.county.ilike(like),
-                Geography.geoid.ilike(like),
-            )
+                Geography.name.icontains(term, autoescape=True),
+                Geography.county.icontains(term, autoescape=True),
+                Geography.geoid.icontains(term, autoescape=True),
+            ) if term else False
         )
     if normalized_type:
         query = query.filter(Geography.type == normalized_type)

@@ -58,7 +58,7 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
       event.preventDefault();
       onViewChange({ ...view, expanded: !expanded });
     }} className="cursor-pointer rounded-xs text-sm font-semibold text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
-      Resale market — TRREB <span className="ml-2 text-xs font-normal text-civic-muted">{TRREB_MODE !== "preview" ? "Archive · 2020–2025" : "Local preview"}</span>
+      Resale market — TRREB <span className="ml-4 block text-xs font-normal text-civic-muted min-[400px]:ml-2 min-[400px]:inline-block">{TRREB_MODE !== "preview" ? "Archive · 2020–2025" : "Local preview"}</span>
     </summary>
     {expanded && <div className="mt-3 space-y-3">
       <p className="text-xs leading-5 text-civic-muted">All home types · MLS® resales in TRREB reporting areas, not Census boundaries. Separate from CMHC rents.</p>

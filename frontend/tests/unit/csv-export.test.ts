@@ -54,6 +54,19 @@ const transitSnapshot: TransitSnapshot = {
 };
 
 describe("buildGeographyExportRows", () => {
+  it("does not describe missing Census figures as calculated or published", () => {
+    const rows = buildGeographyExportRows("census_tract", {
+      ...metrics,
+      population_growth_pct: null,
+      affordability_index: null,
+      median_income: null,
+      data_quality: { ...metrics.data_quality, population_growth_pct: "unavailable" }
+    });
+    for (const label of ["Population growth", "Affordability index", "Median household income"]) {
+      expect(rows.find(row => row[0] === label)?.slice(4)).toEqual(["Suppressed or unavailable", "unavailable"]);
+    }
+  });
+
   it.each(["municipality", "census_tract"] as const)("attributes %s unabsorbed inventory to MAS while preserving the period and allocation status", (level) => {
     const rows = buildGeographyExportRows(level, metrics, cmhc, 2023);
     expect(rows.find((row) => row[0] === "Unabsorbed units")).toEqual([
