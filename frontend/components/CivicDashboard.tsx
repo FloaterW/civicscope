@@ -134,6 +134,7 @@ export function CivicDashboard() {
   const [comparisonState, setComparisonState] = useState<RequestState<CompareResponse> | null>(null);
   const [selected, setSelected] = useState<Geography | null>(null);
   const [pinnedCompareIds, setPinnedCompareIds] = useState<string[]>([]);
+  const [comparisonNotice, setComparisonNotice] = useState("");
   const [resaleView, setResaleView] = useState<ResaleViewState>(DEFAULT_RESALE_VIEW);
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<Geography[]>([]);
@@ -144,7 +145,7 @@ export function CivicDashboard() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [detailsPanelOpen, setDetailsPanelOpen] = useState(false);
-  const [searchHighlight, setSearchHighlight] = useState(-1);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [slowConnectionKey, setSlowConnectionKey] = useState<string | null>(null);
   const [contextAnnouncement, setContextAnnouncement] = useState("");
@@ -154,6 +155,8 @@ export function CivicDashboard() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchRequestRef = useRef(0);
+  const searchEditedRef = useRef(false);
+  const requestedEdge = useRef<"first" | "last" | null>(null);
   const availableYearsRef = useRef<number[]>([2021]);
   const cmhcYearsResolvedRef = useRef(false);
   const selectedGeoid = selected?.geoid;
@@ -224,16 +227,19 @@ export function CivicDashboard() {
     setMetric(parsed.metric);
     setResaleView(parsed.resale ?? DEFAULT_RESALE_VIEW);
     setPinnedCompareIds(parsed.compareIds ?? []);
+    setComparisonNotice("");
     setGeographyLevel(parsed.level);
     setSelectedYear(yearIsAvailable ? parsed.year : undefined);
     setPendingUrlYear(hasResolvedCmhcYears ? null : (parsed.year ?? null));
     setPendingUrlGeoid(parsed.geoid ?? null);
     setSelected(null);
+    searchEditedRef.current = false;
+    requestedEdge.current = null;
     setSearch("");
     setSearchResults([]);
     setSearchLoading(false);
     setSearchError(null);
-    setSearchHighlight(-1);
+    setHighlightedId(null);
     setSearchExpanded(false);
     setDetailsPanelOpen(false);
     setContextAnnouncement(
@@ -315,6 +321,7 @@ export function CivicDashboard() {
     }
     setGeographyLevel(level);
     setPinnedCompareIds([]);
+    setComparisonNotice("");
     setContextAnnouncement(`Showing ${geographyLabels[level].plural}. Selection and custom comparison cleared.`);
     setSelected(null);
     setPendingUrlGeoid(null);
@@ -337,6 +344,7 @@ export function CivicDashboard() {
     if (changesGeography) {
       setGeographyLevel(nextLevel);
       setPinnedCompareIds([]);
+      setComparisonNotice("");
       setSelected(null);
       setPendingUrlGeoid(null);
       setSearch("");
@@ -504,9 +512,21 @@ export function CivicDashboard() {
 
     getComparison(comparisonIds, geographyLevel, controller.signal, isCmhc ? selectedYear : undefined)
       .then((comparisonPayload) => {
-        if (!controller.signal.aborted) {
-          setComparisonState({ key: comparisonRequestKey, data: comparisonPayload, error: null });
+        if (controller.signal.aborted) return;
+        // Only repair shared IDs after a successful response for those same
+        // pins. A transient API error must never erase a user's comparison.
+        const valid = pinnedCompareIds.filter(id => comparisonPayload.items.some(item => item.geoid === id));
+        if (valid.length !== pinnedCompareIds.length) {
+          const current = parseDashboardUrl(window.location.search);
+          if (current.level !== geographyLevel || current.compareIds?.join() !== pinnedCompareIds.join()) return;
+          setPinnedCompareIds(valid);
+          commitDashboardUrl({ ...current, compareIds: valid }, "replace");
+          setComparisonNotice(valid.length
+            ? "Unavailable areas were removed from the shared comparison."
+            : "No shared areas were found. Default comparison restored.");
+          return;
         }
+        setComparisonState({ key: comparisonRequestKey, data: comparisonPayload, error: null });
       })
       .catch((requestError: Error) => {
         if (controller.signal.aborted) {
@@ -516,7 +536,7 @@ export function CivicDashboard() {
       });
 
     return () => controller.abort();
-  }, [comparisonIds, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, selectedYear, urlStateReady]);
+  }, [comparisonIds, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, pinnedCompareIds, selectedYear, urlStateReady]);
 
   const visibleMapData = useMemo(() => applyMetricToMapData(mapData, metric), [mapData, metric]);
 
@@ -531,7 +551,7 @@ export function CivicDashboard() {
       );
       if (matchingFeature) {
         setSelected(geographyFromFeature(matchingFeature.properties));
-        setSearch(matchingFeature.properties.name);
+        if (!searchEditedRef.current) setSearch(matchingFeature.properties.name);
         setPendingUrlGeoid(null);
         setDetailsPanelOpen(true);
         setContextAnnouncement((current) =>
@@ -565,23 +585,28 @@ export function CivicDashboard() {
     return () => window.clearTimeout(resolutionTimer);
   }, [pendingUrlGeoid, urlStateReady, visibleMapData]);
 
+  const activeQuery = searchExpanded && !searchError && search.trim() && search !== selected?.name ? search : "";
   useEffect(() => {
-    if (!searchExpanded || !search.trim() || search === selected?.name) {
+    if (!activeQuery) {
       return;
     }
     const controller = new AbortController();
     const requestId = searchRequestRef.current + 1;
     searchRequestRef.current = requestId;
     const timer = window.setTimeout(() => {
-      searchGeographies(search, geographyLevel, controller.signal)
+      searchGeographies(activeQuery, geographyLevel, controller.signal)
         .then((payload) => {
           if (controller.signal.aborted || searchRequestRef.current !== requestId) {
             return;
           }
           setSearchResults(payload.items);
-          // Query edits already clear the highlight. Preserve keyboard focus
-          // when reopening refreshes the same query, while keeping it in range.
-          setSearchHighlight((index) => index < Math.min(payload.items.length, 8) ? index : -1);
+          // Retain the same area when a refresh reorders the suggestions.
+          const options = payload.items.slice(0, 8);
+          const edge = requestedEdge.current;
+          requestedEdge.current = null;
+          setHighlightedId(current => edge
+            ? options.at(edge === "first" ? 0 : -1)?.geoid ?? null
+            : options.some(option => option.geoid === current) ? current : null);
           setSearchLoading(false);
           setSearchError(null);
         })
@@ -606,7 +631,7 @@ export function CivicDashboard() {
         searchRequestRef.current += 1;
       }
     };
-  }, [geographyLevel, search, searchExpanded, selected?.name]);
+  }, [activeQuery, geographyLevel]);
 
   useEffect(() => {
     function dismissSearchOnOutsidePointer(event: PointerEvent) {
@@ -616,7 +641,8 @@ export function CivicDashboard() {
         !searchContainerRef.current.contains(event.target)
       ) {
         setSearchExpanded(false);
-        setSearchHighlight(-1);
+        requestedEdge.current = null;
+        setHighlightedId(null);
       }
     }
 
@@ -625,6 +651,8 @@ export function CivicDashboard() {
   }, []);
 
   function handleFeatureSelect(feature: MapFeature["properties"]) {
+    requestedEdge.current = null;
+    setHighlightedId(null);
     setContextAnnouncement(`Selected ${feature.name}.`);
     setSelected(geographyFromFeature(feature));
     setPendingUrlGeoid(null);
@@ -641,7 +669,7 @@ export function CivicDashboard() {
     setPendingUrlGeoid(null);
     setSearch(geography.name);
     setSearchResults([]);
-    setSearchHighlight(-1);
+    setHighlightedId(null);
     setSearchExpanded(false);
     setDetailsPanelOpen(true);
     updateDashboardUrl({ geoid: geography.geoid });
@@ -649,6 +677,7 @@ export function CivicDashboard() {
   }
 
   const visibleResults = searchResults.slice(0, 8);
+  const searchHighlight = visibleResults.findIndex(result => result.geoid === highlightedId);
   const hasSearchResults =
     visibleResults.length > 0 &&
     Boolean(search.trim()) &&
@@ -672,20 +701,31 @@ export function CivicDashboard() {
     if (event.key === "Escape" && searchExpanded) {
       event.preventDefault();
       setSearchExpanded(false);
-      setSearchHighlight(-1);
+      requestedEdge.current = null;
+      setHighlightedId(null);
       return;
     }
-    if (!hasSearchResults) return;
+    if (!hasSearchResults) {
+      if ((event.key === "ArrowUp" || event.key === "ArrowDown") &&
+          search.trim() && search !== selected?.name && (searchLoading || searchError)) {
+        event.preventDefault();
+        requestedEdge.current = event.key === "ArrowUp" ? "last" : "first";
+        setSearchError(null);
+        setSearchLoading(true);
+        setSearchExpanded(true);
+      }
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
         setSearchExpanded(true);
-        setSearchHighlight((i) => (i < visibleResults.length - 1 ? i + 1 : 0));
+        setHighlightedId(visibleResults[(searchHighlight + 1) % visibleResults.length].geoid);
         break;
       case "ArrowUp":
         event.preventDefault();
         setSearchExpanded(true);
-        setSearchHighlight((i) => (i > 0 ? i - 1 : visibleResults.length - 1));
+        setHighlightedId(visibleResults[searchHighlight > 0 ? searchHighlight - 1 : visibleResults.length - 1].geoid);
         break;
       case "Enter":
         if (!searchOpen) return;
@@ -737,7 +777,8 @@ export function CivicDashboard() {
                   const container = searchContainerRef.current;
                   if (container && !container.contains(document.activeElement)) {
                     setSearchExpanded(false);
-                    setSearchHighlight(-1);
+                    requestedEdge.current = null;
+                    setHighlightedId(null);
                   }
                 });
               }}
@@ -753,7 +794,9 @@ export function CivicDashboard() {
                 onChange={(event) => {
                   const next = event.target.value;
                   setSearch(next);
-                  setSearchHighlight(-1);
+                  searchEditedRef.current = true;
+                  requestedEdge.current = null;
+                  setHighlightedId(null);
                   setSearchError(null);
                   if (next.trim()) {
                     setSearchResults([]);
@@ -767,6 +810,10 @@ export function CivicDashboard() {
                 }}
                 onFocus={() => {
                   if (search.trim() && search !== selected?.name) {
+                    if (!searchResults.length) {
+                      setSearchError(null);
+                      setSearchLoading(true);
+                    }
                     setSearchExpanded(true);
                   }
                 }}
@@ -802,7 +849,7 @@ export function CivicDashboard() {
                         if (event.button === 0) event.preventDefault();
                       }}
                       onClick={() => selectSearchResult(geography)}
-                      onMouseEnter={() => setSearchHighlight(index)}
+                      onMouseEnter={() => setHighlightedId(geography.geoid)}
                       className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left text-sm transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-civic-teal ${
                         index === searchHighlight
                           ? "bg-civic-teal/10 dark:bg-civic-teal/20"
@@ -823,7 +870,7 @@ export function CivicDashboard() {
                 <div
                   data-testid="search-empty"
                   role="status"
-                  className="pointer-events-none absolute right-0 z-20 mt-2 w-full rounded-md border border-civic-line bg-civic-panel px-3 py-2 text-sm text-civic-muted shadow-panel"
+                  className="pointer-events-none absolute right-0 z-20 mt-2 w-full rounded-md border border-civic-line bg-civic-panel px-3 py-2 text-sm text-civic-muted shadow-panel [overflow-wrap:anywhere]"
                 >
                   {searchLoading
                     ? "Searching…"
@@ -1047,6 +1094,7 @@ export function CivicDashboard() {
         </aside>
 
         <section className="order-4 rounded-lg border border-civic-line bg-civic-panel shadow-panel xl:col-span-2 xl:row-start-3">
+          {comparisonNotice && <p role="status" className="px-4 pt-4 text-sm text-civic-muted">{comparisonNotice}</p>}
           <ComparisonPanel
             comparison={comparison}
             metric={metric}
@@ -1059,6 +1107,7 @@ export function CivicDashboard() {
             pinnedIds={pinnedCompareIds}
             onPinnedIdsChange={(ids) => {
               setPinnedCompareIds(ids);
+              setComparisonNotice("");
               updateDashboardUrl({ compareIds: ids });
               setContextAnnouncement(ids.length ? `${ids.length} areas in your comparison.` : "Default comparison restored.");
             }}

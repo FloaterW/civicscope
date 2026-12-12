@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, Link as LinkIcon, Plus, X } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -53,6 +53,8 @@ const defaultComparisonNouns: Record<GeographyLevel, string> = {
   census_tract: "the most populous census tracts"
 };
 
+const actionClass = "inline-flex min-h-9 items-center gap-1.5 rounded-md border border-civic-line px-2.5 py-1.5 text-xs font-medium text-civic-muted transition enabled:hover:bg-civic-subtle enabled:hover:text-civic-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel";
+
 function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [number, number] {
   // Bar length must represent distance from zero, even for negative-only data.
   // A cohort of reported zeros still needs a non-degenerate numeric scale.
@@ -78,7 +80,23 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
     setChartTooltipKeyboard(keyboard);
   };
   const [compactChartLabels, setCompactChartLabels] = useState(true);
-  const [shareMessage, setShareMessage] = useState("");
+  const [shareNotice, setShareNotice] = useState<{ href: string; message: string } | null>(null);
+  if (shareNotice && shareNotice.href !== window.location.href) setShareNotice(null);
+  useEffect(() => {
+    if (!shareNotice) return;
+    const timer = window.setTimeout(() => setShareNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [shareNotice]);
+
+  async function copyViewLink() {
+    const href = window.location.href;
+    try {
+      await navigator.clipboard.writeText(href);
+      if (href === window.location.href) setShareNotice({ href, message: "View link copied." });
+    } catch {
+      if (href === window.location.href) setShareNotice({ href, message: "Copy the address from your browser to share this view." });
+    }
+  }
   const isTransit = isTransitMetric(metric);
   const showsRentRatio = ["rent_burden_pct", "affordability_index", "median_income", "median_rent"].includes(metric);
   const snapshotDate = transitSnapshotDate(transitSnapshot);
@@ -195,15 +213,14 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="inline-flex items-center gap-1 rounded-md border border-civic-line px-2.5 py-1.5 text-xs text-civic-ink" onClick={async () => {
-            try { await navigator.clipboard.writeText(window.location.href); setShareMessage("View link copied."); }
-            catch { setShareMessage("Copy the address from your browser to share this view."); }
-          }}><LinkIcon className="h-3.5 w-3.5" aria-hidden="true" />Copy view link</button>
+          <button type="button" className={actionClass} onClick={copyViewLink}>
+            <LinkIcon className="h-3.5 w-3.5" aria-hidden="true" />Copy view link
+          </button>
           {hasRows && (
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 rounded-md border border-civic-line px-2.5 py-1.5 text-xs font-medium text-civic-muted transition hover:bg-civic-subtle hover:text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel"
+              className={actionClass}
               aria-label="Export comparison data as CSV"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -219,7 +236,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
       {onPinnedIdsChange && <div className="mb-4 space-y-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!selectedGeography || pinnedIds.length >= 6 || pinnedIds.includes(selectedGeography.geoid)}
-            className="inline-flex items-center gap-1 rounded-md border border-civic-line px-2.5 py-1.5 text-civic-ink disabled:opacity-50"
+            className={actionClass}
             onClick={() => selectedGeography && onPinnedIdsChange([...pinnedIds, selectedGeography.geoid])}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add selected area to comparison
           </button>
@@ -233,7 +250,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
           })}
         </div>
       </div>}
-      <p role="status" className="text-xs text-civic-muted">{shareMessage}</p>
+      <p role="status" className="text-xs text-civic-muted">{shareNotice?.message}</p>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
         <div

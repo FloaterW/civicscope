@@ -26,6 +26,7 @@ function censusStatus(status: MetricFieldStatus | undefined): string {
 }
 
 function censusMethod(key: string, status: MetricFieldStatus | undefined): string {
+  if (status === "unavailable") return "Suppressed or unavailable";
   if (status === "estimated" && key === "rent_burden_pct") {
     return "Estimated from median rent and household income";
   }
@@ -38,7 +39,7 @@ function censusMethod(key: string, status: MetricFieldStatus | undefined): strin
   if (key === "affordability_index") {
     return "Derived from median rent and household income";
   }
-  return status === "unavailable" ? "Suppressed or unavailable" : "Published value";
+  return "Published value";
 }
 
 function rmsSourceLabel(source: CmhcRmsSource | undefined, zone?: string | null): string {
@@ -112,7 +113,7 @@ export function buildGeographyExportRows(
     ["Affordability index", "affordability_index"]
   ];
   for (const [label, key] of censusFields) {
-    const status = quality?.[key as keyof typeof quality];
+    const status = metrics[key] == null ? "unavailable" : quality?.[key as keyof typeof quality];
     add(
       label,
       metrics[key] as number | null,
