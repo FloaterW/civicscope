@@ -10,6 +10,14 @@ from urllib.error import HTTPError
 SOURCES = ("census", "cmhc", "transit")
 
 
+def source_verified(entry):
+    # A recent check of an incomplete snapshot cannot resolve the transit
+    # incident. The service week is historical and need not include today.
+    return entry.get("status") == "checked" and (
+        entry.get("source") != "transit" or entry.get("coverage") == "complete"
+    )
+
+
 def read(url):
     start = time.monotonic()
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "CivicScope-health-check"}), timeout=75) as response:
@@ -55,7 +63,7 @@ def check(api, frontend):
                 if label == "freshness":
                     sources = {source.get("source"): source for source in payload.get("sources", []) if isinstance(source, dict)}
                     result["source_checks"] = [{"source": name, "status": sources.get(name, {}).get("check_status", "unknown"), "coverage": sources.get(name, {}).get("coverage")} for name in SOURCES]
-                    result["freshness_warning"] = any(source["status"] != "checked" for source in result["source_checks"])
+                    result["freshness_warning"] = any(not source_verified(source) for source in result["source_checks"])
                 results.append(result)
                 error = None
                 break
@@ -78,9 +86,9 @@ def report(results):
     freshness = next((result for result in results if result["check"] == "freshness"), {})
     # An unavailable API cannot establish recovery of a previous freshness incident.
     freshness_result = "unknown" if not freshness or "error" in freshness else "failure" if freshness.get("freshness_warning") else "success"
-    checks = {entry["source"]: entry.get("status") for entry in freshness.get("source_checks", [])}
+    checks = {entry["source"]: source_verified(entry) for entry in freshness.get("source_checks", [])}
     source_results = {
-        name: "unknown" if freshness_result == "unknown" else "success" if checks.get(name) == "checked" else "failure"
+        name: "unknown" if freshness_result == "unknown" else "success" if checks.get(name) else "failure"
         for name in SOURCES
     }
     output = os.environ.get("GITHUB_OUTPUT")

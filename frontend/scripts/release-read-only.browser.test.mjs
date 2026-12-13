@@ -15,7 +15,12 @@ test('read-only guard survives real browser navigation and page teardown', { tim
     received.push({ method: request.method, path: new URL(request.url, 'http://localhost').pathname });
     if (request.method === 'POST') { response.writeHead(204); response.end(); return; }
     if (request.url === '/get-failure') { response.writeHead(503); response.end('expected failure'); return; }
-    response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+    // Chromium now disables unload by default. Opt in only on this local
+    // fixture so the legacy handler is actually exercised alongside pagehide.
+    response.writeHead(200, {
+      'Content-Type': 'text/html', 'Cache-Control': 'no-store',
+      'Permissions-Policy': 'unload=(self)',
+    });
     response.end(`<!doctype html><title>Local write guard regression</title><script>
       window.emit = () => fetch('/api/client-errors', {
         method: 'POST', body: 'fixed test fixture', credentials: 'omit', keepalive: true

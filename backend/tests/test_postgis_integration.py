@@ -76,6 +76,14 @@ def test_full_packaged_seed_populates_application_datasets(postgis_engine):
     assert transit_count > 0
 
 
+def test_transit_migration_roundtrip_on_postgres(postgis_engine):
+    from test_transit_migration import check_transit_roundtrip
+
+    with postgis_engine.connect() as connection:
+        # The disposable tables are local to this rolled-back transaction.
+        check_transit_roundtrip(connection)
+
+
 def test_transit_spatial_index_preserves_counts_and_zero_service_tracts(postgis_engine):
     from etl.load_transit import compute_scores_postgis, normalize_route_counts
 

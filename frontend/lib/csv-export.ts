@@ -10,6 +10,7 @@ import type {
 import {
   transitAgencyNames,
   transitMetricStatus,
+  transitServicePeriod,
   transitSnapshotDate
 } from "@/lib/transit";
 
@@ -189,10 +190,11 @@ export function buildGeographyExportRows(
     }
   }
 
+  const transitPeriod = transitServicePeriod(transitSnapshot) ?? "Current packaged GTFS snapshot";
   add(
     "Transit access score",
     metrics.transit_score,
-    "Current packaged GTFS snapshot",
+    transitPeriod,
     "Agency-published GTFS schedules",
     "Unique routes within 800m, normalized across GTA tracts",
     transitMetricStatus(metrics.data_quality?.transit_score, transitSnapshot)
@@ -200,7 +202,7 @@ export function buildGeographyExportRows(
   add(
     "Transit routes nearby",
     metrics.transit_route_count,
-    "Current packaged GTFS snapshot",
+    transitPeriod,
     "Agency-published GTFS schedules",
     "Unique scheduled routes with a stop within 800m",
     transitMetricStatus(metrics.data_quality?.transit_route_count, transitSnapshot)

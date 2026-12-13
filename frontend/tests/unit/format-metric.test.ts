@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatMetric, getMetricLabel, isCmhcMetric, mapDataCacheKey } from "@/lib/api";
+import { formatMetric, getMetricLabel, hasCmhcMapData, isCmhcMetric, mapDataCacheKey } from "@/lib/api";
+import type { MapData } from "@/types";
 
 describe("formatMetric", () => {
   it("formats currency for median_income", () => {
@@ -88,6 +89,28 @@ describe("isCmhcMetric", () => {
 });
 
 describe("mapDataCacheKey", () => {
+  it("only shares Census geometry when CMHC values and field provenance match the requested year", () => {
+    const entry = { data_quality: { metric_status: "official" }, source: "CMHC" };
+    const data = {
+      metadata: {
+        cmhc_year: 2025, available_years: [2024, 2025],
+        metric_catalog: {
+          average_rent_total: entry, vacancy_rate: entry, housing_starts_total: entry, housing_completions: entry
+        }
+      },
+      features: [2025, 2025].map(year => ({ properties: { cmhc_metrics: { year } } }))
+    } as MapData;
+    expect(hasCmhcMapData(data, 2025)).toBe(true);
+    expect(hasCmhcMapData(data, 2024)).toBe(false);
+    expect(hasCmhcMapData({ ...data, features: [] }, 2025)).toBe(false);
+    data.features[0].properties.cmhc_metrics!.year = 2024;
+    expect(hasCmhcMapData(data, 2025)).toBe(false);
+    data.features[0].properties.cmhc_metrics = null;
+    expect(hasCmhcMapData(data, 2025)).toBe(true);
+    delete data.metadata.metric_catalog!.vacancy_rate;
+    expect(hasCmhcMapData(data, 2025)).toBe(false);
+  });
+
   it("reuses census payloads across census and transit metrics", () => {
     expect(mapDataCacheKey("census_tract", "median_income")).toBe(
       mapDataCacheKey("census_tract", "transit_score")

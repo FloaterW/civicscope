@@ -396,6 +396,11 @@ def seed_cmhc_tract_data(db: Session, force: bool = False) -> int:
     existing = db.query(CmhcTractMetric).count()
     if existing and not force and not _cmhc_tract_content_changed(db, seed_rows, known):
         return 0
+    if existing and not force and settings.app_env == "production":
+        raise RuntimeError(
+            "Production CMHC tract data differs from the packaged seed. Apply an audited "
+            "data migration. Automatic destructive reseeding is disabled."
+        )
     if existing:
         db.query(CmhcTractMetric).delete()
         db.flush()

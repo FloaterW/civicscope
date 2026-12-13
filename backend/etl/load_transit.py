@@ -3,7 +3,7 @@
 Downloads GTFS static feeds from GTA transit agencies (TTC, MiWay, GO Transit,
 Brampton Transit, Durham Region Transit), parses stop-route relationships, loads
 stops into a temporary PostGIS table, and performs a spatial join to count unique
-transit routes within 800m of each census tract boundary. Results are normalized
+active routes with stops inside or within 800m of each tract. Results are normalized
 to a 0-100 score using decile clamping and written to the metrics table.
 
 Usage:
@@ -23,15 +23,18 @@ import os
 import sys
 import time
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from etl.transit_calendar import SERVICE_TIMEZONE, service_calendar_policy, validate_route_identity_periods
 
 GTFS_CACHE_DIR = PROJECT_ROOT / "app" / "data" / "gtfs_cache"
 
@@ -55,9 +58,10 @@ AGENCY_NAMES = {
 BUFFER_METERS = 800
 MIN_AGENCIES = len(GTFS_FEEDS)
 DEFAULT_CACHE_MAX_AGE_HOURS = 24.0
-METHOD_VERSION = "routes-within-800m-all-tracts-v2"
+METHOD_VERSION = "routes-within-800m-service-week-v3"
 CANONICAL_SCORES_PATH = PROJECT_ROOT / "app" / "data" / "transit_scores.csv"
 CANONICAL_MANIFEST_PATH = PROJECT_ROOT / "app" / "data" / "transit_manifest.json"
+CANONICAL_ROUTES_PATH = PROJECT_ROOT / "app" / "data" / "transit_routes.geojson"
 
 
 def download_feed(
@@ -90,7 +94,9 @@ def download_feed(
         return dest, False
 
 
-def parse_gtfs_stop_routes(zip_path: Path) -> dict[tuple[float, float], set[str]]:
+def parse_gtfs_stop_routes(
+    zip_path: Path, active_services: set[str] | None = None,
+) -> dict[tuple[float, float], set[str]]:
     """Parse a GTFS zip and return {(lat, lon): set_of_route_ids}."""
     if not zip_path.exists() or zip_path.stat().st_size == 0:
         return {}
@@ -119,19 +125,15 @@ def parse_gtfs_stop_routes(zip_path: Path) -> dict[tuple[float, float], set[str]
     stops_raw = read_csv("stops.txt")
     stop_times_raw = read_csv("stop_times.txt")
     trips_raw = read_csv("trips.txt")
-    routes_raw = read_csv("routes.txt")
+    zf.close()
 
     if not stops_raw or not stop_times_raw or not trips_raw:
         return {}
 
-    route_name_map = {}
-    for r in routes_raw:
-        rid = r.get("route_id", "")
-        route_name_map[rid] = r.get("route_short_name") or r.get("route_long_name") or rid
-
     trip_to_route: dict[str, str] = {}
     for t in trips_raw:
-        trip_to_route[t["trip_id"]] = t["route_id"]
+        if active_services is None or t["service_id"] in active_services:
+            trip_to_route[t["trip_id"]] = t["route_id"]
 
     stop_to_routes: dict[str, set[str]] = {}
     for st in stop_times_raw:
@@ -156,11 +158,16 @@ def parse_gtfs_stop_routes(zip_path: Path) -> dict[tuple[float, float], set[str]
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             continue
         routes = stop_to_routes.get(sid, set())
+        if not routes:
+            continue
         tagged = {f"{agency_tag}:{r}" for r in routes}
         key = (round(lat, 6), round(lon, 6))
         result.setdefault(key, set()).update(tagged)
 
-    zf.close()
+    if active_services is not None:
+        active_routes = {f"{agency_tag}:{rid}" for rid in trip_to_route.values()}
+        if active_routes != set().union(*result.values()):
+            raise ValueError(f"{agency_tag}: active route missing valid stop coordinates")
     return result
 
 
@@ -297,6 +304,7 @@ def write_manifest(
     agencies_with_data: list[str],
     scores_path: Path,
     score_count: int,
+    service_start: date,
 ) -> None:
     included = []
     for agency in agencies_with_data:
@@ -328,11 +336,7 @@ def write_manifest(
             "method": "linear-10th-to-90th-percentiles-clamped-0-100",
             "universe": "all-supported-census-tracts-including-zero-route-tracts",
         },
-        "service_calendar_policy": {
-            "method": "all-trips-in-each-downloaded-feed",
-            "calendar_filtering": False,
-            "service_reference_date": None,
-        },
+        "service_calendar_policy": service_calendar_policy(service_start),
         "included_agencies": included,
         "missing_agencies": missing,
         "artifacts": {
@@ -342,9 +346,9 @@ def write_manifest(
             }
         },
         "notes": [
-            "Scores count unique scheduled routes with a stop within 800 metres of a census tract boundary.",
+            "Scores count unique agency routes with a stop inside or within 800 metres of a census tract.",
             "The score does not measure service frequency or travel time.",
-            "All trips in the feed are included without calendar/calendar_dates filtering; retrieval time is not an operating-service date.",
+            "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. All five configured agencies serve every date in a complete snapshot.",
             "Coverage is relative to the configured agency list, not all transit operators in the GTA.",
         ],
     }
@@ -385,22 +389,29 @@ def main() -> None:
     parser.add_argument("--manifest-output", type=Path, help="Manifest output path")
     parser.add_argument("--routes-output", type=Path, help="Also regenerate route shapes from these exact feeds.")
     parser.add_argument(
+        "--service-start", type=date.fromisoformat,
+        help="First of seven Toronto service dates (YYYY-MM-DD, default: today in Toronto)",
+    )
+    parser.add_argument(
         "--allow-partial",
         action="store_true",
         help="Allow diagnostic CSV output with missing agencies; requires explicit noncanonical --output.",
     )
     args = parser.parse_args()
+    service_start = args.service_start or datetime.now(ZoneInfo(SERVICE_TIMEZONE)).date()
 
     output_path = args.output or CANONICAL_SCORES_PATH
-    if args.allow_partial and (
-        not args.generate_csv
-        or args.output is None
-        or output_path.resolve() == CANONICAL_SCORES_PATH.resolve()
-    ):
-        parser.error(
-            "--allow-partial is diagnostic only and requires --generate-csv with an "
-            "explicit noncanonical --output path."
-        )
+    if args.allow_partial:
+        packaged = {path.resolve() for path in (
+            CANONICAL_SCORES_PATH, CANONICAL_MANIFEST_PATH, CANONICAL_ROUTES_PATH,
+        )}
+        destinations = (output_path, args.manifest_output or output_path.with_suffix(".manifest.json"),
+                        args.routes_output)
+        if not args.generate_csv or any(path and path.resolve() in packaged for path in destinations):
+            parser.error(
+                "--allow-partial is diagnostic only and requires --generate-csv with an "
+                "explicit noncanonical --output path and noncanonical manifest and route paths."
+            )
 
     db_url = args.db_url or os.environ.get(
         "DATABASE_URL",
@@ -424,13 +435,17 @@ def main() -> None:
 
     print("\n2. Parsing stop-route relationships...")
     all_feeds: dict[str, dict[tuple[float, float], set[str]]] = {}
+    agency_services: dict[str, set[str]] = {}
     agencies_with_data: list[str] = []
     for agency in GTFS_FEEDS:
         zip_path = GTFS_CACHE_DIR / f"{agency}.zip"
+        stops = {}
         if agency not in failed_agencies and zip_path.is_file():
-            from etl.transit_calendar import validate_route_identity_periods
-            validate_route_identity_periods(zip_path)
-        stops = {} if agency in failed_agencies else parse_gtfs_stop_routes(zip_path)
+            active = validate_route_identity_periods(zip_path, service_start)
+            if not active:
+                raise ValueError(f"{agency}: no active service IDs")
+            agency_services[agency] = active
+            stops = parse_gtfs_stop_routes(zip_path, active)
         print(f"  {agency}: {len(stops)} stops")
         all_feeds[agency] = stops
         if stops:
@@ -477,13 +492,13 @@ def main() -> None:
             if output_path.resolve() == CANONICAL_SCORES_PATH.resolve()
             else output_path.with_suffix(".manifest.json")
         )
-        write_manifest(manifest_path, agencies_with_data, output_path, len(scores))
+        write_manifest(manifest_path, agencies_with_data, output_path, len(scores), service_start)
         if args.routes_output:
             from etl.transit_routes import write_routes
-            feature_count = write_routes(agencies_with_data, args.routes_output)
+            feature_count = write_routes(agencies_with_data, args.routes_output, agency_services)
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["artifacts"][args.routes_output.name] = {"sha256": _sha256(args.routes_output), "feature_count": feature_count}
-            manifest["notes"].append("Overlay shows the most frequently scheduled shape per route; scores use all stop-route relationships from the same feeds.")
+            manifest["notes"].append("The overlay shows the most common shape among active trip records per route. Scores use all active stop-route relationships.")
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
         print(f"Wrote transit provenance manifest to {manifest_path}")
     else:

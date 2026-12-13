@@ -65,14 +65,12 @@ complete for counts.
 
 ## What the app does today
 
-The production loader ingests real CMHC census-tract starts and completions for 1,244
-of 1,334 GTA tracts and validates every metric/CMA/year slice against CMHC's published
-total. Exact tract rows are `official`; pre-2021 parent-tract splits are
-`estimated_parent`; uncovered tracts retain the renter-share municipal allocation.
-Vacancy and average rent use the official CMHC tract-to-survey-zone crosswalk for 1,232
-tracts and a per-value parent-municipality fallback for the remaining 102. Bedroom-rent
-and other RMS fields remain municipality-level until a validated tract/zone source is
-added. The detail panel and CSV export disclose source, method, period, and status.
+The [December 2026 review](official-data-2026-12-13.md) corrected the metro codes
+and verified all 1,334 recent starts and survey-zone assignments. The package uses
+2018–22 starts and completions where covered, 2023–25 direct starts, and October
+2024–25 rates where published. The API labels parent and municipal estimates.
+The recommendations below are historical research. Direct tract rental counts
+remain on hold pending evidence of compatible boundary vintages.
 
 ## Recommendation (layered, per metric family)
 

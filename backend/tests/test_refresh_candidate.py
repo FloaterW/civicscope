@@ -13,6 +13,8 @@ import pytest
 from app.services import data_status
 from etl import refresh_candidate as refresh
 from etl import transit_routes
+from etl.load_transit import GTFS_FEEDS, METHOD_VERSION
+from etl.transit_calendar import service_calendar_policy
 
 
 def put_json(path, value):
@@ -28,9 +30,13 @@ def artifact_dirs(tmp_path):
         put_json(directory / "demo_seed.json", seed)
         (directory / "statcan_ct_metrics.csv").write_text("geoid,year\ntract,2021\n")
         (directory / "transit_scores.csv").write_text("geoid,transit_score\ntract,42\n")
-        put_json(directory / "transit_routes.geojson", {"type": "FeatureCollection", "features": [{"properties": {"agency_id": "ttc"}}]})
+        put_json(directory / "transit_routes.geojson", {"type": "FeatureCollection", "features": [
+            {"properties": {"agency_id": agency}} for agency in GTFS_FEEDS
+        ]})
         put_json(directory / "transit_manifest.json", {
-            "coverage_status": "complete", "included_agencies": [{"id": "ttc"}],
+            "coverage_status": "complete", "included_agencies": [{"id": agency} for agency in GTFS_FEEDS],
+            "method_version": METHOD_VERSION,
+            "service_calendar_policy": service_calendar_policy(datetime(2026, 12, 7).date()),
             "artifacts": {name: {"sha256": refresh.digest(directory / name)} for name in ("transit_scores.csv", "transit_routes.geojson")},
         })
     return before, after
@@ -61,7 +67,10 @@ def test_cmhc_candidate_cannot_drop_an_existing_tract_value(artifact_dirs):
         refresh.validate_candidate("cmhc", before, after)
 
 
-@pytest.mark.parametrize("fault", ["partial", "agency", "missing_tract", "duplicate_tract", "hash", "geographies", "missing_artifact"])
+@pytest.mark.parametrize("fault", [
+    "partial", "agency", "omitted_agency", "overlay", "missing_tract", "duplicate_tract",
+    "hash", "geographies", "missing_artifact", "missing_policy", "incomplete_week", "unfiltered",
+])
 def test_rejects_invalid_transit_candidate(artifact_dirs, fault):
     before, after = artifact_dirs
     manifest = json.loads((after / "transit_manifest.json").read_text())
@@ -69,6 +78,20 @@ def test_rejects_invalid_transit_candidate(artifact_dirs, fault):
         manifest["coverage_status"] = "partial"
     elif fault == "agency":
         manifest["included_agencies"].append({"id": "miway"})
+    elif fault == "omitted_agency":
+        manifest["included_agencies"].pop()
+    elif fault == "overlay":
+        path = after / "transit_routes.geojson"
+        overlay = json.loads(path.read_text())
+        overlay["features"].pop()
+        put_json(path, overlay)
+        manifest["artifacts"][path.name]["sha256"] = refresh.digest(path)
+    elif fault == "missing_policy":
+        del manifest["service_calendar_policy"]
+    elif fault == "incomplete_week":
+        manifest["service_calendar_policy"]["service_end_date"] = "2026-12-12"
+    elif fault == "unfiltered":
+        manifest["service_calendar_policy"]["calendar_filtering"] = False
     elif fault == "missing_tract":
         (after / "transit_scores.csv").write_text("geoid,transit_score\n")
     elif fault == "duplicate_tract":
@@ -381,7 +404,8 @@ def test_monitor_preserves_http_status_without_sensitive_response(monitor, monke
 def test_monitor_reports_freshness_separately_from_availability(monitor, monkeypatch, tmp_path, status, expected):
     def read(url):
         payload = archive_response() if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1359,
-            "sources": [{"source": name, "check_status": status} for name in ("census", "cmhc", "transit")]}
+            "sources": [{"source": name, "check_status": status, "coverage": "complete" if name == "transit" else None}
+                        for name in ("census", "cmhc", "transit")]}
         return (b"CivicScope" if url == "https://frontend.example" else json.dumps(payload).encode()), 0.1
     monkeypatch.setattr(monitor, "read", read)
     output = tmp_path / "outputs"
@@ -391,6 +415,26 @@ def test_monitor_reports_freshness_separately_from_availability(monitor, monkeyp
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert outputs["freshness_result"] == expected
     assert json.loads(outputs["source_results"]) == {name: expected for name in ("census", "cmhc", "transit")}
+
+
+@pytest.mark.parametrize("coverage", [None, "partial", "unknown"])
+def test_recent_partial_transit_keeps_only_its_source_incident_open(monitor, monkeypatch, tmp_path, coverage):
+    def read(url):
+        payload = archive_response() if "trreb-archive" in url else {
+            "status": "ok", "population": 100, "geography_count": 1359,
+            "sources": [{"source": name, "check_status": "checked", "coverage": coverage}
+                        for name in ("census", "cmhc", "transit")],
+        }
+        return (b"CivicScope" if url == "https://frontend.example" else json.dumps(payload).encode()), 0.1
+
+    monkeypatch.setattr(monitor, "read", read)
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert monitor.report(monitor.check("https://api.example", "https://frontend.example")) == 0
+    results = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert results["freshness_result"] == "failure"
+    assert json.loads(results["source_results"]) == {"census": "success", "cmhc": "success", "transit": "failure"}
 
 
 def test_unavailable_freshness_cannot_close_existing_incident(monitor, monkeypatch, tmp_path):

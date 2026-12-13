@@ -68,7 +68,7 @@ def create_app(auto_initialize: bool = True) -> FastAPI:
         allow_methods=["GET", "HEAD", "OPTIONS"],
         allow_headers=["Accept", "Accept-Language", "Content-Type"],
     )
-    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
     CACHEABLE_PREFIXES = (
         "/api/map-data",

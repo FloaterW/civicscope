@@ -222,7 +222,7 @@ def _optional_int(value: str | None) -> int | None:
     return int(parsed) if parsed is not None else None
 
 
-def fetch_rms_summary_csv(year: int) -> str:
+def fetch_rms_summary_csv(year: int, *, cma: str = str(TORONTO_CMA_GEO_ID)) -> str:
     """Fetch the RMS Summary CSV from HMIP via POST.
 
     The ExportTable endpoint requires POST with specific form parameters.
@@ -230,7 +230,7 @@ def fetch_rms_summary_csv(year: int) -> str:
     """
     params = {
         "TableId": TABLE_RMS_SUMMARY,
-        "GeographyId": str(TORONTO_CMA_GEO_ID),
+        "GeographyId": cma,
         "GeographyTypeId": str(GEO_TYPE_CMA),
         "BreakdownGeographyTypeId": str(GEO_TYPE_ZONE),
         "DisplayAs": "Table",

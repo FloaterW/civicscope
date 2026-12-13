@@ -10,7 +10,7 @@ from pathlib import Path
 from etl.load_transit import AGENCY_NAMES, GTFS_CACHE_DIR
 
 
-def route_features(agency: str, path: Path) -> list[dict]:
+def route_features(agency: str, path: Path, active_services: set[str] | None = None) -> list[dict]:
     with zipfile.ZipFile(path) as archive:
         names = {name.split("/")[-1]: name for name in archive.namelist()}
         def rows(name):
@@ -20,9 +20,15 @@ def route_features(agency: str, path: Path) -> list[dict]:
                 yield from csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig"))
         routes = {row["route_id"]: row for row in rows("routes.txt")}
         candidates = defaultdict(Counter)
+        active_routes = set()
         for trip in rows("trips.txt"):
+            if active_services is not None and trip["service_id"] not in active_services:
+                continue
+            active_routes.add(trip["route_id"])
             if trip.get("shape_id"):
                 candidates[trip["route_id"]][trip["shape_id"]] += 1
+        if active_services is not None and active_routes != set(candidates):
+            raise ValueError(f"{agency}: active route missing representative shape")
         chosen = {route: counts.most_common(1)[0][0] for route, counts in candidates.items()}
         wanted = set(chosen.values())
         shapes = defaultdict(list)
@@ -53,7 +59,15 @@ def route_features(agency: str, path: Path) -> list[dict]:
         return features
 
 
-def write_routes(agencies: list[str], output: Path) -> int:
-    features = [feature for agency in agencies for feature in route_features(agency, GTFS_CACHE_DIR / f"{agency}.zip")]
+def write_routes(
+    agencies: list[str], output: Path, agency_services: dict[str, set[str]] | None = None,
+) -> int:
+    features = [
+        feature for agency in agencies
+        for feature in route_features(
+            agency, GTFS_CACHE_DIR / f"{agency}.zip",
+            agency_services[agency] if agency_services is not None else None,
+        )
+    ]
     output.write_text(json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")), encoding="utf-8")
     return len(features)

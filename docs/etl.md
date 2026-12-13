@@ -97,6 +97,26 @@ The frontend uses `detail=display` by default so the map remains responsive whil
 
 The map payload includes all relevant values plus a per-metric metadata catalog. The frontend caches one payload per geography/data-family/year and changes metrics in that family locally. A different CMHC year, geography level, or Census/CMHC family triggers a new request.
 
+## CMHC tract verification
+
+Run the commands from `backend` with the backend dependencies installed. Use a fresh
+output path for the pilot. Each command contacts official CMHC services. These
+examples leave the application database and packaged CSV files unchanged.
+
+```bash
+python etl/load_cmhc_tracts.py --generate-csv --output ../out/reviewed-scss.csv
+python -m etl.verify_cmhc_zones
+python -m etl.pilot_cmhc_rms_tracts --year 2025 --output ../out/rms-2025-pilot
+```
+
+The SCSS loader defaults to 2018–25 starts and 2018–22 completions. Scheduled
+candidates derive supported years from the packaged nonempty cells. An independent
+CMHC geographic directory check precedes the annual exports. The zone verifier
+checks October 2024 and 2025 RMS totals, assignments and rates. Neither the pilot
+nor zone verification promotes rental counts or overwrites official values.
+See the [December source review](official-data-2026-12-13.md) for geographic
+codes, coverage and limitations.
+
 ## Publication Safety
 
 Canonical seed refreshes are fail-closed and atomic. Census tract geometry and metric
@@ -118,12 +138,21 @@ Every canonical generation also writes `app/data/transit_manifest.json` with age
 coverage, timestamps, method parameters, and artifact hashes. As with the other loaders,
 `--allow-partial` requires an explicit noncanonical output and cannot update the database.
 
-New transit candidates identify the calculation as
-`routes-within-800m-all-tracts-v2`: percentile normalization includes every supported
-tract, including zero-route tracts. The manifest explicitly records that the importer
-uses all trips in each feed without evaluating service calendars. A feed retrieval
-date is not a claim that those routes operate on that date. This method/version change
-applies to newly generated candidates; it does not revise the published snapshot.
+The loader uses `routes-within-800m-service-week-v3`. Its default start date
+is today in `America/Toronto`. To replay a candidate offline, use
+`--skip-download --service-start YYYY-MM-DD` with its original, verified GTFS
+ZIPs. Keep the original retrieval timestamps. The selected service week runs
+through the sixth day after the start date, inclusive.
+
+Each configured agency must have a scheduled trip on every service date.
+The importer applies weekday schedules, added dates and cancellations before
+selecting trips for both the route overlay and the scores. An active route must
+have stops with valid coordinates and a representative shape. Two active route
+IDs with the same operator, short name, long name and mode in disjoint schedule
+periods hold the refresh for review. No route names are merged. Score
+normalization includes all tracts, including tracts with zero routes.
+See the [December 13 review](transit-review-2026-12-13.md) for reproduction,
+coverage limits and promotion checks.
 
 ## Isolated refreshes and incident handling
 

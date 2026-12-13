@@ -3,12 +3,14 @@ import { AlertTriangle, CheckCircle2, CircleHelp } from "lucide-react";
 import {
   transitAgencyNames,
   transitCoverageLabel,
+  transitServicePeriod,
   transitSnapshotDate
 } from "@/lib/transit";
 import type { TransitSnapshot } from "@/types";
 
 export function TransitCoverageNotice({ snapshot }: { snapshot?: TransitSnapshot }) {
   const status = snapshot?.coverage_status ?? "unknown";
+  const period = transitServicePeriod(snapshot);
   const Icon =
     status === "complete" ? CheckCircle2 : status === "partial" ? AlertTriangle : CircleHelp;
   const tone =
@@ -32,7 +34,7 @@ export function TransitCoverageNotice({ snapshot }: { snapshot?: TransitSnapshot
       {snapshot?.missing_agencies.length ? (
         <p>Not included: {transitAgencyNames(snapshot.missing_agencies)}.</p>
       ) : null}
-      <p>Snapshot date: {transitSnapshotDate(snapshot)}.</p>
+      <p>{period ? `Scheduled service from ${period}.` : `Snapshot date: ${transitSnapshotDate(snapshot)}.`}</p>
     </div>
   );
 }

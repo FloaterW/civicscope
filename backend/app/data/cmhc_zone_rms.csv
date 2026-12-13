@@ -1,34 +1,69 @@
 zone_name,year,vacancy_rate,average_rent_total,rental_universe
 "Aurora, Newmkt, Whit-St.",2024,2.4,1761.0,2312.0
-Bradford/West Gwillimbury/New Tecumseth,2024,1.9,1417.0,725.0
+"Aurora, Newmkt, Whit-St.",2025,5.4,2053.0,2497.0
 Brampton (East),2024,1.6,1823.0,4711.0
+Brampton (East),2025,3.8,1907.0,4711.0
 Brampton (West),2024,3.6,1870.0,7296.0
+Brampton (West),2025,4.6,1953.0,7195.0
+Burlington,2024,1.8,1929.0,10123.0
+Burlington,2025,2.0,1977.0,10125.0
 Caledon,2024,,,224.0
+Caledon,2025,,,224.0
+Clarington,2024,,1563.0,832.0
+Clarington,2025,1.6,1728.0,757.0
 East York,2024,1.7,1623.0,18656.0
+East York,2025,3.5,1715.0,18652.0
 Etobicoke (Central),2024,1.6,1996.0,17015.0
+Etobicoke (Central),2025,1.9,2162.0,17023.0
 Etobicoke (North),2024,1.1,1834.0,5939.0
+Etobicoke (North),2025,1.5,2047.0,5887.0
 Etobicoke (South),2024,4.1,1675.0,11207.0
+Etobicoke (South),2025,2.7,1630.0,10961.0
 Markham,2024,2.0,1831.0,1631.0
+Markham,2025,,1942.0,1631.0
 Milton/Halton Hills,2024,2.1,1512.0,1049.0
+Milton/Halton Hills,2025,1.8,1600.0,1049.0
 Mississauga (Northeast),2024,2.4,1825.0,13179.0
+Mississauga (Northeast),2025,4.0,1908.0,13207.0
 Mississauga (Northwest),2024,2.6,1978.0,4332.0
+Mississauga (Northwest),2025,4.1,2182.0,4506.0
 Mississauga (South),2024,5.6,1893.0,12638.0
-North Ward,2024,2.4,1446.0,3360.0
+Mississauga (South),2025,3.4,1819.0,12711.0
 North York (N.Central),2024,1.1,1950.0,13419.0
+North York (N.Central),2025,2.2,1989.0,13415.0
 North York (Northeast),2024,1.1,2096.0,12874.0
+North York (Northeast),2025,2.3,2081.0,13378.0
 North York (Northwest),2024,1.0,1572.0,21123.0
+North York (Northwest),2025,2.6,1700.0,21125.0
 North York (Southeast),2024,2.0,1903.0,18038.0
+North York (Southeast),2025,2.7,1842.0,18038.0
 North York (Southwest),2024,2.9,1775.0,9361.0
+North York (Southwest),2025,2.8,1728.0,9637.0
 Oakville,2024,3.2,2116.0,5698.0
-Orangeville/Mono,2024,2.7,1376.0,1079.0
+Oakville,2025,3.3,2192.0,5829.0
+Oshawa (North),2024,2.5,1668.0,4143.0
+Oshawa (North),2025,2.9,1828.0,4050.0
+Oshawa (South/Central),2024,4.1,1756.0,6254.0
+Oshawa (South/Central),2025,4.7,1743.0,6262.0
 Pickering/Ajax/Uxbridge,2024,1.0,1677.0,2962.0
+Pickering/Ajax/Uxbridge,2025,1.8,1770.0,2974.0
 Richmond Hill/Vaughan/King,2024,2.4,1762.0,2438.0
+Richmond Hill/Vaughan/King,2025,2.4,1726.0,2413.0
 Scarborough (Central),2024,2.0,1705.0,18371.0
+Scarborough (Central),2025,2.7,1754.0,18422.0
 Scarborough (East),2024,1.1,1699.0,10132.0
+Scarborough (East),2025,1.9,1816.0,10128.0
 Scarborough (North),2024,0.9,1684.0,7007.0
-South Ward,2024,3.7,1250.0,2904.0
+Scarborough (North),2025,2.3,1717.0,7007.0
 Toronto (Central),2024,3.5,2092.0,35300.0
+Toronto (Central),2025,2.8,2163.0,36100.0
 Toronto (East),2024,2.9,1673.0,5812.0
+Toronto (East),2025,2.6,1685.0,5735.0
 Toronto (North),2024,2.2,2033.0,32723.0
+Toronto (North),2025,3.3,2057.0,32690.0
 Toronto (West),2024,3.7,1752.0,26772.0
+Toronto (West),2025,3.9,1945.0,26323.0
+Whitby,2024,3.6,1641.0,2476.0
+Whitby,2025,2.5,1634.0,2482.0
 York,2024,3.4,1843.0,18186.0
+York,2025,3.3,1864.0,18299.0

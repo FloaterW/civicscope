@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from app.models import CmhcMetric, Geography
+from test_cmhc_tract_migration import check_tract_migration
 from test_cmhc_corrections import (
     assert_custom_values_preserved,
     assert_scoped_correction_round_trip,
@@ -38,3 +39,14 @@ def test_postgres_cmhc_correction_is_scoped_idempotent_and_preserves_custom_valu
         with control.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         control.dispose()
+
+
+@pytest.mark.skipif(not os.getenv("POSTGIS_TEST_DATABASE_URL"), reason="Dedicated PostGIS test database required")
+def test_postgres_tract_migration():
+    engine = create_engine(os.environ["POSTGIS_TEST_DATABASE_URL"])
+    try:
+        with engine.connect() as connection:
+            # The temporary tables and every update are rolled back on exit.
+            check_tract_migration(connection)
+    finally:
+        engine.dispose()

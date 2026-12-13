@@ -108,9 +108,27 @@ function validateConstruction(payload, metric, year, status) {
       sources[source] = (sources[source] || 0) + 1;
     }
   }
-  assert(sources.estimated > 0, 'Expected municipality allocation fallback');
-  if (status === 'estimated') assert.equal(sources.official || 0, 0);
-  else assert(sources.official > 0, 'Expected official observations in mixed year');
+  if (status === 'official') {
+    assert.equal(sources.official, payload.features.length);
+    const rows = new Map(payload.features.map(({ properties }) => [properties.geoid, properties]));
+    assert.equal(rows.get('5320001.00').value, 6);
+    assert.equal(rows.get('5350017.01').value, 0);
+    assert.equal(rows.get('5370201.00').value, 0);
+    assert.equal(rows.get('5320001.00').cmhc_metrics.average_rent_total, 1743);
+    assert.equal(rows.get('5370201.00').cmhc_metrics.average_rent_total, 1977);
+    assert.equal(rows.get('5350528.31').metrics.transit_route_count, 15);
+    assert.equal(rows.get('5350528.31').metrics.transit_score, 70);
+    const snapshot = payload.metadata.transit_snapshot;
+    assert.equal(snapshot.coverage_status, 'complete');
+    assert.equal(snapshot.method_version, 'routes-within-800m-service-week-v3');
+    assert.equal(snapshot.service_calendar_policy.service_reference_date, '2026-12-07');
+    assert.equal(snapshot.service_calendar_policy.service_end_date, '2026-12-13');
+  } else if (status === 'estimated') {
+    assert(sources.estimated > 0, 'Expected municipality allocation fallback');
+    assert.equal(sources.official || 0, 0);
+  } else {
+    assert(sources.official > 0 && sources.estimated_parent > 0, 'Expected published and parent-allocated counts');
+  }
   return { metric, year, status, sources, label: payload.metadata.data_quality.label };
 }
 async function capture(name) {
@@ -267,8 +285,8 @@ async function main() {
   apiContext = await playwright.request.newContext();
   await checkpoint('Both services serve the expected healthy release', () => verifyRelease(config.waitSeconds));
   for (const [metric, year, status] of [
-    ['housing_starts_total', 2025, 'estimated'],
-    ['housing_starts_total', 2024, 'mixed'],
+    ['housing_starts_total', 2025, 'official'],
+    ['housing_starts_total', 2022, 'mixed'],
     ['housing_completions', 2025, 'estimated']
   ]) await checkpoint(`API tract ${metric} ${year} ${status}`, async () =>
     validateConstruction(await apiGet({ metric, year: String(year), type: 'census_tract' }), metric, year, status));
@@ -294,17 +312,18 @@ async function main() {
   await instrument();
   const estimated = 'CMHC (estimated tract allocation)';
   const mixed = 'CMHC tract values (official + estimated)';
-  await checkpoint('UI tract starts 2025 estimated', async () => {
+  await checkpoint('UI tract starts 2025 published', async () => {
     await page.goto(`${base.origin}/?level=census_tract&metric=housing_starts_total&year=2025&geoid=5350400.16`, { waitUntil: 'domcontentloaded' });
-    await mapReady('housing_starts_total', 2025, estimated);
-    await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-triangle-alert/);
-    await capture('tract-starts-2025-estimated');
+    await mapReady('housing_starts_total', 2025, 'Official CMHC tract values');
+    await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-badge-check/);
+    await capture('tract-starts-2025-published');
   });
-  await checkpoint('UI tract starts 2024 mixed and 320px layout', async () => {
-    markDataSuperseded('data-year:2024');
-    await page.getByLabel('CMHC data year', { exact: true }).selectOption('2024');
-    await mapReady('housing_starts_total', 2024, mixed);
-    return compactLayout('tract-starts-2024-mixed-320');
+  await checkpoint('UI tract starts 2022 mixed and 320px layout', async () => {
+    markDataSuperseded('data-year:2022');
+    await page.getByLabel('CMHC data year', { exact: true }).selectOption('2022');
+    await mapReady('housing_starts_total', 2022, mixed);
+    await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-triangle-alert/);
+    return compactLayout('tract-starts-2022-mixed-320');
   });
   await checkpoint('UI tract completions 2025 estimated', async () => {
     markDataSuperseded('metric:housing-completions');
@@ -329,7 +348,11 @@ async function main() {
     assert.equal(response.status(), 200);
     const routes = await response.json();
     const present = [...new Set(routes.features.map(feature => feature.properties.transit_category))];
-    assert(present.length > 0);
+    assert.equal(new URL(response.url()).searchParams.get('detail'), 'display');
+    assert.equal(routes.features.length, 449);
+    assert(present.includes('brampton'));
+    results.transitDisplayBytes = (await response.body()).length;
+    assert(results.transitDisplayBytes < 1000000, 'Transit display exceeded 1 MB before compression');
     results.transitCategories = present;
     await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-status', 'loaded');
     const labels = { ttc_subway: 'Subway', ttc_other: 'Bus / Streetcar', go_transit: 'GO Transit', miway: 'MiWay', durham_rt: 'Durham RT', brampton: 'Brampton Transit' };
@@ -343,7 +366,6 @@ async function main() {
     await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-visible', 'false');
     await page.getByRole('button', { name: 'Select all', exact: true }).click();
     await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-visible', 'true');
-    if (!present.includes('brampton')) await expect(page.getByRole('checkbox', { name: /Brampton Transit/ })).not.toBeChecked();
     const chosen = page.getByRole('checkbox', { name: labels[present[0]], exact: true });
     await chosen.focus();
     await chosen.press('Space');
@@ -363,7 +385,6 @@ async function main() {
     await mapReady('housing_completions', 2025, 'CMHC Starts & Completions Survey', 'municipality');
     const after = await page.locator('#transit-layer-panel input[type="checkbox"]').evaluateAll(inputs => inputs.map(input => ({ label: input.parentElement.textContent.trim(), checked: input.checked, disabled: input.disabled })));
     assert.deepEqual(after, results.transitPreferenceBefore);
-    if (!results.transitCategories.includes('brampton')) await expect(page.getByRole('checkbox', { name: /Brampton Transit/ })).toBeDisabled();
     const layout = await compactLayout('municipality-scss-transit-dark-320');
     await page.locator('#transit-layer-panel').screenshot({ path: path.join(output, 'transit-dark-320.png') });
     results.screenshots.push('transit-dark-320.png');
@@ -553,10 +574,19 @@ async function main() {
       await page.screenshot({ path: path.join(output, `trreb-${width}.png`), fullPage: false });
       results.screenshots.push(`trreb-${width}.png`);
     }
-    // Archive completion precedes the queued summary/comparison responses after
-    // reload. Preserve proof of those replacements before closing our browser.
+    // Archive completion may precede the queued comparison after reload.
     await selectedReady('3520005', null);
     return { geography: 'Toronto', annual2025: { median: 855000, sales: 23196 }, january2020: { median: 725000, sales: 1603 }, widths: [390, 320] };
+  });
+  await checkpoint('The overview loads only after the selected geography is cleared', async () => {
+    const isOverview = raw => new URL(raw).pathname === '/api/summary';
+    assert(!results.browserRequests.some(item => item.documentId === documentId && isOverview(item.url)));
+    const summary = page.waitForResponse(response => isOverview(response.url()), { timeout: 90000 });
+    await page.getByRole('button', { name: 'Clear selected geography', exact: true }).click();
+    assert.equal((await summary).status(), 200);
+    await expect(page.getByTestId('summary-panel')).toContainText('25 GTA municipalities', { timeout: 90000 });
+    await expect(page.getByTestId('civic-map')).toHaveAttribute('data-selected-geoid', '');
+    await expect(page.getByRole('button', { name: 'Clear selected geography', exact: true })).toHaveCount(0);
   });
   await checkpoint('Browser data came from the verified API origin', async () => {
     assert.equal(results.unexpectedApiOrigins.length, 0, 'Browser used an unverified API origin');

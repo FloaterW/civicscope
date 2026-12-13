@@ -23,9 +23,9 @@ To promote a candidate:
 3. Run backend tests and browser regressions, review the diff, then commit and deploy the packaged artifacts together.
 4. Confirm `/api/data-status`, representative map values and transit overlays after deployment.
 
-Refresh checks preserve configured supported periods. They do not discover every future Census release or CMHC observation year. Survey-zone RMS data remains a separately maintained snapshot: a zone value is used only for its actual observation year, with municipality fallback clearly labelled for other years. The current transit snapshot remains explicitly partial until a complete candidate is validated and promoted.
+Refresh checks preserve configured supported periods. They do not discover every future Census release or CMHC observation year. Survey-zone RMS data remains a separately maintained snapshot: a zone value is used only for its actual observation year, with municipality fallback clearly labelled for other years. The [December transit review](transit-review-2026-12-13.md) covers all five configured agencies. The transit verification incident requires both a current source check and complete configured coverage to close.
 
-The public Data dates and update status disclosure separates observation years, source checks, packaging dates and database load times. Missing refresh records remain unknown; deployment alone never marks data freshly checked.
+The public Data dates and update status disclosure separates observation years, source checks and packaging dates. The API also reports the last recorded database load. Missing refresh records remain unknown. Deployment alone never marks data freshly checked.
 
 ### Recording an unchanged candidate
 
@@ -53,7 +53,7 @@ CMHC verification covers the municipality and tract artifacts, not the separate 
 On September 20, the successful September 15 CMHC candidate from workflow
 https://github.com/FloaterW/civicscope/actions/runs/34987098673 was compared against
 the packaged data. All values matched; its original check timestamp was retained.
-No statistics were replaced in that September review. The November 4 [source review](source-refresh-review-2026-11-04.md) subsequently confirmed that all Census observations match the official November 2 SDMX candidate and recorded that check without replacing the original bulk-source provenance. The changed transit candidate remains unpublished pending reconciliation.
+No statistics were replaced in that September review. The November 4 [source review](source-refresh-review-2026-11-04.md) subsequently confirmed that all Census observations match the official November 2 SDMX candidate and recorded that check without replacing the original bulk-source provenance. The November transit candidate was held for reconciliation. The December review used a separate set of five feeds and an explicit service week.
 
 Frontend dependency groups now include only minor/patch upgrades. Major upgrades remain separate
 review items, not silently bundled migrations. The September 20 repair retained the existing major
@@ -63,7 +63,7 @@ upgrades. ESLint and runtime-major migrations remain separate compatibility revi
 
 ## User-testing results
 
-The September 15 [five-agent review](agent-usability-review-2026-09-15.md) and [official-source investigation](official-data-source-review-2026-09-15.md) record further findings and verification. CMHC refresh requirements are metric-specific: the packaged tract starts cover 2018–2024, while tract completions cover 2018–2022. Candidates must preserve every previously populated tract/metric/year cell; an archived, never-populated combination is not a required refresh slice.
+The September 15 [five-agent review](agent-usability-review-2026-09-15.md) and [official-source investigation](official-data-source-review-2026-09-15.md) record earlier findings. After the [December correction](maintenance-and-performance-2026-12-13.md), the packaged tract starts span 2018–2025 and tract completions span 2018–2022. Compare each candidate with this corrected baseline. Investigate any missing tract, metric or year before promotion. Later completions continue to use labeled allocations where available.
 
 The September 4 reports in this directory describe agent-simulated resident and researcher workflows, not recruited human participants. They led to year-correct survey values, clearer field-level provenance, corrected selection announcements, selectable comparison groups, shareable links and export period/source/method columns. The test suite also covers mobile accessibility, navigation, downloads, backend validation and refresh failure isolation. Real resident/researcher sessions remain valuable before making broader usability claims.
 

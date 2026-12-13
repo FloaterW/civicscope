@@ -17,7 +17,7 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
 // Bump when a packaged data/schema correction must bypass previously cached
 // core payloads. Revalidate too: frontend and API deployments are not atomic.
-export const CORE_DATA_REVISION = "census-2021-20260924";
+export const CORE_DATA_REVISION = "cmhc-transit-20261213";
 const DEFAULT_API_TIMEOUT_MS = 60_000;
 
 export function normalizeApiTimeout(value: number): number {
@@ -55,6 +55,15 @@ export function isCmhcMetric(metric: MetricKey): boolean {
   return CMHC_METRIC_KEYS.has(metric);
 }
 
+export function hasCmhcMapData(data: MapData, year: number): boolean {
+  const catalog = data.metadata.metric_catalog;
+  return data.metadata.cmhc_year === year &&
+    Boolean(data.metadata.available_years?.includes(year)) &&
+    metricOptions.every(({ key }) => !isCmhcMetric(key) || Boolean(catalog?.[key]?.data_quality && catalog[key]?.source)) &&
+    data.features.some(({ properties }) => properties.cmhc_metrics?.year === year) &&
+    data.features.every(({ properties }) => !properties.cmhc_metrics || properties.cmhc_metrics.year === year);
+}
+
 export function mapDataCacheKey(
   geographyLevel: GeographyLevel,
   metric: MetricKey,
@@ -68,7 +77,7 @@ let transitRoutesPromise: Promise<TransitFeatureCollection> | null = null;
 
 export function getTransitRoutes(): Promise<TransitFeatureCollection> {
   if (!transitRoutesPromise) {
-    transitRoutesPromise = fetchJson<unknown>("/api/transit-routes")
+    transitRoutesPromise = fetchJson<unknown>(`/api/transit-routes?detail=display&data_revision=${CORE_DATA_REVISION}`)
       .then((payload) => {
         if (!isTransitFeatureCollection(payload)) {
           throw new Error("Transit route data is empty or malformed.");
@@ -107,7 +116,7 @@ export async function fetchJson<T>(
   try {
     response = await fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
       signal: requestController.signal,
-      cache: /^\/api\/(?:map-data|summary|compare)(?:\?|$)/.test(path) ? "no-cache" : "default",
+      cache: /^\/api\/(?:map-data|summary|compare|transit-routes)(?:\?|$)/.test(path) ? "no-cache" : "default",
     });
     if (!response.ok) {
       reportClientError("api_response", apiErrorContext(path, startedAt, "http", response.status));

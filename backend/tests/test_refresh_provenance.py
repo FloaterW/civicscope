@@ -31,6 +31,74 @@ def test_record_preserves_other_sources_and_does_not_write(evidence):
     assert set(verified_sources(published)) == {"cmhc"}
 
 
+def test_repeated_census_pair_requires_both_reviewed_digests(tmp_path):
+    published, candidate = tmp_path / "published", tmp_path / "candidate"
+    for folder, source in [(published, "bulk"), (candidate, "sdmx")]:
+        folder.mkdir()
+        (folder / "demo_seed.json").write_text(json.dumps({
+            "metadata": {"source": source}, "geographies": [{"geoid": "city", "population": 1}],
+        }))
+        (folder / "statcan_ct_metrics.csv").write_text("geoid,year,value\ntract,2021,2\n")
+    names = ("demo_seed.json", "statcan_ct_metrics.csv")
+    previous = {"last_checked_at": "2025-01-01T00:00:00Z", "artifacts": {
+        name: {"sha256": packaged_digest(published / name), "candidate_sha256": digest(candidate / name)}
+        for name in names
+    }}
+    path = published / "refresh_manifest.json"
+    candidate_path = candidate / "refresh_manifest.json"
+    recent = {"last_checked_at": datetime.now(UTC).isoformat(), "artifacts": {
+        name: {"sha256": digest(candidate / name)} for name in names
+    }}
+    candidate_path.write_text(json.dumps({"sources": {"census": recent}}))
+    with pytest.raises(ValueError, match="changes published data"):
+        record_check("census", published, candidate)
+    path.write_text(json.dumps({"sources": {"census": previous}}))
+    updated = record_check("census", published, candidate)["sources"]["census"]
+    assert updated["artifacts"] == previous["artifacts"]
+    assert updated["last_checked_at"] == recent["last_checked_at"]
+    for side in (published, candidate):
+        seed = side / "demo_seed.json"
+        original = seed.read_bytes()
+        seed.write_bytes(original.replace(b'"population": 1', b'"population": 2'))
+        recent["artifacts"]["demo_seed.json"]["sha256"] = digest(candidate / "demo_seed.json")
+        candidate_path.write_text(json.dumps({"sources": {"census": recent}}))
+        with pytest.raises(ValueError, match="changes published data"):
+            record_check("census", published, candidate)
+        seed.write_bytes(original)
+
+
+def test_new_check_preserves_cmhc_correction_pointer_but_does_not_recycle_old_review(evidence):
+    published, candidate = evidence
+    old = record_check("cmhc", published, candidate)
+    pointer = {"file": "correction.json", "sha256": "a" * 64}
+    old["sources"]["cmhc"].update(correction_snapshot=pointer, review={"reviewed_at": "2025-01-01"})
+    (published / "refresh_manifest.json").write_text(json.dumps(old))
+    update = record_check("cmhc", published, candidate)["sources"]["cmhc"]
+    assert update["correction_snapshot"] == pointer
+    assert "review" not in update
+
+
+def test_rejects_coverage_change_even_if_cmhc_values_match(evidence):
+    published, candidate = evidence
+    path = published / "cmhc_seed.json"
+    seed = json.loads(path.read_text())
+    seed["metadata"]["coverage"] = {"partial": True}
+    path.write_text(json.dumps(seed))
+    with pytest.raises(ValueError, match="changes published data"):
+        record_check("cmhc", published, candidate)
+
+
+def test_rejected_older_candidate_cannot_roll_back_source_date(evidence):
+    published, candidate = evidence
+    (published / "refresh_manifest.json").write_text((candidate / "refresh_manifest.json").read_text())
+    path = candidate / "refresh_manifest.json"
+    prior = json.loads(path.read_text())
+    prior["sources"]["cmhc"]["last_checked_at"] = "2020-01-01T00:00:00Z"
+    path.write_text(json.dumps(prior))
+    with pytest.raises(ValueError, match="newer"):
+        record_check("cmhc", published, candidate)
+
+
 def test_candidate_hash_mismatch_rejected(evidence):
     published, candidate = evidence
     (candidate / "cmhc_ct_metrics.csv").write_text("changed")

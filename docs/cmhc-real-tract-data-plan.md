@@ -1,8 +1,8 @@
 # Phase A: Real CMHC census-tract data — implementation plan
 
-Status: **plan + verified acquisition recipe.** Every fact below was confirmed by
-direct HTTP calls to HMIP and cross-checked against CMHC's own published totals
-(2026-06-01). Nothing here is assumed.
+This is the historical implementation plan. The [December 13 source review](official-data-2026-12-13.md)
+supersedes the original geography assumptions. The current commands are in
+[the ETL guide](etl.md#cmhc-tract-verification).
 
 ## Goal
 
@@ -42,21 +42,21 @@ than shipped on a guess; only the two validated metrics are included.)
 | CMA | METCODE (GeographyId) | Our CTUID prefix | Municipalities |
 | --- | --- | --- | --- |
 | Toronto | `2270` | 535 | Toronto, Mississauga, Brampton, Markham, Vaughan, ... |
-| Oshawa | `2240` | 532 | Oshawa, Whitby, Clarington |
-| Hamilton | `2320` | 537 | Burlington |
+| Oshawa | `1250` | 532 | Oshawa, Whitby, Clarington |
+| Hamilton | `0610` | 537 | Burlington |
 
 ### GeoUID mapping (verified)
 CMHC returns **short** CT ids (`0001.00`), not full CTUIDs. Map by prepending the
-CMA's 3-char prefix: `535` + `0001.00` = `5350001.00` (our CTUID). For Toronto,
-all **582/582** of our tracts matched. No external translation table needed.
+CMA's verified three-character prefix. For example, Toronto combines `535` and
+`0001.00` into `5350001.00`. Short tract identifiers overlap across CMAs.
+Verify both code systems in CMHC's tract directory before matching identifiers.
 
 ### Coverage (real numbers, from the actual generated CSV)
-- **1,244 of 1,334 tracts (93.3%)** have CMHC SCSS CT data across the 3 CMAs.
-  The other ~9% fall outside CMHC's CMA survey boundaries — they keep the
-  allocation estimate.
-- Generated `cmhc_ct_metrics.csv`: **8,198 rows**, years 2018–2024 (starts) and
-  2018–2022 (completions; 2023–2024 not yet published by CMHC — honestly absent,
-  not zero). Zero is a real value (no construction) distinct from "not covered".
+- **1,334 of 1,334** tracts have direct published starts for 2023–25.
+- The 10,052 rows in `cmhc_ct_metrics.csv` cover starts for 2018–25 and
+  completions for 2018–22. Each earlier year has 1,210 direct or parent matches.
+  The 2023–25 tract completions exports returned archive notices. Missing records
+  have no measured count. A published zero is retained.
 - The CSV is filtered to our seed's tracts, so a CMA's CSV subtotal is slightly
   below the published CMA total (e.g. Toronto starts 2023: our 535-tracts sum to
   47,098; CMHC's full Toronto CMA = 47,428; the 330-unit / 32-tract gap is

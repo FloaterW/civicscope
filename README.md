@@ -5,8 +5,8 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 [![CI](https://github.com/FloaterW/civicscope/actions/workflows/ci.yml/badge.svg)](https://github.com/FloaterW/civicscope/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![API Docs](https://img.shields.io/badge/API-OpenAPI%20Docs-009688)](https://civicscope.onrender.com/docs)
-![Next.js](https://img.shields.io/badge/Next.js-16.4.5-black)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.141-009688)
+![Next.js](https://img.shields.io/badge/Next.js-16.5.1-black)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.166.0-009688)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-316192)
 
 [![CivicScope overview dashboard](docs/screenshots/overview-dashboard.png)](https://civicscope-gold.vercel.app)
@@ -245,10 +245,10 @@ The packaged seed covers GTA lower/single-tier municipalities:
 
 It also includes 1,334 packaged census tract features assigned to those municipalities by tract centroid. Tract boundaries are official 2021 Statistics Canada cartographic census tract polygons, and tract Census Profile metrics are official 2021 Statistics Canada values loaded from the normalized DF_CT extract. Some tract values are suppressed or unavailable in the source and are handled as missing data.
 
-CMHC data is stored at municipality level, with two refinements for census tracts:
+The [CMHC source review](docs/official-data-2026-12-13.md) documents two tract-level refinements to the municipal data.
 
-- **Starts & Completions:** real CMHC census-tract values where published (1,244 of 1,334 tracts, ~93%), labeled `official` and validated against CMHC's published CMA totals during ETL. Toronto-CMA tracts match CMHC 1:1. For Oshawa/Hamilton, where CMHC still publishes on the pre-2021 (coarser) tract boundaries, a 2021 child tract inherits its real parent tract's value: `official` where the parent recorded zero, or `estimated_parent` (allocated among siblings by renter share, conserving the parent total exactly) where it was non-zero. Tracts with no CMHC data at all keep a municipal-share `estimated` allocation.
-- **Rate metrics:** vacancy rate and average rent use CMHC survey-zone values for 1,232 matched tracts; the remaining 102 tracts use a disclosed parent-municipality fallback. Bedroom rents, availability, and turnover remain parent-municipality values because those fields are not present in the zone crosswalk.
+- **Housing construction** uses published starts for every one of the 1,334 tracts in 2023–25. Starts and completions in 2018–22 have a direct or parent-tract match for 1,210 tracts per year. An exact match or zero for an entire parent tract is `official`. Allocations from nonzero parents are `estimated_parent`. Unmatched tracts and 2023–25 completions use a labeled municipal allocation where available.
+- **Average rent and vacancy** use official CMHC survey-zone figures for October 2024 and 2025. All 1,334 tracts have assignments to one of 34 zones. Suppression, unavailable years and bedroom rents use the corresponding municipal value where available. A zone figure describes a wider area than the selected tract.
 
 > **Note:** Turnover rate and availability rate are defined in the CMHC schema but CMHC's RMS summary export does not include values for them. These metrics are not exposed in the UI and contain no data. They may be populated in a future release if CMHC makes this data available.
 
@@ -258,7 +258,7 @@ Current and planned sources:
 - Statistics Canada 2021 Cartographic Boundary Files for census subdivisions and census tracts.
 - Ontario GeoHub municipal boundaries for provincial municipal layers.
 - Optional CMHC rental market data for rent context.
-- GTFS static feeds from TTC, GO Transit, MiWay, Brampton Transit, and Durham Region Transit for derived access scoring. The currently packaged snapshot is explicitly marked partial because Brampton Transit was unavailable when it was built; its manifest names the four included agencies and records artifact checksums.
+- [Scheduled transit service](docs/transit-review-2026-12-13.md) for December 7–13, 2026, from TTC, GO Transit, MiWay, Brampton Transit and Durham Region Transit. These are the five configured operators. Other GTA providers are outside this snapshot.
 
 ## Metric Definitions
 
@@ -355,7 +355,7 @@ guardrails are documented in `docs/cmhc-real-tract-data-plan.md`.
 
 ## Database Migrations
 
-Docker Compose runs `alembic upgrade head` before starting Uvicorn, and the FastAPI app verifies the database is on the expected migration revision during startup. The migration chain (currently through `0009`) creates the core tables, enables PostGIS, adds `geographies.geom geometry(GEOMETRY, 4326)` with a GiST index, then adds CMHC metrics, dwelling/tenure fields, indexes, real CMHC tract values with provenance, and transit accessibility columns.
+Docker Compose runs `alembic upgrade head` before starting Uvicorn. FastAPI checks the database revision during startup. The migrations create the core tables, PostGIS geometry and spatial indexes, and housing and transit metrics with provenance. Revision `0013` updates the transit service week. Revision `0014` corrects the CMHC geography mapping and adds 2025 tract starts. Existing installations should apply both migrations before starting the updated API. See the [release notes](docs/maintenance-and-performance-2026-12-13.md) for rollback considerations.
 
 Run migrations manually:
 
@@ -450,9 +450,9 @@ SQLite test databases still use SQLAlchemy metadata creation for fast isolated t
 - Packaged seed data remains available for offline demos even though the database can refresh boundaries and metrics from Statistics Canada and CMHC.
 - The native PostGIS `geom` column is currently backfilled from stored GeoJSON; a future migration can make it the canonical geometry store.
 - Census tract boundaries and metrics use official Statistics Canada 2021 Census Profile values (SDMX DF_CT). A small number of tracts have source-suppressed values, surfaced as "Not available".
-- Real CMHC tract data covers **Starts & Completions** for 1,244 tracts. Vacancy and average rent use survey-zone values for 1,232 matched tracts and municipal fallback for 102; other RMS and construction inventory fields retain labeled municipal inheritance/allocation. Direct tract RMS ingestion remains a follow-up.
+- CMHC starts cover all 1,334 tracts directly in 2023–25. Recent completions, rental stock and construction inventory still depend on labeled estimates where available. [Further work](docs/official-data-2026-12-13.md) requires documented rental survey boundaries and comparable completion tables.
 - Dissemination areas and parcel-level workflows remain planned expansion paths.
-- Transit access is derived from a packaged, partial four-agency GTFS snapshot (TTC, MiWay, GO Transit, and Durham Region Transit); Brampton Transit is recorded as missing in the manifest. Every tract receives an explicit route count, including zero-service tracts; the score measures route availability, not frequency or travel time.
+- Transit access counts distinct routes scheduled during the selected service week with a stop inside or within 800 m of each tract. Scores include tracts with zero routes. Frequency, walking distance and travel time are outside this measure.
 
 ## How this was built
 

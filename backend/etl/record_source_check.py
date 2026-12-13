@@ -17,9 +17,9 @@ def equivalent(name, published, candidate):
         return True
     if name == "cmhc_seed.json":
         left, right = [json.loads(p.read_text(encoding="utf-8")) for p in (published, candidate)]
-        # Fetch timestamps and coverage diagnostics are not observed values.
+        # Fetch times differ on every run. Coverage and all other fields must agree.
         for value in (left, right):
-            value["metadata"] = {k: v for k, v in value["metadata"].items() if k not in ("fetched_at", "coverage")}
+            value["metadata"].pop("fetched_at", None)
             value["metrics"] = sorted(value["metrics"], key=lambda row: (row["geoid"], row["year"]))
         return left == right
     if name.endswith(".csv"):
@@ -36,17 +36,32 @@ def record_check(source, published, candidate):
     timestamp = datetime.fromisoformat(evidence["last_checked_at"].replace("Z", "+00:00"))
     if timestamp.tzinfo is None or timestamp > datetime.now(UTC):
         raise ValueError("Candidate needs a valid, non-future source check timestamp")
+    existing = published / "refresh_manifest.json"
+    manifest = json.loads(existing.read_text(encoding="utf-8")) if existing.exists() else {"schema_version": 1, "sources": {}}
+    previous = manifest["sources"].get(source, {})
+    if previous.get("last_checked_at"):
+        prior = datetime.fromisoformat(previous["last_checked_at"].replace("Z", "+00:00"))
+        if prior.tzinfo is None or timestamp < prior:
+            raise ValueError("Source check cannot replace newer or undated evidence")
     artifacts = {}
     for name in ARTIFACTS[source]:
         actual = digest(candidate / name)
         if evidence["artifacts"][name]["sha256"] != actual:
             raise ValueError(f"Candidate hash mismatch: {name}")
-        if not equivalent(name, published / name, candidate / name):
+        pair = {"sha256": packaged_digest(published / name), "candidate_sha256": actual}
+        # The original Census bulk seed and SDMX candidate have different
+        # provenance. Reuse a reviewed equivalence only for that exact pair,
+        # never by ignoring provenance fields or trusting the incoming manifest.
+        repeated = name == "demo_seed.json" and previous.get("artifacts", {}).get(name) == pair
+        if not repeated and not equivalent(name, published / name, candidate / name):
             raise ValueError(f"Candidate changes published data: {name}; review and promote data separately")
-        artifacts[name] = {"sha256": packaged_digest(published / name), "candidate_sha256": actual}
-    existing = published / "refresh_manifest.json"
-    manifest = json.loads(existing.read_text(encoding="utf-8")) if existing.exists() else {"schema_version": 1, "sources": {}}
-    manifest["sources"][source] = {"last_checked_at": evidence["last_checked_at"], "artifacts": artifacts}
+        artifacts[name] = pair
+    entry = {"last_checked_at": evidence["last_checked_at"], "artifacts": artifacts}
+    if "correction_snapshot" in previous:
+        if any(previous["artifacts"][name]["sha256"] != pair["sha256"] for name, pair in artifacts.items()):
+            raise ValueError("Published artifacts changed since the correction snapshot")
+        entry["correction_snapshot"] = previous["correction_snapshot"]
+    manifest["sources"][source] = entry
     return manifest
 
 

@@ -91,24 +91,27 @@ def test_map_data_includes_metric_catalog_for_local_repaint(client):
     assert catalog["rent_burden_pct"]["data_quality"]["metric_status"] == "official"
     assert catalog["transit_score"]["data_quality"]["metric_status"] == "derived"
     assert "GTFS" in catalog["transit_score"]["source"]
-    assert payload["metadata"]["transit_snapshot"]["coverage_status"] == "partial"
-    assert {
-        agency["id"]
-        for agency in payload["metadata"]["transit_snapshot"]["missing_agencies"]
-    } == {"brampton"}
+    assert payload["metadata"]["transit_snapshot"]["coverage_status"] == "complete"
+    assert payload["metadata"]["transit_snapshot"]["missing_agencies"] == []
 
 
 def test_transit_snapshot_discloses_actual_agency_coverage(client):
     routes = client.get("/api/transit-routes").json()
     manifest = routes["metadata"]
-    assert manifest["coverage_status"] == "partial"
+    assert manifest["coverage_status"] == "complete"
     assert {agency["id"] for agency in manifest["included_agencies"]} == {
         "ttc",
         "miway",
         "go_transit",
         "durham",
+        "brampton",
     }
-    assert {agency["id"] for agency in manifest["missing_agencies"]} == {"brampton"}
+    assert manifest["missing_agencies"] == []
+    assert manifest["service_calendar_policy"]["calendar_filtering"] is True
+    assert manifest["service_calendar_policy"]["days"] == 7
+    assert {feature["properties"]["agency_id"] for feature in routes["features"]} == {
+        agency["id"] for agency in manifest["included_agencies"]
+    }
 
     map_payload = client.get(
         "/api/map-data?metric=transit_score&type=census_tract"
@@ -227,10 +230,8 @@ def test_growth_map_domain_excludes_low_denominator_outliers(client):
 
 
 def test_cmhc_starts_on_tracts_is_mixed_official_and_estimated(client):
-    # housing_starts_total now has REAL CMHC census-tract values where published,
-    # with the renter-share allocation as a labeled estimate elsewhere -> mixed.
     response = client.get(
-        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2023"
+        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2022"
     )
     payload = response.json()
     assert payload["metadata"]["data_quality"]["metric_status"] == "mixed"
@@ -241,7 +242,32 @@ def test_cmhc_starts_on_tracts_is_mixed_official_and_estimated(client):
     }
     # Both provenance kinds occur across the GTA tracts.
     assert "official" in sources
-    assert "estimated" in sources
+    assert "estimated_parent" in sources
+
+
+def test_recent_starts_match_published_counts_in_each_cma(client):
+    for year in (2023, 2024, 2025):
+        payload = client.get(
+            f"/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year={year}"
+        ).json()
+        assert payload["metadata"]["data_quality"]["metric_status"] == "official"
+        rows = {f["properties"]["geoid"]: f["properties"] for f in payload["features"]}
+        assert len(rows) == 1334
+        for row in rows.values():
+            assert row["cmhc_metrics"]["starts_source"] == "official"
+            assert row["value"] is not None
+            assert row["value"] == row["cmhc_metrics"]["housing_starts_total"]
+        if year == 2025:
+            for geoid, starts, rent, vacancy in (
+                ("5320001.00", 6, 1743, 4.7),
+                ("5370201.00", 0, 1977, 2.0),
+            ):
+                metrics = rows[geoid]["cmhc_metrics"]
+                assert rows[geoid]["value"] == starts
+                assert metrics["average_rent_total"] == rent
+                assert metrics["vacancy_rate"] == vacancy
+                assert metrics["average_rent_total_source"] == metrics["vacancy_rate_source"] == "survey_zone"
+            assert rows["5350017.01"]["value"] == 0
 
 
 def test_map_data_display_detail_compacts_geometry(client):
