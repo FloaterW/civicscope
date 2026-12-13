@@ -204,6 +204,7 @@ export function CivicDashboard() {
   const comparisonLoading = comparisonState?.key !== comparisonRequestKey;
   const dataLoading = mapLoading || summaryLoading || comparisonLoading;
   const error = summaryError ?? comparisonError;
+  const slowConnection = slowConnectionKey === dataRequestKey && dataLoading && !error && !mapError;
   const selectedFeature = selected
     ? mapData?.features.find((feature) => feature.properties.geoid === selected.geoid)
     : undefined;
@@ -946,7 +947,7 @@ export function CivicDashboard() {
         {contextAnnouncement}
       </div>
 
-      {slowConnectionKey === dataRequestKey && dataLoading && !error && !mapError ? (
+      {slowConnection && !summaryLoading ? (
         <div
           data-testid="data-service-status"
           role="status"
@@ -988,6 +989,7 @@ export function CivicDashboard() {
             summary={summary}
             geographyLevel={geographyLevel}
             loading={summaryLoading && !summary}
+            slowConnection={slowConnection}
           />
         </div>}
 

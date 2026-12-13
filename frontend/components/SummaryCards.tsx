@@ -10,6 +10,7 @@ type Props = {
   summary: Summary | null;
   geographyLevel: GeographyLevel;
   loading: boolean;
+  slowConnection?: boolean;
 };
 
 const summaryNouns: Record<GeographyLevel, string> = {
@@ -21,9 +22,11 @@ function Skeleton({ className }: { className?: string }) {
   return <div className={`skeleton ${className ?? ""}`} />;
 }
 
-export function SummaryCards({ summary, geographyLevel, loading }: Props) {
+export function SummaryCards({ summary, geographyLevel, loading, slowConnection }: Props) {
   const regionCount = new Intl.NumberFormat("en-CA").format(summary?.region_count ?? 0);
-  const isRegionalSummary = (summary?.region_count ?? 0) > 1;
+  // Only the regional overview requests a summary. Match its final label
+  // wrapping, number line heights and methodology row during the request.
+  const isRegionalSummary = loading || (summary?.region_count ?? 0) > 1;
   const primaryCards = [
     {
       label: "Rent burden",
@@ -103,7 +106,7 @@ export function SummaryCards({ summary, geographyLevel, loading }: Props) {
                 {card.label}
                 <MetricTooltip metricKey={card.metricKey} />
               </div>
-              <div className="mt-1.5 min-h-7 text-xl font-semibold tabular-nums tracking-tight text-civic-ink sm:text-2xl">
+              <div className="mt-1.5 min-h-7 text-xl font-semibold tabular-nums tracking-tight text-civic-ink sm:min-h-8 sm:text-2xl">
                 {loading ? <Skeleton className="h-7 w-20" /> : card.value}
               </div>
             </div>
@@ -120,22 +123,35 @@ export function SummaryCards({ summary, geographyLevel, loading }: Props) {
                 {card.label}
                 <MetricTooltip metricKey={card.metricKey} />
               </div>
-              <div className="mt-1 min-h-6 text-lg font-semibold tabular-nums tracking-tight text-civic-ink">
+              <div className="mt-1 min-h-7 text-lg font-semibold tabular-nums tracking-tight text-civic-ink">
                 {loading ? <Skeleton className="h-6 w-16" /> : card.value}
               </div>
             </div>
           );
         })}
       </div>
-      {summary && !loading && isRegionalSummary && (
+      {isRegionalSummary && (
         <div data-testid="summary-methodology" className="mt-3 border-t border-civic-line pt-3 text-xs leading-5 text-civic-muted">
-          <p>Income and rent are weighted averages of local medians, not official regional medians.</p>
-          <details className="mt-1">
-            <summary className="cursor-pointer rounded-xs font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">How this snapshot is calculated</summary>
-            <ul className="mt-2 list-disc space-y-1 pl-4">
-              {summary.notes.map(note => <li key={note}>{note}</li>)}
-            </ul>
-          </details>
+          <div className="grid">
+            <p className={loading && slowConnection ? "invisible col-start-1 row-start-1" : ""}>
+              Income and rent are weighted averages of local medians, not official regional medians.
+            </p>
+            {loading && slowConnection && (
+              <p className="col-start-1 row-start-1 font-medium text-civic-ink" data-testid="data-service-status" role="status">
+                Still connecting to the CivicScope data service… Data will appear automatically.
+              </p>
+            )}
+          </div>
+          {loading || !summary ? (
+            <Skeleton className="mt-1 h-5 w-48 max-w-full" />
+          ) : (
+            <details className="mt-1">
+              <summary className="cursor-pointer rounded-xs font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">How this snapshot is calculated</summary>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {summary.notes.map(note => <li key={note}>{note}</li>)}
+              </ul>
+            </details>
+          )}
         </div>
       )}
     </section>
