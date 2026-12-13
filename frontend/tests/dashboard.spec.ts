@@ -232,15 +232,42 @@ test.describe("CivicScope dashboard regressions", () => {
 
   test("comparison tooltip is dismissed when the viewport changes", async ({ page }) => {
     await blockExternalMapAssets(page);
+    // The chart can arrive before the regional snapshot. Keep the pointer
+    // over the first bar while that response fills in the cards above it.
+    let releaseSummary!: () => void;
+    const gate = new Promise<void>(resolve => { releaseSummary = resolve; });
+    await page.route(`${API_BASE}/api/summary**`, async route => {
+      const response = await route.fetch();
+      await gate;
+      await route.fulfill({ response });
+    });
     await page.goto("/");
     const chart = page.getByTestId("comparison-panel");
     const bar = chart.locator(".recharts-bar-rectangle").first();
-    await expect(bar).toBeVisible();
-    await bar.hover();
-    await expect(chart.locator(".recharts-tooltip-wrapper")).toBeVisible();
+    const tooltip = chart.locator(".recharts-tooltip-wrapper");
+    const summary = page.getByTestId("summary-panel");
+    const top = () => bar.evaluate(node => node.getBoundingClientRect().top + window.scrollY);
+    let initial!: number;
+    try {
+      await expect(summary).toContainText("Loading GTA data");
+      await expect(bar).toBeVisible();
+      await bar.hover();
+      await expect(tooltip).toContainText("Toronto");
+      await expect(tooltip).toBeVisible();
+      initial = await top();
+      await expect(page.getByTestId("data-service-status")).toBeVisible();
+      await expect(page.getByTestId("civic-map")).toHaveAttribute("aria-busy", "false");
+      expect(Math.abs(await top() - initial)).toBeLessThan(1);
+    } finally {
+      releaseSummary();
+    }
+    await expect(summary).toContainText("25 GTA municipalities");
+    expect(Math.abs(await top() - initial)).toBeLessThan(1);
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText("Toronto");
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(chart.locator(".recharts-tooltip-wrapper")).toBeHidden();
+    await expect(tooltip).toBeHidden();
     const dimensions = await page.evaluate(() => ({
       clientWidth: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth
