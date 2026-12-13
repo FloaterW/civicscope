@@ -8,6 +8,7 @@ import {
   getMapData,
   getMetricLabel,
   getSummary,
+  hasCmhcMapData,
   isCmhcMetric,
   mapDataCacheKey,
   searchGeographies
@@ -181,23 +182,23 @@ export function CivicDashboard() {
   const comparisonIds = useMemo(() => {
     if (pinnedCompareIds.length) return pinnedCompareIds;
     if (geographyLevel === "census_tract") {
-      return selectedGeoid ? [selectedGeoid] : [];
+      return shareableGeoid ? [shareableGeoid] : [];
     }
-    if (!selectedGeoid) {
+    if (!shareableGeoid) {
       return defaultCompareIds;
     }
-    return [selectedGeoid, ...defaultCompareIds.filter((geoid) => geoid !== selectedGeoid)];
-  }, [geographyLevel, selectedGeoid, pinnedCompareIds]);
+    return [shareableGeoid, ...defaultCompareIds.filter((geoid) => geoid !== shareableGeoid)];
+  }, [geographyLevel, shareableGeoid, pinnedCompareIds]);
 
   const mapRequestKey = `${activeMapKey}:${retryKey}`;
-  const summaryRequestKey = `${geographyLevel}:${selectedGeoid ?? "all"}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
+  const summaryRequestKey = `${geographyLevel}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
   const comparisonRequestKey = `${geographyLevel}:${comparisonIds.join(",")}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
   const dataRequestKey = `${mapRequestKey}|${summaryRequestKey}|${comparisonRequestKey}`;
   const mapError = mapFailure?.key === mapRequestKey ? mapFailure.error : null;
   const mapLoading = !hasCachedMapData && !mapError;
   const summary = summaryState?.key === summaryRequestKey ? summaryState.data : null;
-  const summaryError = summaryState?.key === summaryRequestKey ? summaryState.error : null;
-  const summaryLoading = summaryState?.key !== summaryRequestKey;
+  const summaryError = !shareableGeoid && summaryState?.key === summaryRequestKey ? summaryState.error : null;
+  const summaryLoading = !shareableGeoid && summaryState?.key !== summaryRequestKey;
   const comparison = comparisonState?.key === comparisonRequestKey ? comparisonState.data : null;
   const comparisonError = comparisonState?.key === comparisonRequestKey ? comparisonState.error : null;
   const comparisonLoading = comparisonState?.key !== comparisonRequestKey;
@@ -340,6 +341,7 @@ export function CivicDashboard() {
     const changesGeography = nextLevel !== geographyLevel;
 
     setMetric(nextMetric);
+    if (!isCmhc && isCmhcMetric(nextMetric)) setSelectedYear(currentShareableYear());
     setContextAnnouncement("");
     if (changesGeography) {
       setGeographyLevel(nextLevel);
@@ -461,10 +463,13 @@ export function CivicDashboard() {
                 ...current,
                 [activeMapKey]: mapPayload
               };
-          if (isCmhc && resolvedUrlYear !== undefined && payloadCmhcYear === resolvedUrlYear) {
+          // Census payloads also contain the latest CMHC observations and
+          // per-metric provenance. Only alias a verified, explicitly dated key.
+          if (resolvedUrlYear !== undefined && payloadCmhcYear === resolvedUrlYear &&
+              (isCmhc || hasCmhcMapData(mapPayload, resolvedUrlYear))) {
             const resolvedMapKey = mapDataCacheKey(
               geographyLevel,
-              metric,
+              "average_rent_total",
               resolvedUrlYear
             );
             if (!next[resolvedMapKey]) {
@@ -483,12 +488,14 @@ export function CivicDashboard() {
   }, [activeMapKey, geographyLevel, hasCachedMapData, isCmhc, mapRequestKey, metric, pendingUrlYear, requestedMapYear, selectedYear, urlStateReady]);
 
   useEffect(() => {
-    if (!urlStateReady || (isCmhc && pendingUrlYear !== null)) {
+    // Only the regional overview displays the summary. Selected areas already
+    // have their complete profile in the map or search response.
+    if (!urlStateReady || shareableGeoid || (isCmhc && pendingUrlYear !== null)) {
       return;
     }
     const controller = new AbortController();
 
-    getSummary(selectedGeoid, geographyLevel, controller.signal, isCmhc ? selectedYear : undefined)
+    getSummary(undefined, geographyLevel, controller.signal, isCmhc ? selectedYear : undefined)
       .then((summaryPayload) => {
         if (!controller.signal.aborted) {
           setSummaryState({ key: summaryRequestKey, data: summaryPayload, error: null });
@@ -502,7 +509,7 @@ export function CivicDashboard() {
       });
 
     return () => controller.abort();
-  }, [geographyLevel, isCmhc, pendingUrlYear, selectedGeoid, selectedYear, summaryRequestKey, urlStateReady]);
+  }, [geographyLevel, isCmhc, pendingUrlYear, shareableGeoid, selectedYear, summaryRequestKey, urlStateReady]);
 
   useEffect(() => {
     if (!urlStateReady || (isCmhc && pendingUrlYear !== null)) {
@@ -976,7 +983,7 @@ export function CivicDashboard() {
       )}
 
       <div className="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 [--workspace-panel-height:clamp(560px,72dvh,760px)] xl:grid-cols-[minmax(0,1.45fr)_430px] lg:px-6">
-        {!selected && <div className="order-1 xl:col-start-2 xl:row-start-1">
+        {!shareableGeoid && <div className="order-1 xl:col-start-2 xl:row-start-1">
           <SummaryCards
             summary={summary}
             geographyLevel={geographyLevel}
@@ -1185,18 +1192,21 @@ function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData 
     return null;
   }
 
-  const values = data.features
-    .map((feature) => {
-      if (
-        metric === "population_growth_pct" &&
-        feature.properties.metrics.data_quality?.population_growth_pct === "low_confidence"
-      ) {
-        return null;
-      }
-      const allMetrics = { ...feature.properties.metrics, ...feature.properties.cmhc_metrics } as Record<string, unknown>;
-      return allMetrics[metric];
-    })
-    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  const cmhc = isCmhcMetric(metric);
+  let min = Infinity;
+  let max = -Infinity;
+  const features = data.features.map(feature => {
+    const { metrics, cmhc_metrics } = feature.properties;
+    const fields = (cmhc ? cmhc_metrics : metrics) as Partial<Record<MetricKey, unknown>> | null;
+    const raw = fields?.[metric];
+    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+    const lowConfidence = metric === "population_growth_pct" && metrics.data_quality?.population_growth_pct === "low_confidence";
+    if (value !== null && !lowConfidence) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return { ...feature, properties: { ...feature.properties, metric, value } };
+  });
 
   const catalogEntry = data.metadata.metric_catalog?.[metric];
   return {
@@ -1206,22 +1216,9 @@ function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData 
       metric,
       data_quality: catalogEntry?.data_quality ?? data.metadata.data_quality,
       source: catalogEntry?.source ?? data.metadata.source,
-      domain: {
-        min: values.length ? values.reduce((a, b) => Math.min(a, b), Infinity) : null,
-        max: values.length ? values.reduce((a, b) => Math.max(a, b), -Infinity) : null
-      }
+      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : data.metadata.year,
+      domain: { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null }
     },
-    features: data.features.map((feature) => {
-      const allMetrics = { ...feature.properties.metrics, ...feature.properties.cmhc_metrics } as Record<string, unknown>;
-      const rawValue = allMetrics[metric];
-      return {
-        ...feature,
-        properties: {
-          ...feature.properties,
-          metric,
-          value: typeof rawValue === "number" ? rawValue : null
-        }
-      };
-    })
+    features
   };
 }

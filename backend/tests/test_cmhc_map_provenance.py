@@ -21,8 +21,10 @@ SOURCE_FIELDS = {
 
 
 @pytest.mark.parametrize("metric,year,status", [
-    ("housing_starts_total", 2024, "mixed"),
-    ("housing_starts_total", 2025, "estimated"),
+    ("housing_starts_total", 2022, "mixed"),
+    ("housing_starts_total", 2023, "official"),
+    ("housing_starts_total", 2024, "official"),
+    ("housing_starts_total", 2025, "official"),
     ("housing_completions", 2022, "mixed"),
     ("housing_completions", 2024, "estimated"),
     ("housing_completions", 2025, "estimated"),
@@ -45,8 +47,10 @@ def test_packaged_construction_quality_tracks_selected_year(client, metric, year
         if counts.get(metric) is not None:
             sources[counts[SOURCE_FIELDS[metric]]] += 1
     assert sum(sources.values()) == 1334
-    assert ("official" in sources) == (status == "mixed")
-    assert "estimated" in sources
+    if status == "mixed":
+        assert set(sources) == {"official", "estimated", "estimated_parent"}
+    else:
+        assert sources == {status: 1334}
     print(f"{year} {metric}: {dict(sources)}")
 
 
@@ -57,8 +61,9 @@ def test_census_map_catalog_uses_latest_construction_coverage(client):
     assert payload["metadata"]["year"] == 2021
     assert payload["metadata"]["cmhc_year"] == 2025
     assert payload["metadata"]["data_quality"]["metric_status"] == "official"
-    for metric in SOURCE_FIELDS:
-        assert payload["metadata"]["metric_catalog"][metric]["data_quality"]["metric_status"] == "estimated"
+    catalog = payload["metadata"]["metric_catalog"]
+    assert catalog["housing_starts_total"]["data_quality"]["metric_status"] == "official"
+    assert catalog["housing_completions"]["data_quality"]["metric_status"] == "estimated"
 
 
 @pytest.fixture()

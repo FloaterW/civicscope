@@ -38,6 +38,12 @@ test("pending CMHC requests do not claim rental data are unavailable", async ({ 
   await page.goto("/?geoid=3520005");
   const panel = page.getByTestId("detail-panel");
   await expect(panel.locator("[data-selected-metric]")).toBeVisible();
+  // The initial Census response already carries 2025 rents. Delay a genuinely
+  // uncached year so the loading state is exercised on every run.
+  await page.getByLabel("Map metric", { exact: true }).selectOption("average_rent_total");
+  const year = page.getByLabel("CMHC data year", { exact: true });
+  await expect(year).toHaveValue("2025");
+  await expect(panel.locator('[data-selected-metric]')).toBeVisible();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/map-data?**", async (route) => {
@@ -45,13 +51,14 @@ test("pending CMHC requests do not claim rental data are unavailable", async ({ 
     await route.continue();
   });
   try {
-    await page.getByLabel("Map metric", { exact: true }).selectOption("average_rent_total");
+    await year.selectOption("2024");
     await expect(panel).toContainText("Loading rental data");
     await expect(panel).not.toContainText("No rental value");
   } finally {
     release();
   }
   await expect(panel.locator('[data-selected-metric]')).toBeVisible();
+  await expect(panel.locator('[data-topic="rental"] summary')).toContainText("2024");
   await expect(panel).not.toContainText("Loading rental data");
 });
 

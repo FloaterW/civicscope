@@ -353,6 +353,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
                 />
                 <Bar
                   dataKey="value"
+                  // Keep each hit target aligned with its category during a resize.
+                  isAnimationActive={false}
                   fill={COMPARISON_BAR_COLOR}
                   radius={[4, 4, 0, 0]}
                   maxBarSize={64}

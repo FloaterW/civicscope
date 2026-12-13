@@ -68,26 +68,32 @@ Refresh the packaged seed's tract metrics from the canonical CSV (null-preservin
 
 ## cmhc_metrics
 
-Municipal CMHC metrics are stored by municipality/year. Census-tract starts and completions use published tract rows where available, parent-tract allocations after boundary splits, and renter-share municipal allocation only as a final fallback. Vacancy and average rent use official CMHC survey-zone values for matched tracts; unmatched tracts and other RMS fields use a disclosed parent-municipality fallback. API and CSV output carry per-field source labels.
+Municipal CMHC metrics are stored by municipality and year. The [tract package](official-data-2026-12-13.md) includes 1,210 direct or parent-tract rows per year for 2018–22 starts and completions. The 2023–25 rows contain direct starts for all 1,334 tracts and no completion values. The API estimates uncovered counts from municipal figures where available. The `estimated_parent` label identifies allocations from a nonzero parent tract. Exact observations and children of a measured zero parent have the `official` label.
+
+The 34 CMHC survey zones supply October 2024 and October 2025 average rent for 1,321 tracts in each year. They supply vacancy for 1,297 and 1,260 tracts respectively. Suppressed observations remain blank in the zone file. API and CSV output disclose the source of each value, including a municipal fallback for missing observations or years. Rental stock counts remain estimates.
 
 Municipality-level integer totals allocated to tracts use deterministic largest-remainder
-allocation. Published tract values are reserved first and only the residual is allocated,
-so the displayed tract integers conserve each available parent total exactly.
+allocation. Published tract values are reserved first. Only a positive residual is
+allocated to uncovered tracts. Independently published totals can differ when
+boundaries differ. The API preserves observed values in that case.
 
 ## Transit snapshot
 
 `app/data/transit_manifest.json` records the packaged GTFS method, buffer distance,
 coverage status, included and missing agencies, build timestamp, feed timestamps when
-known, and SHA-256 checksums for the route and score artifacts. The current snapshot is
-partial: TTC, MiWay, GO Transit, and Durham Region Transit are included; Brampton Transit
-is explicitly missing. Transit fields are `derived`, not agency-published measures.
+known, and SHA-256 checksums for the route and score artifacts. The December 7–13,
+2026 snapshot includes all five configured agencies (TTC, MiWay, GO Transit,
+Brampton Transit and Durham Region Transit). Other GTA operators remain outside
+this measure. Transit fields are `derived`.
 
-Refresh candidates retain the exact GTFS ZIP inputs and identify the all-tract
-normalization as `routes-within-800m-all-tracts-v2`. This method counts all feed
-trips, without selecting an operating date. A semantic validation gate now holds
-distinct route IDs that share the same operator, short name, long name and mode
-but operate in nonoverlapping date ranges. It evaluates both regular service and
-calendar exceptions; weekday/weekend variants with overlapping date ranges are
-allowed. The gate neither merges route names nor changes the published snapshot.
-See [the December 3 candidate review](source-refresh-review-2026-12-03.md) for the
-GO Transit schedule-version problem and the remaining service-window decision.
+`routes-within-800m-service-week-v3` counts each distinct agency and route ID
+with a stop inside or within 800 metres of a tract on at least one of seven
+consecutive Toronto service dates. Calendar exceptions can add or remove trips.
+The score maps the 10th and 90th percentiles across all supported tracts,
+including zero counts, to 0 and 100 and clamps values outside this range.
+It measures route availability. It does not estimate walking distance, frequency,
+travel times or actual service delivered. The map shows one representative shape
+per route. All active trip variants contribute stops to the count.
+
+See the [December 13 review](transit-review-2026-12-13.md) for coverage,
+the GO schedule change, previous methods and validation results.

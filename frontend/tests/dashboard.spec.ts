@@ -495,9 +495,11 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(page.getByLabel("Census data year", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("dashboard-toolbar")).toContainText("GTFS snapshot");
     const coverage = page.getByTestId("transit-coverage-notice");
-    await expect(coverage).toContainText("Partial transit snapshot");
+    await expect(coverage).toContainText("All 5 configured agencies included");
     await expect(coverage).toContainText("TTC");
-    await expect(coverage).toContainText("Not included: Brampton Transit");
+    await expect(coverage).toContainText("Brampton Transit");
+    await expect(coverage).toContainText("2026-12-07 to 2026-12-13");
+    await expect(coverage).not.toContainText("Not included");
     await expect(page.getByText(/all GTA transit agencies/i)).toHaveCount(0);
     const comparisonPanel = page.getByTestId("comparison-panel");
     await expect(comparisonPanel.getByText(/^Transit snapshot \d{4}-\d{2}-\d{2}$/)).toBeVisible();
@@ -508,11 +510,24 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(comparisonPanel.getByRole("columnheader", { name: "Ratio" })).toHaveCount(0);
   });
 
+  test("Brampton shows the calendar-filtered routes and score from the audited release", async ({ page }) => {
+    await blockExternalMapAssets(page);
+    await page.goto("/?level=census_tract&metric=transit_route_count&geoid=5350528.31");
+    const panel = page.getByTestId("detail-panel");
+    await expect(panel).toContainText("Brampton census tract");
+    await expect(panel.locator('[data-metric="transit_route_count"] .tabular-nums')).toContainText("15");
+    await expect(panel.locator('[data-metric="transit_score"] .tabular-nums')).toContainText("70");
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/transit-routes");
+    await page.getByRole("button", { name: "Transit", exact: true }).click();
+    expect(new URL((await response).url()).searchParams.get("detail")).toBe("display");
+    await expect(page.getByRole("checkbox", { name: "Brampton Transit" })).toBeEnabled();
+  });
+
   test("transit overlay is lazy, retries failures, and enables only published route categories", async ({ page }, testInfo) => {
     await blockExternalMapAssets(page);
     let transitRequests = 0;
     let failTransit = true;
-    await page.route(`${API_BASE}/api/transit-routes`, async (route) => {
+    await page.route(`${API_BASE}/api/transit-routes?**`, async (route) => {
       transitRequests += 1;
       if (failTransit) {
         await route.fulfill({
@@ -1120,7 +1135,7 @@ test.describe("CivicScope dashboard regressions", () => {
     const year = page.getByLabel("CMHC data year", { exact: true });
     await expect(year).toHaveValue("2025");
     const badge = page.getByTestId("data-quality-badge").first();
-    await expect(badge).toHaveText("CMHC (estimated tract allocation)");
+    await expect(badge).toHaveText("Official CMHC tract values");
 
     await page.getByTestId("geography-search").fill("5350017.01");
     const result = page.getByRole("option").filter({ hasText: "5350017.01" });
@@ -1130,14 +1145,13 @@ test.describe("CivicScope dashboard regressions", () => {
     const panel = page.getByTestId("detail-panel");
     const construction = panel.locator('[data-topic="construction"]');
     const starts = construction.locator('[data-metric="housing_starts_total"]');
-    // Packaged 2025 starts are all municipal allocations. Published tract
-    // counts exist in 2023/2024; this covered tract reports 2,304 and 1,738.
-    // Returning to 2025 must replace both the value and the official flag.
+    // A published zero must survive a switch to a historical parent allocation and back.
     for (const [index, state] of [
-      { year: "2025", value: "26", official: false },
+      { year: "2025", value: "0", official: true },
+      { year: "2022", value: "179", official: false },
       { year: "2023", value: "2,304", official: true },
       { year: "2024", value: "1,738", official: true },
-      { year: "2025", value: "26", official: false }
+      { year: "2025", value: "0", official: true }
     ].entries()) {
       if (index > 0) await year.selectOption(state.year);
       await expect(year).toHaveValue(state.year);
@@ -1146,16 +1160,16 @@ test.describe("CivicScope dashboard regressions", () => {
       await expect(panel).toContainText("census tract 0017.01");
       await expect(construction.locator("summary")).toContainText(state.year);
       const label = state.official
-        ? "CMHC tract values (official + estimated)"
-        : "CMHC (estimated tract allocation)";
+        ? "Official CMHC tract values"
+        : "CMHC tract values (official + estimated)";
       await expect(badge).toHaveText(label);
       await expect(panel.getByTestId("data-quality-badge")).toHaveText(label);
       await expect(starts.locator(".tabular-nums")).toHaveText(
-        new RegExp(`^${state.value}\\s*${state.official ? "CMHC tract data" : "est\\."}$`)
+        new RegExp(`^${state.value}\\s*${state.official ? "CMHC tract data" : "est\\. \\(CMHC parent tract\\)"}$`)
       );
       await expect(starts.getByTestId("official-flag")).toHaveCount(state.official ? 1 : 0);
-      await expect(starts.getByTestId("cmhc-estimated-flag")).toHaveCount(state.official ? 0 : 1);
-      await expect(starts.getByTestId("parent-est-flag")).toHaveCount(0);
+      await expect(starts.getByTestId("cmhc-estimated-flag")).toHaveCount(0);
+      await expect(starts.getByTestId("parent-est-flag")).toHaveCount(state.official ? 0 : 1);
       // Census fields must never inherit a CMHC construction provenance flag.
       await expect(panel.locator("[data-section='census']").getByTestId("official-flag")).toHaveCount(0);
       await construction.screenshot({ path: testInfo.outputPath(`cmhc-starts-${index}-${state.year}.png`) });
@@ -1172,12 +1186,9 @@ test.describe("CivicScope dashboard regressions", () => {
       { timeout: 30000 }
     );
     await page.getByLabel("Map metric").selectOption("housing_starts_total");
-    await page.getByLabel("CMHC data year", { exact: true }).selectOption("2023");
-
-    // 5320003.01 split from CMHC parent 0003.00 -> allocated value, distinct
-    // "est. (CMHC parent tract)" provenance (not "CMHC tract data", not plain "est.").
-    await page.getByTestId("geography-search").fill("5320003.01");
-    await page.getByRole("option").filter({ hasText: "5320003.01" }).first().click();
+    await page.getByLabel("CMHC data year", { exact: true }).selectOption("2018");
+    await page.getByTestId("geography-search").fill("5350011.01");
+    await page.getByRole("option").filter({ hasText: "5350011.01" }).first().click();
 
     const panel = page.getByTestId("detail-panel");
     await expect(panel.getByTestId("parent-est-flag").first()).toBeVisible();
@@ -1476,7 +1487,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await page.goto("/");
     await page.getByLabel("Map metric").selectOption("transit_score");
     await expect(page.getByTestId("transit-coverage-notice")).toContainText(
-      "Partial transit snapshot"
+      "All 5 configured agencies included"
     );
     await page.getByTestId("geography-search").fill("5350001.00");
     await page.getByRole("option").filter({ hasText: "5350001.00" }).click();

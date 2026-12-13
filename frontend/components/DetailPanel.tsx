@@ -9,6 +9,7 @@ import type { ResaleViewState } from "@/lib/dashboard-url";
 import {
   transitAgencyNames,
   transitCoverageLabel,
+  transitServicePeriod,
   transitSnapshotDate
 } from "@/lib/transit";
 import type {
@@ -300,7 +301,8 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
                 />
               </div>
               <p className="mt-2 text-xs leading-5 text-civic-muted">
-                Unique transit routes within 800m of tract boundary. Score normalized 0-100 across GTA tracts.
+                Routes with a stop in this tract or within 800 m. The score compares route counts across GTA tracts on a 0–100 scale.
+                {transitServicePeriod(transitSnapshot) && ` Service dates from ${transitServicePeriod(transitSnapshot)}.`}
               </p>
               <p data-testid="transit-detail-coverage" className="mt-2 text-xs leading-5 text-civic-ink">
                 {transitCoverageLabel(transitSnapshot)}. Included: {transitAgencyNames(transitSnapshot?.included_agencies)}.

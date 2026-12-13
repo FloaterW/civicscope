@@ -1,25 +1,57 @@
 {
   "schema_version": 1,
   "sources": {
+    "transit": {
+      "last_checked_at": "2026-12-07T20:53:00.887496+00:00",
+      "artifacts": {
+        "transit_scores.csv": {
+          "sha256": "27659a6129b1fd63e0659e05331d1c15575cc3461f2dbd2f52f39fe3f41a7724",
+          "candidate_sha256": "96dd57d43c36c036106e4ea655f734f16272ab25845ff5e823fb0f4e9ede202d"
+        },
+        "transit_routes.geojson": {
+          "sha256": "21a810cf2d5ced44ddc3817fa898a5a142a8244cbc20b0e2a22a283b2460994d",
+          "candidate_sha256": "3282c0e745b7d7b92bf59f23b37303b07706af0922c4d07639f61ac571fadf38"
+        },
+        "transit_manifest.json": {
+          "sha256": "63328fc0b9007055f3922090968249b8ce35fb98f1ea34c6cca1f068c0308967",
+          "candidate_sha256": "c3f0645a6d148d7e22daf3ab678fc175664dcae894193c07f00a758a3528643f"
+        }
+      },
+      "review": {
+        "workflow_run": "https://github.com/FloaterW/civicscope/actions/runs/47916211716",
+        "reviewed_at": "2026-12-13",
+        "method": "Replayed all five archived GTFS inputs in PostGIS. Independently filtered trips to December 7–13 Toronto service dates. All 1,334 scores and 449 representative routes agree with the corrected ETL. See docs/transit-review-2026-12-13.md."
+      }
+    },
     "cmhc": {
-      "last_checked_at": "2026-11-04T13:51:45.736002+00:00",
+      "last_checked_at": "2026-12-07T21:00:35.457483+00:00",
       "artifacts": {
         "cmhc_seed.json": {
           "sha256": "fe8d24d569b681d7962be3b66e812139a9faf4b351c7e757168bcbc56e362a58",
-          "changed": true
+          "candidate_sha256": "f66eb2978772f609a3555470c1f988c5b993c35a10993f0a702d9aabadeee725"
         },
         "cmhc_ct_metrics.csv": {
-          "sha256": "118a34ea6819a6826349e994d0ea9c15f531f71dfec8cb7afe59d4fe4ee496cb",
-          "changed": false
+          "sha256": "49cca9d3c268fe13e4f8a14d296a993e3a444f892de4757f163a5e1a13bc29e5"
         }
       },
       "correction_snapshot": {
         "file": "cmhc_bedroom_corrections_20261104.json",
         "sha256": "25cb2242f7c6e236c87e266c89895e0d553ffaa526d7e034f89fd6d77f482543"
+      },
+      "review": {
+        "workflow_run": "https://github.com/FloaterW/civicscope/actions/runs/47916211716",
+        "reviewed_at": "2026-12-13",
+        "method": "All 200 municipal records match December 7. Rejected the December 7 tract candidate. Rebuilt starts (2018-25) and completions (2018-22) on December 13 after correcting two CMA codes. Verified survey zones for October 2024 and 2025 separately. See docs/official-data-2026-12-13.md.",
+        "tract_checked_at": "2026-12-13T16:34:43.081764+00:00",
+        "migration_snapshot_sha256": "c6ee076677f3c83798820710441129d3bff0556c04d13b4a83f71594154a8663",
+        "zone_sha256": {
+          "cmhc_tract_zone_crosswalk.csv": "64af42585a22bfcbf0815d70869ec96914c068fbb27ebab390b244ce206b35d3",
+          "cmhc_zone_rms.csv": "9783b601b06c1a8cb10e82faf3a040b1fa55e48a56456f3604fb89be6cbba859"
+        }
       }
     },
     "census": {
-      "last_checked_at": "2026-11-02T17:15:56.758296+00:00",
+      "last_checked_at": "2026-12-07T20:53:52.595822+00:00",
       "artifacts": {
         "demo_seed.json": {
           "sha256": "0ce30bc45105eb8a83631943ea87d4f79a1a1cdb75290a2482217d9f08b68c9d",
@@ -31,9 +63,9 @@
         }
       },
       "review": {
-        "workflow_run": "https://github.com/FloaterW/civicscope/actions/runs/41488920149",
-        "reviewed_at": "2026-11-04",
-        "method": "All 1359 geography/boundary/metric records and the tract CSV match the official SDMX refresh. Only source/notes metadata differs from the original bulk-CSV retrieval. Original published data and provenance are retained."
+        "workflow_run": "https://github.com/FloaterW/civicscope/actions/runs/47916211716",
+        "reviewed_at": "2026-12-13",
+        "method": "All 1,359 geography, boundary and metric records and all 1,334 tract CSV rows match the SDMX refresh. The packaged bulk Census source and notes remain unchanged."
       }
     }
   }

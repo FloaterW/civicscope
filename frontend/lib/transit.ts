@@ -7,7 +7,9 @@ export function isTransitMetric(metric: MetricKey): boolean {
 }
 
 export function transitCoverageLabel(snapshot?: TransitSnapshot): string {
-  if (snapshot?.coverage_status === "complete") return "Complete transit snapshot";
+  if (snapshot?.coverage_status === "complete") {
+    return `All ${snapshot.included_agencies.length} configured agencies included`;
+  }
   if (snapshot?.coverage_status === "partial") return "Partial transit snapshot";
   return "Transit coverage not verified";
 }
@@ -20,6 +22,13 @@ export function transitAgencyNames(
 
 export function transitSnapshotDate(snapshot?: TransitSnapshot): string {
   return snapshot?.packaged_at?.slice(0, 10) || "Unknown";
+}
+
+export function transitServicePeriod(snapshot?: TransitSnapshot): string | undefined {
+  const calendar = snapshot?.service_calendar_policy;
+  return calendar?.calendar_filtering && calendar.service_reference_date && calendar.service_end_date
+    ? `${calendar.service_reference_date} to ${calendar.service_end_date}`
+    : undefined;
 }
 
 export function transitMetricStatus(

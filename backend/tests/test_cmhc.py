@@ -312,26 +312,20 @@ def test_compare_includes_cmhc_metrics(client):
 
 
 def test_census_tract_cmhc_allocation(client):
-    """Census tracts still get the renter-share allocation as a labeled estimate
-    fallback (used where CMHC has no real tract value, e.g. the latest CMHC year
-    which has no published tract data yet)."""
-    response = client.get("/api/map-data?metric=housing_starts_total&type=census_tract")
+    """Recent completions still require a disclosed municipal allocation."""
+    response = client.get("/api/map-data?metric=housing_completions&type=census_tract")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["metadata"]["metric"] == "housing_starts_total"
-    # The latest packaged year has municipal allocations but no official tract
-    # counts; having a real-tract metric name alone does not make it mixed.
+    assert payload["metadata"]["metric"] == "housing_completions"
     assert payload["metadata"]["year"] == 2025
     assert payload["metadata"]["data_quality"]["metric_status"] == "estimated"
     features_with_value = [f for f in payload["features"] if f["properties"]["value"] is not None]
-    assert len(features_with_value) >= 1
-    # At least one tract is served via the allocation estimate fallback.
-    estimated = [
-        f for f in payload["features"]
-        if f["properties"].get("cmhc_metrics", {}).get("starts_source") == "estimated"
-    ]
-    assert estimated
-    assert estimated[0]["properties"]["cmhc_metrics"]["housing_starts_total"] is not None
+    assert features_with_value
+    for feature in features_with_value:
+        metrics = feature["properties"]["cmhc_metrics"]
+        assert metrics["completions_source"] == "estimated"
+        assert metrics["housing_completions"] == feature["properties"]["value"]
+        assert metrics["starts_source"] == "official"
 
 
 def test_census_tract_compare_allocation(client):

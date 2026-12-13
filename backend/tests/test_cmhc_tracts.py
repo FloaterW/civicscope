@@ -6,6 +6,11 @@ real. Network is not touched here.
 """
 from pathlib import Path
 
+import pytest
+
+from etl import load_cmhc_tracts as loader
+from etl.cmhc_geography import verify_cma_directory
+from etl.verify_cmhc_zones import reconcile_zones, zone_assignments
 from etl.load_cmhc_tracts import (
     CMA_PREFIX,
     METRICS,
@@ -120,4 +125,77 @@ def test_metric_and_cma_config_is_complete():
         assert ct_code.endswith(".11")  # census-tract breakdown suffix
         assert total_code.endswith(".3")  # province/centres total
     # All three GTA CMAs with their CTUID prefixes.
-    assert CMA_PREFIX == {"2270": "535", "2240": "532", "2320": "537"}
+    assert CMA_PREFIX == {"2270": "535", "1250": "532", "0610": "537"}
+
+
+def test_cma_reference_rejects_wrong_city_even_when_tract_numbers_overlap():
+    rows = [{"attributes": {
+        "metropolitan_major_area_cde": code, "metropolitan_major_area_current_nm": name,
+        "sgc_cma_ca_cde": prefix, "province_current_nm_en": "Ontario",
+    }} for code, name, prefix in (
+        ("2270", "Toronto", "535"), ("1250", "Oshawa", "532"), ("0610", "Hamilton", "537"),
+    )]
+    verify_cma_directory({"features": rows})
+    for invalid in [rows[:2], rows + rows[:1]]:
+        with pytest.raises(ValueError):
+            verify_cma_directory({"features": invalid})
+    with pytest.raises(ValueError, match="truncated"):
+        verify_cma_directory({"features": rows, "exceededTransferLimit": True})
+    rows[1]["attributes"]["metropolitan_major_area_cde"] = "2240"
+    with pytest.raises(ValueError, match="mapping"):
+        verify_cma_directory({"features": rows})
+    with pytest.raises(ValueError, match="Unsupported"):
+        loader.fetch_validated_slice("housing_starts_total", "2320", 2025)
+
+
+def test_scss_rejects_wrong_period_province_and_duplicate_even_if_totals_match(monkeypatch):
+    title = "Starts by Dwelling Type by {}\n2025 Intended Markets - All\n,All,\n"
+    tract = title.format("Census Tract") + "0001.00,6,\n"
+    province = title.format("Provinces") + "Ontario,6,\n"
+
+    def read(tract_csv, cma_csv):
+        monkeypatch.setattr(loader, "_fetch", lambda table, *_: tract_csv if table.endswith(".11") else cma_csv)
+        return loader.fetch_validated_slice("housing_starts_total", "1250", 2025)
+
+    assert read(tract, province) == {"0001.00": 6}
+    with pytest.raises(ValueError, match="period"):
+        read(tract.replace("2025", "2024"), province)
+    with pytest.raises(ValueError, match="Ontario"):
+        read(tract, province.replace("Ontario", "Quebec"))
+    with pytest.raises(ValueError, match="Duplicate"):
+        read(tract + "0001.00,6,\n", province)
+    with pytest.raises(ValueError, match="Negative"):
+        read(tract.replace(",6,", ",-6,"), province)
+
+
+def test_scss_rejects_one_bad_slice_even_when_another_year_is_complete(monkeypatch, tmp_path):
+    monkeypatch.setattr(loader, "CMA_PREFIX", {"1250": "532"})
+    monkeypatch.setattr(loader, "_load_seed_tracts", lambda: ({"5320001.00", "5320002.00"}, {}))
+    monkeypatch.setattr(loader, "fetch_validated_slice", lambda m, cma, year:
+                        {"0001.00": 0} if year == 2025 else {"0001.00": 0, "0002.00": 5})
+    with pytest.raises(ValueError, match="CMA 1250/2025"):
+        loader.generate_csv([2022, 2025], tmp_path / "test.csv")
+    assert not (tmp_path / "test.csv").exists()
+
+
+def test_zone_check_guards_area_period_and_suppression():
+    payload = {"features": [{"attributes": {
+        "metropolitan_major_area_cde": "1250", "sgc_cma_ca_cde": "532",
+        "sgc_census_tract_cde": "0001.00", "survey_zone_cde": "02",
+        "survey_zone_current_nm_en": "South",
+    }}]}
+    assignments = zone_assignments("1250", payload)
+    with pytest.raises(ValueError, match="Inconsistent"):
+        zone_assignments("0610", payload)
+    universe = {"tracts": {"0001.00": {"Total": {"value": 7}}}, "totals_reconcile": True}
+    summary = ("Rental Market Statistics Summary by Zone\nOctober 2025 Row / Apartment Bedroom Type - Total\n"
+               "South,**,,**,,1750,a,1700,a,**,,7,\n")
+    rates = reconcile_zones(2025, assignments, universe, summary)
+    assert rates["South"].vacancy_rate is None
+    assert rates["South"].average_rent == 1750
+    with pytest.raises(ValueError, match="period"):
+        reconcile_zones(2024, assignments, universe, summary)
+    with pytest.raises(ValueError, match="do not reconcile"):
+        reconcile_zones(2025, assignments, universe, summary.replace(",,7,", ",,8,"))
+    with pytest.raises(ValueError, match="do not reconcile"):
+        reconcile_zones(2025, assignments, universe, summary.replace("South", "South Ward"))

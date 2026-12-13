@@ -6,14 +6,30 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.check_dependency_locks import validate_installed_closure, validate_lock
+from scripts.check_dependency_locks import validate_installed_closure, validate_lock, validate_portability
 
 
 def test_committed_locks_satisfy_inputs_and_runtime_constraints():
     backend = Path(__file__).resolve().parents[1]
+    assert validate_portability(backend) == []
     for name in ("requirements", "requirements-dev"):
         assert validate_lock(backend / f"{name}.in", backend / f"{name}.txt") == []
         assert validate_installed_closure(backend / f"{name}.in", backend / f"{name}.txt") == []
+
+
+def test_host_only_lock_regressions_are_visible_on_either_runner(tmp_path):
+    for name in ("requirements", "requirements-dev"):
+        (tmp_path / f"{name}.in").write_text("uvicorn[standard]>=0.53\n", encoding="utf-8")
+        (tmp_path / f"{name}.txt").write_text("uvicorn==0.56.0\nuvloop==0.23.0\n", encoding="utf-8")
+    assert set(validate_portability(tmp_path)) == {
+        "win32: requirements.txt must exclude uvloop",
+        "win32: requirements-dev.txt must exclude uvloop",
+        "win32: requirements.txt is missing tzdata",
+        "win32: requirements-dev.txt is missing tzdata",
+        "win32: requirements-dev.txt is missing colorama",
+        "win32: requirements-dev.txt is missing pip",
+        "linux: requirements-dev.txt is missing pip",
+    }
 
 
 def test_dependabot_supported_file_types_include_both_lock_pairs_and_constraints(tmp_path):

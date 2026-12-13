@@ -1,29 +1,69 @@
 {
   "schema_version": 1,
-  "packaged_at": "2026-06-24T11:48:17-04:00",
-  "coverage_status": "partial",
-  "method_version": "routes-within-800m-v1",
+  "packaged_at": "2026-12-13T16:28:03.787975+00:00",
+  "coverage_status": "complete",
+  "method_version": "routes-within-800m-service-week-v3",
   "buffer_meters": 800,
+  "normalization": {
+    "method": "linear-10th-to-90th-percentiles-clamped-0-100",
+    "universe": "all-supported-census-tracts-including-zero-route-tracts"
+  },
+  "service_calendar_policy": {
+    "method": "active-trips-over-seven-service-dates",
+    "calendar_filtering": true,
+    "timezone": "America/Toronto",
+    "service_reference_date": "2026-12-07",
+    "service_end_date": "2026-12-13",
+    "days": 7
+  },
   "included_agencies": [
-    {"id": "ttc", "name": "TTC", "route_features": 227, "feed_retrieved_at": null},
-    {"id": "miway", "name": "MiWay", "route_features": 72, "feed_retrieved_at": null},
-    {"id": "go_transit", "name": "GO Transit", "route_features": 43, "feed_retrieved_at": null},
-    {"id": "durham", "name": "Durham Region Transit", "route_features": 39, "feed_retrieved_at": null}
-  ],
-  "missing_agencies": [
-    {"id": "brampton", "name": "Brampton Transit"}
-  ],
-  "artifacts": {
-    "transit_routes.geojson": {
-      "sha256": "8c67ae86b00b7e7a384a1f289d152ba18ee3b46d035582f7fac8d95a164e3294",
-      "feature_count": 381
+    {
+      "id": "ttc",
+      "name": "TTC",
+      "feed_retrieved_at": "2026-12-07T20:52:12.402201+00:00",
+      "feed_sha256": "d198496b0e71bb1bb56be81cac854c76edd99651b33fccea050590b6d5cf4818"
     },
+    {
+      "id": "miway",
+      "name": "MiWay",
+      "feed_retrieved_at": "2026-12-07T20:52:13.684543+00:00",
+      "feed_sha256": "af0de74e60baccc4256fcf0e82c441ceac8584f718b769823458b17435b4bfc8"
+    },
+    {
+      "id": "go_transit",
+      "name": "GO Transit",
+      "feed_retrieved_at": "2026-12-07T20:52:13.967146+00:00",
+      "feed_sha256": "8892e537cccf26b71c0c6213df87b6ff347aa856585cea022e5d8a3ecbc2118b"
+    },
+    {
+      "id": "brampton",
+      "name": "Brampton Transit",
+      "feed_retrieved_at": "2026-12-07T20:52:14.483575+00:00",
+      "feed_sha256": "cd6277898aea44de8c1ba81dc63ce9fd754338f895b2b53be2ff25c3cbed1db3"
+    },
+    {
+      "id": "durham",
+      "name": "Durham Region Transit",
+      "feed_retrieved_at": "2026-12-07T20:52:15.284697+00:00",
+      "feed_sha256": "536b2ac65f0054bd6f56ca5740945a59704ef853b59b2ff03ff8d92d1fd4b4d8"
+    }
+  ],
+  "missing_agencies": [],
+  "artifacts": {
     "transit_scores.csv": {
-      "sha256": "62052b525500398f0171da10f1647228f1744ca5f2664550c1e460830a44f6a2"
+      "sha256": "27659a6129b1fd63e0659e05331d1c15575cc3461f2dbd2f52f39fe3f41a7724",
+      "tract_count": 1334
+    },
+    "transit_routes.geojson": {
+      "sha256": "21a810cf2d5ced44ddc3817fa898a5a142a8244cbc20b0e2a22a283b2460994d",
+      "feature_count": 449
     }
   },
   "notes": [
-    "This legacy packaged snapshot did not record upstream feed retrieval timestamps.",
-    "Scores are derived from unique scheduled routes with a stop within 800 metres of a census tract boundary; they do not measure service frequency or travel time."
+    "Scores count unique agency routes with a stop inside or within 800 metres of a census tract.",
+    "The score does not measure service frequency or travel time.",
+    "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. All five configured agencies serve every date in a complete snapshot.",
+    "Coverage is relative to the configured agency list, not all transit operators in the GTA.",
+    "The overlay shows the most common shape among active trip records per route. Scores use all active stop-route relationships."
   ]
 }

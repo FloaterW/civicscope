@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -62,9 +62,20 @@ def validate_candidate(source, before, after):
         if missing:
             raise ValueError(f"Candidate removed {len(missing)} supported CMHC tract cells")
     if source == "transit":
+        from etl.load_transit import GTFS_FEEDS, METHOD_VERSION
+        from etl.transit_calendar import service_calendar_policy
+
         manifest = json.loads((after / "transit_manifest.json").read_text(encoding="utf-8"))
-        if manifest.get("coverage_status") != "complete":
+        included = [agency["id"] for agency in manifest["included_agencies"]]
+        if (manifest.get("coverage_status") != "complete" or manifest.get("missing_agencies")
+                or sorted(included) != sorted(GTFS_FEEDS)):
             raise ValueError("Incomplete transit agency coverage")
+        policy = manifest.get("service_calendar_policy")
+        if not isinstance(policy, dict) or not isinstance(policy.get("service_reference_date"), str):
+            raise ValueError("Missing transit service week")
+        start = date.fromisoformat(policy["service_reference_date"])
+        if manifest.get("method_version") != METHOD_VERSION or policy != service_calendar_policy(start):
+            raise ValueError("Incorrect transit service week or scoring method")
         with (after / "transit_scores.csv").open(encoding="utf-8", newline="") as handle:
             score_ids = [row["geoid"] for row in csv.DictReader(handle)]
         tracts = {g["geoid"] for g in seed["geographies"] if g["type"] == "census_tract"}
@@ -72,7 +83,7 @@ def validate_candidate(source, before, after):
             raise ValueError("Transit refresh must cover every supported tract exactly once")
         routes = json.loads((after / "transit_routes.geojson").read_text(encoding="utf-8"))
         agencies = {f["properties"]["agency_id"] for f in routes["features"]}
-        if agencies != {agency["id"] for agency in manifest["included_agencies"]}:
+        if agencies != set(included):
             raise ValueError("Transit scores and overlay have different agency coverage")
         for name in ("transit_scores.csv", "transit_routes.geojson"):
             if manifest["artifacts"][name]["sha256"] != digest(after / name):

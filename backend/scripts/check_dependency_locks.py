@@ -77,6 +77,39 @@ def validate_lock(source, lock, *, environment=None):
     return errors
 
 
+def validate_portability(backend):
+    """Check both supported lock projections, even when running on only one OS.
+
+    A Linux-only pip-compile update can turn uvloop into an unconditional
+    dependency and drop Windows packages. Native metadata validation cannot
+    see that loss on a Linux runner. Keep native checks on both OSes too.
+    """
+    errors = []
+    for platform, system, os_name in (("linux", "Linux", "posix"), ("win32", "Windows", "nt")):
+        environment = {
+            "sys_platform": platform, "platform_system": system, "os_name": os_name,
+            "python_version": "3.12", "python_full_version": "3.12.0",
+            "platform_python_implementation": "CPython", "implementation_name": "cpython",
+        }
+        for name in ("requirements", "requirements-dev"):
+            lock = backend / f"{name}.txt"
+            errors.extend(f"{platform}: {message}" for message in validate_lock(
+                backend / f"{name}.in", lock, environment=environment,
+            ))
+            pins = _pins(lock, environment)
+            # Current Uvicorn[standard], psycopg and pytest platform requirements.
+            required = {"uvloop"} if platform == "linux" else {"tzdata"}
+            if name == "requirements-dev":
+                required.add("pip")  # pip-api needs a reproducible pip version.
+                if platform == "win32":
+                    required.add("colorama")
+            for package in sorted(required - pins.keys()):
+                errors.append(f"{platform}: {lock.name} is missing {package}")
+            if platform == "win32" and "uvloop" in pins:
+                errors.append(f"{platform}: {lock.name} must exclude uvloop")
+    return errors
+
+
 def validate_installed_closure(source, lock, *, environment=None, distribution=metadata.distribution):
     """Check native installed metadata against pins, including requested extras.
 
@@ -125,15 +158,17 @@ def validate_installed_closure(source, lock, *, environment=None, distribution=m
 def main():
     backend = Path(__file__).resolve().parents[1]
     try:
-        errors = [error for name in ("requirements", "requirements-dev")
-                  for validate in (validate_lock, validate_installed_closure)
-                  for error in validate(backend / f"{name}.in", backend / f"{name}.txt")]
+        errors = validate_portability(backend)
+        for name in ("requirements", "requirements-dev"):
+            for validate in (validate_lock, validate_installed_closure):
+                errors.extend(validate(backend / f"{name}.in", backend / f"{name}.txt"))
     except (OSError, ValueError) as exc:
         errors = [str(exc)]
     if errors:
         print("Dependency inputs and locks disagree:\n" + "\n".join(errors), file=sys.stderr)
+        print("See docs/dependencies-2026-12-13.md for universal lock recovery.", file=sys.stderr)
         return 1
-    print("Dependency inputs, locks and installed dependency closure (including extras) agree.")
+    print("Windows and Linux lock projections, inputs and native dependency closure (including extras) agree.")
     return 0
 
 

@@ -33,7 +33,8 @@ def compact_geometry(
     tolerance: float = 0.0,
     precision: int = 6,
 ) -> dict[str, Any]:
-    compacted = simplify_geometry(deepcopy(geometry), tolerance) if tolerance > 0 else deepcopy(geometry)
+    # Both transforms return new geometry and leave the source intact.
+    compacted = simplify_geometry(geometry, tolerance) if tolerance > 0 else geometry
     return round_geometry(compacted, precision)
 
 
@@ -45,8 +46,8 @@ def round_geometry(geometry: dict[str, Any], precision: int = 6) -> dict[str, An
             return [round_coordinates(item) for item in value]
         return value
 
-    rounded = deepcopy(geometry)
-    rounded["coordinates"] = round_coordinates(rounded.get("coordinates"))
+    rounded = {key: deepcopy(value) for key, value in geometry.items() if key != "coordinates"}
+    rounded["coordinates"] = round_coordinates(geometry.get("coordinates"))
     return rounded
 
 
@@ -58,7 +59,11 @@ def simplify_geometry(geometry: dict[str, Any], tolerance: float) -> dict[str, A
     geometry_type = simplified.get("type")
     coordinates = simplified.get("coordinates")
 
-    if geometry_type == "Polygon":
+    if geometry_type == "LineString":
+        simplified["coordinates"] = _douglas_peucker(coordinates, tolerance)
+    elif geometry_type == "MultiLineString":
+        simplified["coordinates"] = [_douglas_peucker(line, tolerance) for line in coordinates]
+    elif geometry_type == "Polygon":
         simplified["coordinates"] = [_simplify_ring(ring, tolerance) for ring in coordinates]
     elif geometry_type == "MultiPolygon":
         simplified["coordinates"] = [

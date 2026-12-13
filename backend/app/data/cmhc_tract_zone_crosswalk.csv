@@ -1,4 +1,96 @@
 geoid,zone_code,zone_name,match_type
+5320001.00,02,Oshawa (South/Central),direct
+5320002.01,02,Oshawa (South/Central),direct
+5320002.02,02,Oshawa (South/Central),direct
+5320002.03,02,Oshawa (South/Central),direct
+5320003.01,02,Oshawa (South/Central),direct
+5320003.02,02,Oshawa (South/Central),direct
+5320004.01,02,Oshawa (South/Central),direct
+5320004.02,02,Oshawa (South/Central),direct
+5320005.00,02,Oshawa (South/Central),direct
+5320006.00,02,Oshawa (South/Central),direct
+5320007.00,01,Oshawa (North),direct
+5320008.01,01,Oshawa (North),direct
+5320008.02,01,Oshawa (North),direct
+5320008.03,01,Oshawa (North),direct
+5320008.05,01,Oshawa (North),direct
+5320008.06,01,Oshawa (North),direct
+5320008.08,01,Oshawa (North),direct
+5320008.09,01,Oshawa (North),direct
+5320009.01,01,Oshawa (North),direct
+5320009.02,01,Oshawa (North),direct
+5320009.03,01,Oshawa (North),direct
+5320009.04,01,Oshawa (North),direct
+5320009.05,01,Oshawa (North),direct
+5320010.00,02,Oshawa (South/Central),direct
+5320011.00,02,Oshawa (South/Central),direct
+5320012.01,02,Oshawa (South/Central),direct
+5320012.02,02,Oshawa (South/Central),direct
+5320013.00,01,Oshawa (North),direct
+5320014.01,01,Oshawa (North),direct
+5320014.02,01,Oshawa (North),direct
+5320015.02,01,Oshawa (North),direct
+5320015.03,01,Oshawa (North),direct
+5320015.04,01,Oshawa (North),direct
+5320016.04,01,Oshawa (North),direct
+5320016.05,01,Oshawa (North),direct
+5320016.06,01,Oshawa (North),direct
+5320016.07,01,Oshawa (North),direct
+5320016.08,01,Oshawa (North),direct
+5320100.01,03,Whitby,direct
+5320100.02,03,Whitby,direct
+5320100.03,03,Whitby,direct
+5320101.02,03,Whitby,direct
+5320101.03,03,Whitby,direct
+5320101.04,03,Whitby,direct
+5320101.05,03,Whitby,direct
+5320101.06,03,Whitby,direct
+5320102.01,03,Whitby,direct
+5320102.02,03,Whitby,direct
+5320102.03,03,Whitby,direct
+5320103.00,03,Whitby,direct
+5320104.00,03,Whitby,direct
+5320105.04,03,Whitby,direct
+5320105.05,03,Whitby,direct
+5320105.06,03,Whitby,direct
+5320105.07,03,Whitby,direct
+5320105.08,03,Whitby,direct
+5320105.09,03,Whitby,direct
+5320105.10,03,Whitby,direct
+5320105.14,03,Whitby,direct
+5320105.15,03,Whitby,direct
+5320105.17,03,Whitby,direct
+5320105.18,03,Whitby,direct
+5320105.19,03,Whitby,direct
+5320105.20,03,Whitby,direct
+5320105.21,03,Whitby,direct
+5320105.22,03,Whitby,direct
+5320105.23,03,Whitby,direct
+5320105.24,03,Whitby,direct
+5320200.00,04,Clarington,direct
+5320201.01,04,Clarington,direct
+5320201.02,04,Clarington,direct
+5320202.04,04,Clarington,direct
+5320202.05,04,Clarington,direct
+5320202.08,04,Clarington,direct
+5320202.09,04,Clarington,direct
+5320202.11,04,Clarington,direct
+5320202.12,04,Clarington,direct
+5320202.13,04,Clarington,direct
+5320202.14,04,Clarington,direct
+5320202.15,04,Clarington,direct
+5320202.16,04,Clarington,direct
+5320202.17,04,Clarington,direct
+5320202.18,04,Clarington,direct
+5320203.01,04,Clarington,direct
+5320203.02,04,Clarington,direct
+5320203.03,04,Clarington,direct
+5320203.05,04,Clarington,direct
+5320203.06,04,Clarington,direct
+5320204.00,04,Clarington,direct
+5320205.01,04,Clarington,direct
+5320205.02,04,Clarington,direct
+5320206.00,04,Clarington,direct
 5350001.00,02,Toronto (East),direct
 5350002.00,01,Toronto (Central),direct
 5350004.00,04,Toronto (West),direct
@@ -1193,41 +1285,51 @@ geoid,zone_code,zone_name,match_type
 5350831.01,28,Pickering/Ajax/Uxbridge,direct
 5350831.02,28,Pickering/Ajax/Uxbridge,direct
 5350832.00,28,Pickering/Ajax/Uxbridge,direct
-5320001.00,02,South Ward,direct
-5320002.01,02,South Ward,parent
-5320002.02,02,South Ward,parent
-5320002.03,02,South Ward,parent
-5320003.01,02,South Ward,parent
-5320003.02,02,South Ward,parent
-5320004.01,02,South Ward,parent
-5320004.02,02,South Ward,parent
-5320005.00,02,South Ward,direct
-5320006.00,02,South Ward,direct
-5320007.00,02,South Ward,direct
-5320008.01,02,South Ward,parent
-5320008.02,02,South Ward,parent
-5320008.03,02,South Ward,parent
-5320008.05,02,South Ward,parent
-5320008.06,02,South Ward,parent
-5320008.08,02,South Ward,parent
-5320008.09,02,South Ward,parent
-5320009.01,02,South Ward,direct
-5320009.02,02,South Ward,direct
-5320012.01,01,North Ward,parent
-5320012.02,01,North Ward,parent
-5320013.00,01,North Ward,direct
-5320014.01,01,North Ward,parent
-5320014.02,01,North Ward,parent
-5320015.02,01,North Ward,parent
-5320015.03,01,North Ward,parent
-5320015.04,01,North Ward,parent
-5320016.04,01,North Ward,parent
-5320016.05,01,North Ward,parent
-5320016.06,01,North Ward,parent
-5320016.07,01,North Ward,parent
-5320016.08,01,North Ward,parent
-5320101.02,01,North Ward,parent
-5320101.03,01,North Ward,parent
-5320101.04,01,North Ward,parent
-5320101.05,01,North Ward,parent
-5320101.06,01,North Ward,parent
+5370200.00,08,Burlington,direct
+5370201.00,08,Burlington,direct
+5370202.00,08,Burlington,direct
+5370203.00,08,Burlington,direct
+5370204.00,08,Burlington,direct
+5370205.01,08,Burlington,direct
+5370205.02,08,Burlington,direct
+5370206.00,08,Burlington,direct
+5370207.01,08,Burlington,direct
+5370207.02,08,Burlington,direct
+5370207.03,08,Burlington,direct
+5370207.04,08,Burlington,direct
+5370208.00,08,Burlington,direct
+5370209.00,08,Burlington,direct
+5370210.00,08,Burlington,direct
+5370211.00,08,Burlington,direct
+5370212.00,08,Burlington,direct
+5370213.00,08,Burlington,direct
+5370214.00,08,Burlington,direct
+5370215.00,08,Burlington,direct
+5370216.00,08,Burlington,direct
+5370217.01,08,Burlington,direct
+5370217.02,08,Burlington,direct
+5370218.00,08,Burlington,direct
+5370219.00,08,Burlington,direct
+5370220.00,08,Burlington,direct
+5370221.00,08,Burlington,direct
+5370222.01,08,Burlington,direct
+5370222.02,08,Burlington,direct
+5370222.03,08,Burlington,direct
+5370223.01,08,Burlington,direct
+5370223.02,08,Burlington,direct
+5370223.05,08,Burlington,direct
+5370223.06,08,Burlington,direct
+5370223.07,08,Burlington,direct
+5370223.10,08,Burlington,direct
+5370223.13,08,Burlington,direct
+5370223.14,08,Burlington,direct
+5370223.15,08,Burlington,direct
+5370223.16,08,Burlington,direct
+5370223.17,08,Burlington,direct
+5370223.18,08,Burlington,direct
+5370223.19,08,Burlington,direct
+5370223.20,08,Burlington,direct
+5370224.02,08,Burlington,direct
+5370224.03,08,Burlington,direct
+5370224.04,08,Burlington,direct
+5370224.05,08,Burlington,direct

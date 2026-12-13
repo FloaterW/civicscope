@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Mapping
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, load_only
@@ -49,11 +52,33 @@ def data_status(db: Session = Depends(get_db)):
 DEFAULT_GEOGRAPHY_TYPE = "municipality"
 SUPPORTED_GEOGRAPHY_TYPES = {"municipality", "census_tract"}
 
-@router.get("/transit-routes")
-def get_transit_routes() -> JSONResponse:
+def _geojson_response(request: Request, body: bytes) -> Response:
+    # Weak validators are shared by compressed and identity encodings. Compare
+    # the current content, never just a year or a deployment version.
+    tag = '"' + hashlib.sha256(body).hexdigest() + '"'
+    headers = {"ETag": f"W/{tag}", "Vary": "Accept-Encoding"}
+    validators = request.headers.get("if-none-match", "").split(",")
+    if any(candidate.strip().removeprefix("W/") in {tag, "*"} for candidate in validators):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
+
+
+@lru_cache(maxsize=2)
+def _route_bytes(detail: str) -> bytes:
+    # The overlay and manifest are immutable packaged files for this process.
     payload = dict(load_transit_routes())
     payload["metadata"] = load_transit_manifest()
-    return JSONResponse(payload)
+    if detail == "display":
+        payload["features"] = [
+            {**feature, "geometry": compact_geometry(feature["geometry"], tolerance=0.00008, precision=5)}
+            for feature in payload["features"]
+        ]
+    return JSONResponse(payload).body
+
+
+@router.get("/transit-routes")
+def get_transit_routes(request: Request, detail: Literal["full", "display"] = "full") -> Response:
+    return _geojson_response(request, _route_bytes(detail))
 
 # CMHC reports some GTA municipalities together as one combined survey zone, so
 # those municipalities share identical rental values. This map lets the UI
@@ -639,6 +664,7 @@ def compare_geographies(
 
 @router.get("/map-data")
 def get_map_data(
+    request: Request,
     metric: str = Query(default="rent_burden_pct"),
     geography_type: str | None = Query(default=DEFAULT_GEOGRAPHY_TYPE, alias="type"),
     detail: Literal["full", "display"] = Query(
@@ -880,17 +906,27 @@ def get_map_data(
         },
     }
 
-    return {
+    # All values are already JSON primitives. Encode once, without a second
+    # recursive conversion of every coordinate and metric by FastAPI.
+    payload = {
         "type": "FeatureCollection",
         "metadata": metadata,
         "features": features,
     }
+    return _geojson_response(request, JSONResponse(payload).body)
+
+
+@lru_cache(maxsize=1600)
+def _display_geometry(source: str, tolerance: float) -> dict[str, Any]:
+    # Only used when PostGIS cannot simplify the shape. Content keys avoid
+    # stale boundaries across seed changes or multiple database connections.
+    return compact_geometry(json.loads(source), tolerance=tolerance, precision=5)
 
 
 def map_geometry(geometry: dict[str, Any], detail: str, geography_type: str | None) -> dict[str, Any]:
     if detail == "display":
         tolerance = 0.00035 if geography_type == "census_tract" else 0.00008
-        return compact_geometry(geometry, tolerance=tolerance, precision=5)
+        return _display_geometry(json.dumps(geometry, separators=(",", ":")), tolerance)
     return geometry
 
 
@@ -989,8 +1025,9 @@ def data_quality(
                 "metric_status": "mixed",
                 "label": "CMHC survey-zone values + municipal fallback",
                 "description": (
-                    "Matched tracts show their CMHC survey zone's value. Tracts without a zone "
-                    "crosswalk use the parent municipality's value and are identified per feature."
+                    "Tracts show their CMHC survey zone's published value. When a zone or "
+                    "value is missing, the parent municipality's value is used if available. "
+                    "Each field identifies its source."
                 ),
             }
         return {

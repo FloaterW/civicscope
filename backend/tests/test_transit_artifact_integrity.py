@@ -6,8 +6,49 @@ import json
 import sys
 import zipfile
 
+import pytest
+
 from app.services.refresh_provenance import packaged_digest, verified_sources
 from etl import load_transit, refresh_candidate, transit_routes
+
+
+@pytest.mark.parametrize("flag,filename", [
+    ("--output", "transit_scores.csv"),
+    ("--manifest-output", "transit_manifest.json"),
+    ("--routes-output", "transit_routes.geojson"),
+    ("--routes-output", "transit_manifest.json"),
+    ("--output", "transit_routes.geojson"),
+])
+def test_partial_refresh_cannot_target_any_packaged_file(
+    tmp_path, monkeypatch, capsys, flag, filename,
+):
+    packaged = load_transit.CANONICAL_SCORES_PATH.parent
+    args = ["load_transit", "--generate-csv", "--allow-partial"]
+    if flag != "--output":
+        args.extend(["--output", str(tmp_path / "diagnostic.csv")])
+    args.extend([flag, str(packaged / "subdir" / ".." / filename)])
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(load_transit, "download_feed", lambda *a, **kw: pytest.fail("Unsafe output"))
+    with pytest.raises(SystemExit) as error:
+        load_transit.main()
+    assert error.value.code == 2
+    assert "diagnostic only" in capsys.readouterr().err
+
+
+def test_packaged_transit_includes_all_configured_agencies_and_verifiable_artifacts():
+    directory = load_transit.CANONICAL_SCORES_PATH.parent
+    refresh_candidate.validate_candidate("transit", directory, directory)
+    assert "transit" in verified_sources(directory)
+    manifest = json.loads(load_transit.CANONICAL_MANIFEST_PATH.read_bytes())
+    for agency in manifest["included_agencies"]:
+        assert datetime.fromisoformat(agency["feed_retrieved_at"]).tzinfo
+        assert len(bytes.fromhex(agency["feed_sha256"])) == 32
+    features = json.loads((directory / "transit_routes.geojson").read_bytes())["features"]
+    assert manifest["artifacts"]["transit_routes.geojson"]["feature_count"] == len(features)
+    assert manifest["artifacts"]["transit_scores.csv"]["tract_count"] == 1334
+    for feature in features:
+        assert feature["geometry"]["type"] == "LineString"
+        assert len(feature["geometry"]["coordinates"]) > 1
 
 
 def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkeypatch):
@@ -17,8 +58,13 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
     feed = cache / "ttc.zip"
     with zipfile.ZipFile(feed, "w") as archive:
         for name, contents in {
+            "agency.txt": "agency_timezone\nAmerica/Toronto\n",
             "routes.txt": "route_id,route_type,route_short_name\nr1,3,10\n",
-            "trips.txt": "trip_id,route_id,shape_id\nt1,r1,s1\n",
+            "trips.txt": "trip_id,route_id,shape_id,service_id\nt1,r1,s1,weekday\n",
+            "calendar.txt": (
+                "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
+                "weekday,1,1,1,1,1,1,1,20261207,20261213\n"
+            ),
             "stop_times.txt": "trip_id,stop_id\nt1,stop1\n",
             "stops.txt": "stop_id,stop_lat,stop_lon\nstop1,43.7,-79.4\n",
             "shapes.txt": "shape_id,shape_pt_lon,shape_pt_lat,shape_pt_sequence\ns1,-79.4,43.7,0\ns1,-79.3,43.8,1\n",
@@ -34,7 +80,8 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
     })
     monkeypatch.setenv("DATABASE_URL", "sqlite://")
     monkeypatch.setattr(sys, "argv", [
-        "load_transit", "--generate-csv", "--output", str(candidate / "transit_scores.csv"),
+        "load_transit", "--generate-csv", "--service-start", "2026-12-07",
+        "--output", str(candidate / "transit_scores.csv"),
         "--manifest-output", str(candidate / "transit_manifest.json"),
         "--routes-output", str(candidate / "transit_routes.geojson"),
     ])
@@ -60,10 +107,12 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
         (folder / "demo_seed.json").write_bytes(json.dumps(seed).encode())
     refresh_candidate.validate_candidate("transit", candidate, checkout)
     manifest = json.loads((checkout / "transit_manifest.json").read_bytes())
-    assert manifest["method_version"] == "routes-within-800m-all-tracts-v2"
+    assert manifest["method_version"] == "routes-within-800m-service-week-v3"
     assert manifest["normalization"]["universe"] == "all-supported-census-tracts-including-zero-route-tracts"
     assert manifest["service_calendar_policy"] == {
-        "method": "all-trips-in-each-downloaded-feed", "calendar_filtering": False, "service_reference_date": None,
+        "method": "active-trips-over-seven-service-dates", "calendar_filtering": True,
+        "service_reference_date": "2026-12-07", "service_end_date": "2026-12-13",
+        "timezone": "America/Toronto", "days": 7,
     }
     for name in names:
         assert evidence["sources"]["transit"]["artifacts"][name]["sha256"] == packaged_digest(checkout / name)

@@ -182,6 +182,12 @@ export type MapData = {
 
 export type TransitSnapshot = {
   schema_version: number;
+  service_calendar_policy?: {
+    calendar_filtering?: boolean;
+    service_reference_date?: string;
+    service_end_date?: string;
+    timezone?: string;
+  };
   packaged_at?: string;
   coverage_status: "complete" | "partial" | "unknown";
   method_version?: string;

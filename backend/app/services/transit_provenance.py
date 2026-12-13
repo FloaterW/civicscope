@@ -43,10 +43,13 @@ def transit_data_source() -> str:
     agencies = ", ".join(
         agency["name"] for agency in manifest.get("included_agencies", [])
     ) or "no identified agencies"
-    coverage = manifest.get("coverage_status", "unknown")
+    policy = manifest.get("service_calendar_policy", {})
+    period = ""
+    if policy.get("calendar_filtering"):
+        period = f" from {policy['service_reference_date']} through {policy['service_end_date']} ({policy['timezone']})"
     return (
-        f"Derived from the packaged {coverage} GTFS snapshot covering {agencies}. "
-        "Unique scheduled routes are counted within 800m of each census tract boundary."
+        f"Derived from GTFS schedules for {agencies}{period}. "
+        "Counts distinct routes with a stop inside or within 800m of a tract."
     )
 
 
@@ -63,7 +66,9 @@ def transit_data_quality() -> dict[str, str]:
         "label": "Derived GTFS transit accessibility",
         "description": (
             f"Derived from the packaged GTFS snapshot for {agencies}. "
-            "Unique routes within 800m are counted and normalized to a 0-100 score."
+            "Counts routes with stops inside or within 800m of a tract. Scores range from 0 to 100 "
+            "using the 10th and 90th percentiles across all tracts, including zero-route tracts. "
+            "Coverage is limited to the listed agencies."
             + (f" The snapshot does not include {missing}." if missing else "")
         ),
     }

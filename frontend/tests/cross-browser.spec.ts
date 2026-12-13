@@ -163,13 +163,50 @@ test.describe("critical cross-browser journeys", () => {
         await expect(disclosure).toContainText("Loading update status…");
         await expect(disclosure).not.toContainText("currently unavailable");
         release();
-        await expect(disclosure).toContainText(succeeds ? "latest observation year 2021" : "Update status is currently unavailable.");
+        await expect(disclosure).toContainText(succeeds ? "Latest observation year 2021" : "Update status is currently unavailable.");
         await expect(disclosure).not.toContainText("Loading update status…");
       } finally {
         release();
       }
     });
   }
+
+  test("shared views skip unused requests and reuse a verified map when changing topics", async ({ page }) => {
+    const requests: URL[] = [];
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/")) requests.push(url);
+    });
+    const count = (path: string) => requests.filter(url => url.pathname === "/api/" + path).length;
+    await page.goto("/?level=municipality&metric=population&geoid=3524001");
+    await expect(page.getByTestId("detail-panel")).toContainText("Oakville");
+    await expect(page.getByTestId("comparison-panel").locator("tbody")).toContainText("Oakville");
+    expect(count("summary")).toBe(0);
+    expect(count("compare")).toBe(1);
+    expect(count("data-status")).toBe(0);
+    const metric = page.getByLabel("Map metric", { exact: true });
+    await metric.selectOption("average_rent_total");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2025");
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("aria-busy", "false");
+    expect(count("map-data")).toBe(1);
+    const year = page.getByLabel("CMHC data year", { exact: true });
+    await year.selectOption("2024");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2024");
+    await year.selectOption("2025");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2025");
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("aria-busy", "false");
+    expect(count("map-data")).toBe(2);
+    expect(count("summary")).toBe(0);
+    await page.getByRole("button", { name: "Clear selected geography" }).click();
+    await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
+    expect(count("summary")).toBe(1);
+    const dates = page.getByText("Data dates and update status", { exact: true });
+    await dates.click();
+    await expect(page.locator("footer")).toContainText("Latest observation year 2021");
+    await dates.click();
+    await dates.click();
+    expect(count("data-status")).toBe(1);
+  });
 
   test("supports search, selection, theme, and browser history", async ({ page }) => {
     await page.goto("/?campaign=compatibility#dashboard");
@@ -521,7 +558,7 @@ test.describe("critical cross-browser journeys", () => {
     await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
     await expect(page.getByTestId("civic-map")).toHaveAttribute("data-feature-count", "25");
     await expect(panel).toContainText("2,794,356");
-    // LabelList mounts after bar animation, so the target geometry is settled.
+    // Wait for a populated chart before capturing the target geometry.
     await expect(panel.locator(".recharts-label-list .recharts-label")).toHaveCount(5);
     const tooltip = panel.locator(".recharts-tooltip-wrapper");
     await panel.locator(".recharts-bar-rectangle").first().hover();
@@ -687,8 +724,7 @@ test.describe("critical cross-browser journeys", () => {
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 1000 });
         await panel.scrollIntoViewIfNeeded();
-        // Labels are mounted after Recharts finishes its bar animation. Require
-        // actual nonzero bars and all five labels before checking their bounds.
+        // Require all five labels before checking their bounds.
         await expect(panel.locator(".recharts-label-list .recharts-label")).toHaveCount(5);
         if (metric === "population_growth_pct") {
           await expect(panel.locator(".recharts-label-list")).toContainText("-20.0%");

@@ -133,6 +133,17 @@ function civicLayersAreAboveBasemap(map: MapLibreMap): boolean {
   return civicFillIndex > lastBasemapNonSymbolIndex;
 }
 
+// Popups and selections use latestFeaturesRef. The renderer only needs the
+// geometry and the three properties referenced by its paint/filter rules.
+function mapSource(data: MapData) {
+  return {
+    type: "FeatureCollection" as const,
+    features: data.features.map(({ type, geometry, properties: { geoid, type: level, value } }) => ({
+      type, geometry, properties: { geoid, type: level, value }
+    }))
+  };
+}
+
 function addCivicLayers(
   map: MapLibreMap,
   data: MapData,
@@ -141,7 +152,7 @@ function addCivicLayers(
   transitRoutes: unknown
 ) {
   if (!map.getSource(sourceId)) {
-    map.addSource(sourceId, { type: "geojson", data: data as never });
+    map.addSource(sourceId, { type: "geojson", data: mapSource(data) as never });
   }
   if (!map.getSource(placesSourceId)) {
     map.addSource(placesSourceId, { type: "geojson", data: referencePlaces as never });
@@ -628,7 +639,7 @@ export function CivicMap({
       return;
     }
     if ("setData" in source) {
-      (source as { setData: (payload: never) => void }).setData(data as never);
+      (source as { setData: (payload: never) => void }).setData(mapSource(data) as never);
     }
     if (map.getLayer(fillLayerId)) {
       map.setPaintProperty(fillLayerId, "fill-color", choroplethColorExpression(data));

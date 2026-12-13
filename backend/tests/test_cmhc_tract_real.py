@@ -70,25 +70,22 @@ def test_covered_tract_serves_real_starts_labeled_official(client):
     # *_source keys are the authoritative signal for the count metrics.)
 
 
-def test_uncovered_tract_keeps_estimated_allocation(client):
+def test_previously_mismatched_tract_reverts_to_estimate_when_unsupported(client):
     payload = client.get(
-        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2023"
+        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2018"
     ).json()
-    # 5370206.00 (Burlington) has no CMHC tract data at all — not even a parent
-    # tract — so it keeps the municipal allocation estimate.
-    f = _feature(payload, "5370206.00")
+    f = _feature(payload, "5320008.08")
     assert f is not None
     cmhc = f["properties"]["cmhc_metrics"]
     assert cmhc["starts_source"] == "estimated"
 
 
 def test_zero_parent_tract_is_served_as_official_zero(client):
-    # 5320002.01's CMHC parent tract (0002.00) recorded 0 starts in 2023, so the
-    # child is a real, measured 0 — official, not a positive municipal estimate.
+    # Toronto's parent tract 0044.00 recorded zero starts in 2018.
     payload = client.get(
-        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2023"
+        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2018"
     ).json()
-    f = _feature(payload, "5320002.01")
+    f = _feature(payload, "5350044.01")
     assert f is not None
     cmhc = f["properties"]["cmhc_metrics"]
     assert cmhc["housing_starts_total"] == 0
@@ -96,27 +93,48 @@ def test_zero_parent_tract_is_served_as_official_zero(client):
 
 
 def test_nonzero_parent_tract_is_labeled_estimated_parent(client):
-    # 5320003.01/.02 split from CMHC parent 0003.00 (18 starts in 2023). Their
+    # 5350011.01/.02/.03 split from CMHC parent 0011.00 (437 starts in 2018). Their
     # allocated values are a distinct "estimated_parent" provenance and must sum
     # back to the real parent total.
     payload = client.get(
-        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2023"
+        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2018"
     ).json()
-    children = [_feature(payload, g) for g in ("5320003.01", "5320003.02")]
+    children = [_feature(payload, g) for g in ("5350011.01", "5350011.02", "5350011.03")]
     assert all(c is not None for c in children)
     sources = {c["properties"]["cmhc_metrics"]["starts_source"] for c in children}
     assert sources == {"estimated_parent"}
-    assert sum(c["properties"]["cmhc_metrics"]["housing_starts_total"] for c in children) == 18
+    assert sum(c["properties"]["cmhc_metrics"]["housing_starts_total"] for c in children) == 437
 
 
 def test_badge_is_mixed_for_count_metric_in_tract_mode(client):
     payload = client.get(
-        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2023"
+        "/api/map-data?metric=housing_starts_total&type=census_tract&detail=display&year=2018"
     ).json()
     dq = payload["metadata"]["data_quality"]
     # Some tracts real, some estimated -> mixed provenance.
     assert dq["metric_status"] == "mixed"
     assert "official" in dq["description"].lower() and "estimat" in dq["description"].lower()
+
+
+def test_correct_metro_area_is_used_for_construction_and_rent(client):
+    ids = "5320001.00,5370206.00"
+    historical = client.get(f"/api/compare?type=census_tract&ids={ids}&year=2018").json()
+    current = client.get(f"/api/compare?type=census_tract&ids={ids}&year=2025").json()
+    for item in historical["items"]:
+        metric = item["cmhc_metrics"]
+        assert (metric["housing_starts_total"], metric["housing_completions"]) == {
+            "5320001.00": (33, 19), "5370206.00": (62, 1),
+        }[item["geoid"]]
+        assert metric["starts_source"] == metric["completions_source"] == "official"
+    assert len(historical["items"]) == len(current["items"]) == 2
+    for item in current["items"]:
+        metric = item["cmhc_metrics"]
+        assert (metric["housing_starts_total"], metric["average_rent_total"], metric["vacancy_rate"]) == {
+            "5320001.00": (6, 1743, 4.7), "5370206.00": (3, 1977, 2.0),
+        }[item["geoid"]]
+        assert metric["starts_source"] == "official"
+        assert metric["completions_source"] == "estimated"
+        assert metric["average_rent_total_source"] == metric["vacancy_rate_source"] == "survey_zone"
 
 
 def test_compare_serves_real_tract_value_consistent_with_map(client):
