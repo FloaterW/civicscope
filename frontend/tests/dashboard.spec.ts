@@ -246,7 +246,15 @@ test.describe("CivicScope dashboard regressions", () => {
     const bar = chart.locator(".recharts-bar-rectangle").first();
     const tooltip = chart.locator(".recharts-tooltip-wrapper");
     const summary = page.getByTestId("summary-panel");
-    const top = () => bar.evaluate(node => node.getBoundingClientRect().top + window.scrollY);
+    // Recharts can replace SVG groups during a hover. Look up and measure
+    // the current bar in one browser task so a detached group can't report
+    // a zero rectangle between the locator lookup and the measurement.
+    const top = () => page.evaluate(() => {
+      const current = document.querySelector('[data-testid="comparison-panel"] .recharts-bar-rectangle');
+      const rect = current?.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height) throw new Error("Comparison bar is missing or collapsed");
+      return rect.top + window.scrollY;
+    });
     let initial!: number;
     try {
       await expect(summary).toContainText("Loading GTA data");
