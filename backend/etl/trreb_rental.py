@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from unicodedata import normalize
 
 from .pilot_trreb import EXPECTED, GROUPS, number
 from .trreb_history import connect
@@ -15,12 +16,14 @@ BEDROOMS = ('bachelor', 'one', 'two', 'three')
 
 
 def expected_rental_areas(period):
-    """Reviewed 2020–2025 corpus coverage; new periods/layouts need review."""
-    if not re.fullmatch(r'202[0-5]-Q[1-4]', period):
+    """Missing rows are not zero transactions. Review each new quarter."""
+    if not re.fullmatch(r'202[0-5]-Q[1-4]|2026-Q[1-3]', period):
         raise ValueError('Unreviewed rental period')
     omitted = set()
-    if period.startswith('2025'):
+    if period.startswith('2025') or period in {'2026-Q1', '2026-Q2'}:
         omitted = {'Adjala-Tosorontio', 'Brock', 'Essa', 'Scugog'}
+        if period == '2026-Q2':
+            omitted.remove('Scugog')
         if period in {'2025-Q1', '2025-Q2'}:
             omitted.add('Georgina')
         if period == '2025-Q1':
@@ -28,7 +31,40 @@ def expected_rental_areas(period):
     return EXPECTED - omitted
 
 
-def rental_rows(page, period):
+def _studio_rows(page, text, period):
+    """Read the 2026 Q3 export with two overlapping area labels."""
+    lines = text.splitlines()
+    label = period.replace('-', ' ')
+    if (period < '2026-Q3' or len(lines) < 7 or lines[1:3] != [
+            f'ALL TRREB AREAS Apartments, {label}',
+            'All Apartments Studio One Bedroom Two Bedroom Three Bedroom']
+            or not lines[4].endswith(' Leased' + ' Leased Avg. Rent' * 4)
+            or lines[-2] != f'Rental Market Report {label} 2'):
+        raise ValueError('Unknown apartment report or quarter')
+    # Keep stream order. The second area label overlaps the listed count
+    # and precedes the leftmost area label in the PDF paint order.
+    bands = {}
+    for c in page.chars:
+        if 188 < c['top'] < 1236:
+            bands.setdefault(round(c['top'], 1), []).append(c)
+    rows = []
+    for chars in bands.values():
+        label = ''.join(c['text'] for c in chars if c['x0'] < 210).replace('\x00', 'ti')
+        name = normalize('NFKC', label)  # printed ff/fi ligatures
+        numeric = [c for c in chars if c['x0'] >= 520]
+        last_label = max(i for i, c in enumerate(chars) if c['x0'] < 210)
+        numeric.extend(c for c in chars[last_label+1:] if 210 <= c['x0'] < 520)
+        cells = []
+        for i in range(10):
+            value = ''.join(c['text'] for c in numeric if 246 + 137*i <= c['x0'] < 246 + 137*(i+1))
+            cells.append('' if value == 'NaN' else value)
+        if not all(cells[i] for i in (0, 1, 2, 4, 6, 8)):
+            raise ValueError(f'Missing apartment counts: {name}')
+        rows.append((name, cells))
+    return rows
+
+
+def rental_rows(page, period, *, candidate=False):
     match = re.fullmatch(r'(20\d{2})-Q([1-4])', period)
     if not match:
         raise ValueError('Expected quarterly period')
@@ -36,12 +72,13 @@ def rental_rows(page, period):
     text = page.extract_text() or ''
     header = (page.crop((0, 0, page.width, 78)).extract_text() or '').upper()
     label = f'{("FIRST", "SECOND", "THIRD", "FOURTH")[int(quarter)-1]} QUARTER {year}'
-    if not (f'APARTMENTS, {year} Q{quarter}' in header or f'APARTMENTS, {label}' in header) or 'SUMMARY OF RENTAL TRANSACTIONS' not in header:
+    if (page.width, page.height) == (1650, 1290):
+        table = _studio_rows(page, text, period)
+    elif not (f'APARTMENTS, {year} Q{quarter}' in header or f'APARTMENTS, {label}' in header) or 'SUMMARY OF RENTAL TRANSACTIONS' not in header:
         raise ValueError('Wrong rental universe or quarter')
-    for column in ('Total Listed', 'Total Leased', 'Bachelor', 'Bedroom', 'Lease Rate'):
-        if column not in text:
-            raise ValueError(f'Unexpected rental columns: {column}')
-    if ('TREB Total' in text or 'TRREB Total' in text) and 790 <= page.width <= 843 and abs(page.height-612)<1:
+    elif not all(column in text for column in ('Total Listed', 'Total Leased', 'Bachelor', 'Bedroom', 'Lease Rate')):
+        raise ValueError('Unexpected rental columns')
+    elif ('TREB Total' in text or 'TRREB Total' in text) and 790 <= page.width <= 843 and abs(page.height-612)<1:
         table = legacy_rows(page, 10)
     elif abs(page.width - 792) < 1 and abs(page.height - 612) < 1:
         table = glyph_rows(page, 92.16, 67.1, 10, 114, overprinted=True)
@@ -52,7 +89,9 @@ def rental_rows(page, period):
     names = {name for name, _ in table}
     if not set(GROUPS).issubset(names) or 'All TRREB Areas' not in names:
         raise ValueError('Missing rental regional totals')
-    if names != expected_rental_areas(period):
+    # The scheduled inspector can report a new quarter's observed coverage
+    # before its exact omissions have been reviewed for the staging database.
+    if len(table) != len(names) or not names <= EXPECTED or (not candidate and names != expected_rental_areas(period)):
         raise ValueError(f'Unreviewed rental area coverage for {period}')
     rows = []
     for name, cells in table:
@@ -74,10 +113,10 @@ def rental_rows(page, period):
     return rows
 
 
-def parse_rental(path, period):
+def parse_rental(path, period, *, candidate=False):
     import pdfplumber
     with pdfplumber.open(path) as document:
-        return rental_rows(document.pages[1], period)
+        return rental_rows(document.pages[1], period, candidate=candidate)
 
 
 def import_rental(db, root, entry):

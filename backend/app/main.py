@@ -15,6 +15,7 @@ import logging
 import json
 from time import perf_counter
 
+from app.api.history import router as history_router
 from app.api.routes import router as api_router
 from app.api.trreb_preview import router as trreb_preview_router
 from app.api.trreb_public import router as trreb_public_router
@@ -74,6 +75,7 @@ def create_app(auto_initialize: bool = True) -> FastAPI:
         "/api/map-data",
         "/api/summary",
         "/api/compare",
+        "/api/history",
         "/api/metrics",
         "/api/transit-routes",
     )
@@ -116,6 +118,7 @@ def create_app(auto_initialize: bool = True) -> FastAPI:
         return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
 
     app.include_router(api_router)
+    app.include_router(history_router)
     app.include_router(trreb_preview_router)
     app.include_router(trreb_public_router)
     return app

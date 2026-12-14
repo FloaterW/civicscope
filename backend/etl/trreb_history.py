@@ -27,6 +27,23 @@ def resale_page(page, period):
         page = page.filter(lambda obj: obj.get('object_type') != 'char' or id(obj) in retained)
     text = page.extract_text() or ''
     label = datetime.strptime(period, '%Y-%m').strftime('%B %Y').upper()
+    if (page.width, page.height) == (1650, 1290):
+        # September 2026 introduced a new export. The 'ti' ligature in
+        # Listings, Active and Adjala-Tosorontio is an unmapped PDF glyph.
+        lines = text.replace('\x00', 'ti').splitlines()
+        columns = ('Sales Dollar Volume Average Price Median Price New Listings SNLR Trend '
+                   'Active Listings Mos Inv (Trend) Avg. SP/LP Avg. LDOM Avg. PDOM')
+        if (len(lines) != len(EXPECTED) + 6
+                or lines[1].upper() != f'ALL TRREB AREAS ALL HOME TYPES, {label}'
+                or lines[3] != f'AreaDerived {columns}'
+                or lines[-2].upper() != f'MARKET WATCH {label} 3'):
+            raise ValueError('Unrecognized monthly summary, period or columns')
+        rows = []
+        for line in lines[4:-2]:
+            name, *cells = line.rsplit(' ', len(FIELDS))
+            rows.append({'source_area': name, **dict(zip(FIELDS, map(number, cells, FIELDS), strict=True))})
+        validate(rows, collect_total_issues=True)
+        return rows
     heading = (page.crop((0, 0, page.width, 75)).extract_text() or '').upper()
     if f'ALL HOME TYPES, {label}' not in heading or 'SUMMARY OF EXISTING HOME TRANSACTIONS' not in heading:
         raise ValueError('Wrong monthly summary, period or property type')

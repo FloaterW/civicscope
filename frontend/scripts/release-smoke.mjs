@@ -547,7 +547,7 @@ async function main() {
     await expect(section.locator('dl')).toHaveAttribute('aria-busy', 'false', { timeout: 90000 });
     await expect(section).toContainText('$855,000');
     await expect(section).toContainText('23,196');
-    await expect(section).toContainText('Archived 2020–2025 reports; not current market quotes.');
+    await expect(section).toContainText('Full years cover 2020–2025. Monthly reports run through November 2026.');
     markDataSuperseded('resale-year:2020');
     await page.getByLabel('Report year', { exact: true }).selectOption('2020');
     await expect(section).toContainText('January–December 2020', { timeout: 90000 });
@@ -578,6 +578,36 @@ async function main() {
     await selectedReady('3520005', null);
     return { geography: 'Toronto', annual2025: { median: 855000, sales: 23196 }, january2020: { median: 725000, sales: 1603 }, widths: [390, 320] };
   });
+  await checkpoint('Live historical comparison uses verified reports, matching periods and separate rental sources', async () => {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    const panel = page.getByTestId('historical-trends');
+    await panel.getByRole('button', { name: /Historical trends/ }).click();
+    const period = panel.getByLabel('Trend period', { exact: true });
+    const city = panel.getByRole('row').filter({ hasText: 'Toronto' });
+    await expect(period).toHaveValue('2025', { timeout: 90000 });
+    await expect(city).toContainText('$855,000');
+    await panel.getByLabel('Trend frequency').selectOption('monthly');
+    await expect(period).toHaveValue('2026-11', { timeout: 90000 });
+    await expect(city).toContainText('$812,500');
+    await expect(city).toContainText('-0.9%');
+    await expect(panel.getByTestId('trend-plot').locator('svg.recharts-surface')).toBeVisible();
+    await panel.scrollIntoViewIfNeeded();
+    await panel.screenshot({ path: path.join(output, 'resale-history.png') });
+    results.screenshots.push('resale-history.png');
+    await panel.getByLabel('Trend source').selectOption('lease');
+    await expect(period).toHaveValue('2026-Q3', { timeout: 90000 });
+    await expect(city).toContainText('15,917');
+    await panel.getByLabel('Trend metric').selectOption('rent_one');
+    await expect(city).toContainText('$2,382');
+    await expect(panel.getByRole('link', { name: /Q3 2026 report/ }).first()).toHaveAttribute('href', /rental_report_Q3-2026\.pdf$/);
+    await panel.getByLabel('Trend source').selectOption('cmhc');
+    await expect(period).toHaveValue('2025', { timeout: 90000 });
+    await expect(city).toContainText('$1,917');
+    await expect(panel).not.toContainText('MLS® apartment leases');
+    await panel.getByRole('button', { name: /Historical trends/ }).click();
+    await page.setViewportSize({ width: 320, height: 900 });
+    return { november2026Median: 812500, q3OneBedroom: 2382, cmhcOctober2025: 1917 };
+  });
   await checkpoint('The overview loads only after the selected geography is cleared', async () => {
     const isOverview = raw => new URL(raw).pathname === '/api/summary';
     assert(!results.browserRequests.some(item => item.documentId === documentId && isOverview(item.url)));
@@ -590,7 +620,7 @@ async function main() {
   });
   await checkpoint('Browser data came from the verified API origin', async () => {
     assert.equal(results.unexpectedApiOrigins.length, 0, 'Browser used an unverified API origin');
-    const endpoints = ['/api/map-data', '/api/summary', '/api/compare'];
+    const endpoints = ['/api/map-data', '/api/summary', '/api/compare', '/api/history'];
     for (const endpoint of endpoints) {
       assert(results.apiResponses.some(item => item.channel === 'browser' && item.status === 200 &&
         new URL(item.url).origin === api.origin && new URL(item.url).pathname === endpoint), `No verified browser response for ${endpoint}`);

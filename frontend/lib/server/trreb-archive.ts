@@ -1,6 +1,7 @@
 // Server route only: never import this module from a client component.
 import { createHash } from "node:crypto";
 import archive from "@/data/trreb-resale-2020-2025.json";
+import { readMonthlySupplement } from "./trreb-supplement";
 
 export const ARCHIVE_SHA256 = "10645ab2c4e2507a79afa3f26ebd0a9eabfaa715f92b52a21b4ad8609a3b7d73";
 export const SOURCE_RELEASE = "253fbe7ac0c9668b08d60cc9034aaa9cf81cbc992273fe736e056c5f6148329d";
@@ -22,6 +23,7 @@ function archiveIndex() {
 
 export function readArchivedResale(geoid: string, year: number, month?: number) {
   const period = month === undefined ? String(year) : `${year}-${String(month).padStart(2, "0")}`;
+  if (year === 2026) return readMonthlySupplement(geoid, period);
   const row = archiveIndex().get(`${geoid}:${period}`);
   return row ? { ...row, release_id: SOURCE_RELEASE, archive_sha256: ARCHIVE_SHA256, preview_only: false } : undefined;
 }

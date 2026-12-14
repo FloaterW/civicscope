@@ -4,6 +4,7 @@ import { CalendarRange } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { fetchJson } from "@/lib/api";
 import type { ResaleViewState } from "@/lib/dashboard-url";
+import { LATEST_RESALE_MONTH, RESALE_YEARS } from "@/lib/trend-model";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import { SelectControl } from "./SelectControl";
 import { StatisticCard } from "./StatisticCard";
@@ -16,7 +17,7 @@ type Resale = {
   warnings: Array<{ area: string; field: string }>;
 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const YEARS = [2025, 2024, 2023, 2022, 2021, 2020];
+const YEARS = TRREB_MODE === "archive" ? [2026, ...RESALE_YEARS] : RESALE_YEARS;
 const RESALE_ENDPOINT = TRREB_MODE === "archive" ? "/api/trreb-archive/resale" : TRREB_MODE === "public" ? "/api/trreb/resale" : "/api/trreb-preview";
 const format = (value: number | null, currency = false) => value == null ? "Not reported" :
   new Intl.NumberFormat("en-CA", currency ? { style: "currency", currency: "CAD", maximumFractionDigits: 0 } : {}).format(value);
@@ -58,21 +59,21 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
       event.preventDefault();
       onViewChange({ ...view, expanded: !expanded });
     }} className="cursor-pointer rounded-xs text-sm font-semibold text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
-      Resale market — TRREB <span className="ml-4 block text-xs font-normal text-civic-muted min-[400px]:ml-2 min-[400px]:inline-block">{TRREB_MODE !== "preview" ? "Archive · 2020–2025" : "Local preview"}</span>
+      Resale market — TRREB <span className="ml-4 block text-xs font-normal text-civic-muted min-[400px]:ml-2 min-[400px]:inline-block">{TRREB_MODE !== "preview" ? TRREB_MODE === "archive" ? "Archive · Jan 2020–Nov 2026" : "Archive · 2020–2025" : "Local preview"}</span>
     </summary>
     {expanded && <div className="mt-3 space-y-3">
       <p className="text-xs leading-5 text-civic-muted">All home types · MLS® resales in TRREB reporting areas, not Census boundaries. Separate from CMHC rents.</p>
       <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
         <div className="min-w-0">
           <label htmlFor={`${id}-year`} className="mb-1 block text-xs text-civic-muted">Report year</label>
-          <YearSelector id={`${id}-year`} label="Report year" value={year} availableYears={YEARS} disabled={false} onChange={year => onViewChange({ ...view, year })} />
+          <YearSelector id={`${id}-year`} label="Report year" value={year} availableYears={YEARS} disabled={false} onChange={year => onViewChange({ ...view, year, month: year === 2026 ? Math.min(month ?? LATEST_RESALE_MONTH, LATEST_RESALE_MONTH) : month })} />
         </div>
         <div className="min-w-0">
           <label htmlFor={`${id}-period`} className="mb-1 block text-xs text-civic-muted">Reporting period</label>
           <SelectControl id={`${id}-period`} label="Reporting period" value={month ?? ""} onChange={value => onViewChange({ ...view, month: value ? Number(value) : undefined })}
             icon={<CalendarRange className="ml-2 h-4 w-4 shrink-0 text-civic-muted" aria-hidden="true" />}>
-            <option value="">Full year</option>
-            {MONTHS.map((name,index) => <option key={name} value={index+1}>{name}</option>)}
+            {year !== 2026 && <option value="">Full year</option>}
+            {MONTHS.slice(0, year === 2026 ? LATEST_RESALE_MONTH : 12).map((name,index) => <option key={name} value={index+1}>{name}</option>)}
           </SelectControl>
         </div>
       </div>
@@ -92,7 +93,11 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
           <details className="text-xs text-civic-muted"><summary className="cursor-pointer rounded-xs font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">Source and interpretation</summary>
             <div className="mt-2 space-y-2 leading-5">
               {data && <p>{data.geography_note} {data.vintage_note}</p>}
-              <p>{TRREB_MODE !== "preview" ? "Archived 2020–2025 reports; not current market quotes." : "Local preview; public display disabled."} TRREB statistics are not included in CSV downloads.</p>
+              {TRREB_MODE === "archive" ? (
+                <p>Full years cover 2020–2025. Monthly reports run through November 2026. Use Historical trends to export resale data separately.</p>
+              ) : (
+                <p>{TRREB_MODE === "preview" ? "Local preview." : "Archived 2020–2025 reports."} TRREB statistics are not included in CSV downloads.</p>
+              )}
             </div>
           </details>
         </div>

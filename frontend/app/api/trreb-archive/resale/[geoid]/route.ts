@@ -1,5 +1,6 @@
 import { readArchivedResale } from "@/lib/server/trreb-archive";
 import { TRREB_MODE } from "@/lib/trreb-mode";
+import { validResalePeriod } from "@/lib/trend-model";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,8 +15,8 @@ export async function GET(request: Request, context: { params: Promise<{ geoid: 
   const year = query.get("year") ?? "2025";
   const month = query.get("month");
   if (query.getAll("year").length > 1 || query.getAll("month").length > 1 ||
-      !/^202[0-5]$/.test(year) || (month !== null && !/^(?:[1-9]|1[0-2])$/.test(month))) {
-    return Response.json({ detail: "Choose a year from 2020–2025 and a month from 1–12." }, { status: 422, headers });
+      !validResalePeriod(year, month, true)) {
+    return Response.json({ detail: "Choose a full year from 2020–2025 or a month from January 2020 through November 2026." }, { status: 422, headers });
   }
   if (!/^\d{7}$/.test(geoid)) {
     return Response.json({ detail: "No municipal TRREB reporting area" }, { status: 404, headers });

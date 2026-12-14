@@ -107,8 +107,8 @@ test("lazy request, year/month controls and direct attribution", async ({ page }
 test("resale display identifies its archive or preview mode and excludes CSV", async ({ page }) => {
   await mockResale(page);
   await openResale(page);
-  await expect(section(page)).toContainText(publicResale ? "Archive · 2020–2025" : "Local preview");
-  await expect(section(page)).toContainText("TRREB statistics are not included in CSV downloads");
+  await expect(section(page)).toContainText(archiveResale ? "Archive · Jan 2020–Nov 2026" : publicResale ? "Archive · 2020–2025" : "Local preview");
+  await expect(section(page)).toContainText(archiveResale ? "Use Historical trends to export resale data separately" : "TRREB statistics are not included in CSV downloads");
   await expect(section(page)).not.toContainText("Permission conditions pending");
 });
 

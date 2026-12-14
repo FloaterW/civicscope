@@ -39,6 +39,7 @@ jobs:
           python scripts/check_dependency_locks.py
           pip-audit --require-hashes -r requirements.txt
           pip-audit --require-hashes -r requirements-dev.txt
+          pip-audit --require-hashes --disable-pip -r etl/trreb-runner-requirements.txt
 
   frontend-audit:
     name: Audit frontend dependency vulnerabilities

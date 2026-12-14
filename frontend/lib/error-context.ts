@@ -1,6 +1,6 @@
 // A closed vocabulary prevents URLs, search text, exception messages and IDs
 // from entering telemetry, including through untrusted reporter requests.
-const operations = ["map", "summary", "compare", "search", "transit", "status", "resale", "other"] as const;
+const operations = ["map", "summary", "compare", "search", "transit", "status", "resale", "history", "other"] as const;
 const failures = ["network", "browser_abort", "timeout", "http", "decode", "unknown"] as const;
 const durations = ["under_1s", "1_to_10s", "10_to_60s", "over_60s"] as const;
 type Operation = typeof operations[number];
@@ -29,6 +29,7 @@ export function sanitizeErrorContext(value: unknown): ErrorContext {
 export function apiErrorContext(path: string, startedAt: number, failure: ErrorContext["failure"], status?: number): ErrorContext {
   const routes: Record<string, Operation> = {
     "/api/map-data": "map", "/api/summary": "summary", "/api/compare": "compare",
+    "/api/history": "history", "/api/trreb-archive/history": "history",
     "/api/geographies": "search", "/api/transit-routes": "transit", "/api/data-status": "status",
   };
   const pathname = path.split("?")[0];

@@ -8,7 +8,7 @@ describe("source-check disclosure", () => {
     const html = renderToStaticMarkup(createElement(DataStatus));
     expect(html).toContain("CMHC checks cover municipal and tract files");
     expect(html).toContain("Survey zones are maintained separately");
-    expect(html).toContain("The TRREB resale archive covers 2020–2025");
+    expect(html).toContain("TRREB resale covers 2020–2025 full years and months through November 2026");
     expect(html).toContain("Loading update status…");
     expect(html).not.toContain("Update status is currently unavailable");
   });

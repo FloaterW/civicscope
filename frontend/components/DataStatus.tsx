@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { TRREB_MODE } from "@/lib/trreb-mode";
 import { fetchJson } from "@/lib/api";
 
 type Source = {
@@ -58,7 +59,7 @@ export function DataStatus() {
         <p role="status">{failed ? "Update status is currently unavailable." : "Loading update status…"}</p>
       )}
       <p>Observation years describe the figures. A source check verifies the files. Packaging records when CivicScope prepared a snapshot.</p>
-      <p>CMHC checks cover municipal and tract files. Survey zones are maintained separately. The TRREB resale archive covers 2020–2025.</p>
+      <p>CMHC checks cover municipal and tract files. Survey zones are maintained separately. {TRREB_MODE === "archive" && "TRREB resale covers 2020–2025 full years and months through November 2026. Apartment leases cover Q1 2020 through Q3 2026, with some local gaps."}</p>
     </details>
   );
 }

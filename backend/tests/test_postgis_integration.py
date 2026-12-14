@@ -84,6 +84,35 @@ def test_transit_migration_roundtrip_on_postgres(postgis_engine):
         check_transit_roundtrip(connection)
 
 
+def test_cmhc_history_on_packaged_postgis_data(postgis_engine):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import Session
+
+    from app.db.session import get_db
+    from app.main import create_app
+
+    def local_db():
+        with Session(postgis_engine) as db:
+            yield db
+
+    app = create_app(auto_initialize=False)
+    app.dependency_overrides[get_db] = local_db
+    with TestClient(app) as client:
+        municipal = client.get("/api/history?type=municipality&ids=3520005,3519038")
+        tracts = client.get("/api/history?type=census_tract&ids=5320001.00,5370201.00,5350017.01")
+    assert municipal.status_code == tracts.status_code == 200
+    assert municipal.json()["years"] == tracts.json()["years"] == list(range(2018, 2026))
+    toronto, shared_zone = (item["observations"] for item in municipal.json()["items"])
+    assert toronto[-1]["housing_starts_total"] == 10561
+    assert shared_zone[-1]["survey_zone"] == "Richmond Hill / Vaughan / King"
+    oshawa, burlington, central = (item["observations"] for item in tracts.json()["items"])
+    assert (oshawa[-1]["housing_starts_total"], oshawa[-1]["average_rent_total"]) == (6, 1743)
+    assert (burlington[-1]["housing_starts_total"], burlington[-1]["average_rent_total"]) == (0, 1977)
+    assert central[4]["starts_source"] == "estimated_parent"
+    assert central[5]["starts_source"] == "official"
+    assert central[-1]["completions_source"] == "estimated"
+
+
 def test_transit_spatial_index_preserves_counts_and_zero_service_tracts(postgis_engine):
     from etl.load_transit import compute_scores_postgis, normalize_route_counts
 

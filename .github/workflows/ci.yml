@@ -55,6 +55,10 @@ jobs:
         working-directory: backend
         run: python scripts/check_dependency_locks.py
 
+      - name: Verify TRREB reporting areas, source fingerprints and approved aggregates
+        working-directory: backend
+        run: python -m etl.trreb_candidates verify --data ../frontend/data
+
       - name: Run backend tests
         working-directory: backend
         run: pytest

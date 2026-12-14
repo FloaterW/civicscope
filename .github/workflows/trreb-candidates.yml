@@ -1,0 +1,32 @@
+name: Check TRREB report revisions
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Check current and archived monthly and quarterly releases twice a month.
+    - cron: '37 13 9,24 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trreb-report-check
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Verify local selections and compare official report fingerprints
+        working-directory: backend
+        run: |
+          python -m etl.trreb_candidates verify
+          python -m pip install --only-binary=:all: --require-hashes -r etl/trreb-runner-requirements.txt
+          python -m etl.trreb_candidates scan --inspect --summary "$GITHUB_STEP_SUMMARY"
