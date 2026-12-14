@@ -1,5 +1,7 @@
 import { isCmhcMetric, metricOptions } from "@/lib/api";
 import { isTransitMetric } from "@/lib/transit";
+import { TREND_FREQUENCIES, TREND_METRICS, trendPeriods, validResalePeriod, type TrendMetric, type TrendView } from "@/lib/trend-model";
+import { TRREB_MODE } from "@/lib/trreb-mode";
 import type { GeographyLevel, MetricKey } from "@/types";
 
 export const DEFAULT_DASHBOARD_LEVEL: GeographyLevel = "municipality";
@@ -11,8 +13,19 @@ export const DEFAULT_RESALE_VIEW: ResaleViewState = { year: 2025, expanded: fals
 function parseResaleView(params: URLSearchParams): ResaleViewState | undefined {
   const year = params.get("resale_year");
   const month = params.get("resale_month");
-  if (!year || !/^202[0-5]$/.test(year) || (month !== null && !/^(?:[1-9]|1[0-2])$/.test(month))) return undefined;
+  if (!validResalePeriod(year, month, TRREB_MODE === "archive")) return undefined;
   return { year: Number(year), ...(month === null ? {} : { month: Number(month) }), expanded: params.get("resale_open") === "1" };
+}
+
+function parseTrend(params: URLSearchParams, level: GeographyLevel): TrendView | undefined {
+  const metric = params.get("trend") as TrendMetric | null;
+  if (!metric || !Object.hasOwn(TREND_METRICS, metric)) return;
+  const source = TREND_METRICS[metric].source;
+  if (source !== "cmhc" && (level !== "municipality" || TRREB_MODE !== "archive")) return;
+  const allowed = TREND_FREQUENCIES[source];
+  const frequency = allowed.find(f => f === params.get("trend_frequency")) ?? allowed[0];
+  const period = params.get("trend_period");
+  return { open: true, metric, frequency, ...(period && trendPeriods(source, frequency).includes(period) ? { period } : {}) };
 }
 
 export type DashboardUrlState = {
@@ -22,6 +35,7 @@ export type DashboardUrlState = {
   geoid?: string;
   compareIds?: string[];
   resale?: ResaleViewState;
+  trend?: TrendView;
   adjustedForTransit: boolean;
 };
 
@@ -66,6 +80,7 @@ export function parseDashboardUrl(search: string): DashboardUrlState {
   const requestedGeoid = params.get("geoid")?.trim();
   const compareIds = normalizeCompareIds((params.get("compare") ?? "").split(","), level);
   const resale = parseResaleView(params);
+  const trend = parseTrend(params, level);
 
   return {
     level,
@@ -74,6 +89,7 @@ export function parseDashboardUrl(search: string): DashboardUrlState {
     geoid:
       requestedGeoid && isGeoidForLevel(requestedGeoid, level) ? requestedGeoid : undefined,
     adjustedForTransit,
+    ...(trend ? { trend } : {}),
     ...(compareIds.length ? { compareIds } : {}),
     ...(resale ? { resale } : {})
   };
@@ -85,6 +101,13 @@ export function buildDashboardUrl(
   state: Omit<DashboardUrlState, "adjustedForTransit">
 ): string {
   const url = new URL(currentHref);
+  const trend = state.trend ?? parseTrend(url.searchParams, state.level);
+  for (const key of ["trend", "trend_frequency", "trend_period"]) url.searchParams.delete(key);
+  if (trend?.open) {
+    url.searchParams.set("trend", trend.metric);
+    url.searchParams.set("trend_frequency", trend.frequency);
+    if (trend.period) url.searchParams.set("trend_period", trend.period);
+  }
   // Contextual map changes retain the independent resale research period.
   const resale = state.resale ?? parseResaleView(url.searchParams);
   for (const key of ["resale_year", "resale_month", "resale_open"]) url.searchParams.delete(key);

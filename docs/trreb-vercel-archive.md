@@ -7,23 +7,35 @@ aggregate figures in the public GitHub repository. This replaces the production
 database connection requirement for the historical dashboard, not for other
 CivicScope data. No hosting upgrade, new service or credentials are needed.
 
-The public JSON contains exactly 1,950 unchanged resale observations, source
-URLs/pages/fingerprints, and interpretation/reconciliation warnings. Original
-PDFs, source/staging databases, the private release manifest and rental data are
-excluded. Full aggregate data are downloadable from GitHub as approved; the
-dashboard CSV still excludes TRREB. The archive is not current market data.
+The original JSON contains 1,950 unchanged resale observations, source
+URLs, pages, fingerprints and reconciliation warnings.
+
+## December 13, 2026 extension
+
+Two independent files add 275 monthly resale and 661 quarterly apartment
+lease observations. [Report verification](phase4-trreb.md) covers publication
+gaps and source discrepancies. Original PDFs, staging databases and private
+manifests stay outside Git. Only the dedicated Historical trends export
+includes TRREB data. Geography and comparison exports retain their original
+scope. The [history guide](phase4-analytics.md) explains the export format.
 
 ## Delivery
 
 `GET /api/trreb-archive/resale/{geoid}?year=2025` runs in a Vercel Next.js Node
 function. Add `month=1` through `12` for a monthly table. Defaults are the actual
-2025 year-end table. Invalid or duplicate periods return 422; unsupported
+2025 year-end table. In 2026 a month from 1 through 11 is required.
+Invalid or duplicate periods return 422. Unsupported
 geographies (including all tracts) return 404. Methods other than GET/HEAD/OPTIONS
 are not supported. No outbound fetch, database read or data write is performed.
 The entire artifact fingerprint is checked before creating its in-memory index;
 integrity failures return 503. Responses use `Cache-Control: no-store` so a code
 rollback does not leave old archive responses in CDN caches. The dataset is
 imported only by the server reader, not bundled into browser JavaScript.
+
+`GET /api/trreb-archive/history?ids=3520005,3524001&frequency=quarterly`
+returns the ordered time series for up to six municipal IDs. Quarterly requests
+return MLS apartment leases. Monthly and annual requests return resales.
+Both archive routes honour the same build flags and emergency switch.
 
 The browser uses same-origin requests only for this archive. Census, CMHC and
 transit requests retain their existing API base URL. Municipal reporting context

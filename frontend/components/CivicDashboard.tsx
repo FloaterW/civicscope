@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, ChevronDown, Search } from "lucide-react";
+import { AlertCircle, ChartLine, ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -22,6 +22,8 @@ import {
   type ResaleViewState
 } from "@/lib/dashboard-url";
 import { isTransitMetric } from "@/lib/transit";
+import { defaultTrend, TREND_METRICS, type TrendView } from "@/lib/trend-model";
+import { TRREB_MODE } from "@/lib/trreb-mode";
 import type {
   CmhcMetricValues,
   CompareResponse,
@@ -39,6 +41,10 @@ import { BrandMark } from "./BrandMark";
 
 const ComparisonPanel = dynamic(
   () => import("./ComparisonPanel").then((m) => m.ComparisonPanel),
+  { ssr: false }
+);
+const TrendPanel = dynamic(
+  () => import("./TrendPanel").then((m) => m.TrendPanel),
   { ssr: false }
 );
 const DetailPanel = dynamic(
@@ -104,6 +110,7 @@ function commitDashboardUrl(
     geoid?: string;
     compareIds?: string[];
     resale?: ResaleViewState;
+    trend?: TrendView;
   },
   mode: UrlHistoryMode
 ) {
@@ -137,6 +144,7 @@ export function CivicDashboard() {
   const [pinnedCompareIds, setPinnedCompareIds] = useState<string[]>([]);
   const [comparisonNotice, setComparisonNotice] = useState("");
   const [resaleView, setResaleView] = useState<ResaleViewState>(DEFAULT_RESALE_VIEW);
+  const [trendView, setTrendView] = useState<TrendView>(() => defaultTrend(DEFAULT_DASHBOARD_LEVEL, TRREB_MODE === "archive"));
   const [search, setSearch] = useState("");
   const [searchResults, setSearchResults] = useState<Geography[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -154,6 +162,7 @@ export function CivicDashboard() {
   const [pendingUrlYear, setPendingUrlYear] = useState<number | null>(null);
   const [pendingUrlGeoid, setPendingUrlGeoid] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const trendsRef = useRef<HTMLDivElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchRequestRef = useRef(0);
   const searchEditedRef = useRef(false);
@@ -202,6 +211,9 @@ export function CivicDashboard() {
   const comparison = comparisonState?.key === comparisonRequestKey ? comparisonState.data : null;
   const comparisonError = comparisonState?.key === comparisonRequestKey ? comparisonState.error : null;
   const comparisonLoading = comparisonState?.key !== comparisonRequestKey;
+  // Shared CMHC years are resolved by the map before comparison can start.
+  // A failed map must present a retry here as well, not an endless spinner.
+  const comparisonBlocked = Boolean(mapError && isCmhc && pendingUrlYear !== null && comparisonLoading);
   const dataLoading = mapLoading || summaryLoading || comparisonLoading;
   const error = summaryError ?? comparisonError;
   const slowConnection = slowConnectionKey === dataRequestKey && dataLoading && !error && !mapError;
@@ -228,6 +240,7 @@ export function CivicDashboard() {
 
     setMetric(parsed.metric);
     setResaleView(parsed.resale ?? DEFAULT_RESALE_VIEW);
+    setTrendView(parsed.trend ?? defaultTrend(parsed.level, TRREB_MODE === "archive"));
     setPinnedCompareIds(parsed.compareIds ?? []);
     setComparisonNotice("");
     setGeographyLevel(parsed.level);
@@ -289,6 +302,7 @@ export function CivicDashboard() {
       geoid: string | undefined;
       compareIds: string[];
       resale: ResaleViewState;
+      trend: TrendView;
     }>,
     mode: UrlHistoryMode = "push"
   ) {
@@ -299,7 +313,8 @@ export function CivicDashboard() {
         year: "year" in overrides ? overrides.year : currentShareableYear(),
         geoid: "geoid" in overrides ? overrides.geoid : shareableGeoid,
         compareIds: overrides.compareIds ?? pinnedCompareIds,
-        resale: overrides.resale
+        resale: overrides.resale,
+        trend: overrides.trend
       },
       mode
     );
@@ -310,6 +325,25 @@ export function CivicDashboard() {
     const timer = window.setTimeout(() => setSlowConnectionKey(dataRequestKey), 1_500);
     return () => window.clearTimeout(timer);
   }, [dataLoading, dataRequestKey, urlStateReady]);
+
+  function changeTrend(trend: TrendView) {
+    setTrendView(trend);
+    updateDashboardUrl({ trend });
+  }
+
+  function showTrends() {
+    if (!trendView.open) changeTrend({ ...trendView, open: true });
+    window.requestAnimationFrame(() => {
+      trendsRef.current?.focus({ preventScroll: true });
+      trendsRef.current?.scrollIntoView({ block: "start" });
+    });
+  }
+
+  function resetUnsupportedTrend(level: GeographyLevel) {
+    if (level === "census_tract" && TREND_METRICS[trendView.metric].source !== "cmhc") {
+      setTrendView(defaultTrend(level, false));
+    }
+  }
 
   function handleGeographyLevelChange(level: GeographyLevel) {
     if (level === geographyLevel) {
@@ -322,6 +356,7 @@ export function CivicDashboard() {
       return;
     }
     setGeographyLevel(level);
+    resetUnsupportedTrend(level);
     setPinnedCompareIds([]);
     setComparisonNotice("");
     setContextAnnouncement(`Showing ${geographyLabels[level].plural}. Selection and custom comparison cleared.`);
@@ -346,6 +381,7 @@ export function CivicDashboard() {
     setContextAnnouncement("");
     if (changesGeography) {
       setGeographyLevel(nextLevel);
+      resetUnsupportedTrend(nextLevel);
       setPinnedCompareIds([]);
       setComparisonNotice("");
       setSelected(null);
@@ -761,6 +797,10 @@ export function CivicDashboard() {
               <span className="text-xs font-semibold uppercase tracking-wider text-civic-teal">
                 CivicScope
               </span>
+              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady}
+                className="-my-2 ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
+                <ChartLine aria-hidden="true" className="h-4 w-4" />View trends
+              </button>
             </div>
             <h1 className="text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
               Greater Toronto Housing Affordability Explorer
@@ -1123,6 +1163,17 @@ export function CivicDashboard() {
             transitSnapshot={visibleMapData?.metadata.transit_snapshot}
           />
         </section>
+        <div id="trends" ref={trendsRef} tabIndex={-1} role="region" aria-label="Historical trends"
+          className="order-5 min-w-0 scroll-mt-4 rounded-lg border border-civic-line bg-civic-panel shadow-panel focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal xl:col-span-2 xl:row-start-4">
+          <TrendPanel
+            level={geographyLevel}
+            areas={comparison?.items ?? []}
+            comparisonLoading={comparisonLoading && !comparisonBlocked}
+            retryComparison={comparisonError || comparisonBlocked ? retryRequests : undefined}
+            view={trendView}
+            onChange={changeTrend}
+          />
+        </div>
       </div>
 
       <footer className="border-t border-civic-line bg-civic-panel">

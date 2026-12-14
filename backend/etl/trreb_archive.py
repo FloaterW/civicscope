@@ -49,12 +49,12 @@ class Links(HTMLParser):
                 self.links.append(href.strip())
 
 
-def inventory(html, family, start, end):
+def inventory(html, family, start, end, *, base=None):
     parser = Links()
     parser.feed(html)
     found = {}
     for href in parser.links:
-        url = urljoin(ARCHIVES[family], href)
+        url = urljoin(base or ARCHIVES[family], href)
         filename = urlparse(url).path.rsplit('/', 1)[-1]
         match = re.fullmatch(r'mw(\d{2})(\d{2})\.pdf', filename) if family == 'resale' else re.fullmatch(r'rental_report_Q([1-4])-(20\d{2})\.pdf', filename)
         if not match:

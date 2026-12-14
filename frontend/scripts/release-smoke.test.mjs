@@ -176,6 +176,9 @@ test('browser API traffic must use the verified API origin, including redirected
   assert.equal(classifyApiTarget('https://web.example/api/trreb', options), 'allowed');
   assert.equal(classifyApiTarget('https://web.example/api/release', options), 'allowed');
   assert.equal(classifyApiTarget('https://web.example/api/summary', options), 'unexpected-core-origin');
+  assert.equal(classifyApiTarget('https://web.example/api/history?type=municipality', options), 'unexpected-core-origin');
+  assert.equal(classifyApiTarget('https://api.example/api/history', options), 'allowed');
+  assert.equal(classifyApiTarget('https://web.example/api/trreb-archive/history', options), 'allowed');
   assert.equal(classifyApiTarget('https://old.example/api/map-data', options), 'unexpected-core-origin');
   assert.equal(classifyApiTarget('https://old.example/api/trreb', options), 'unexpected-api-origin');
   assert.equal(classifyApiTarget('https://old.example/health', options), 'unexpected-api-origin');

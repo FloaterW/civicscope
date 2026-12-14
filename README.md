@@ -26,13 +26,21 @@ CivicScope is a full-stack project for public-sector analytics. The backend is F
 
 Municipal geometries use Statistics Canada 2021 cartographic census subdivision boundaries. Metric values use official Statistics Canada 2021 Census Profile characteristics for the selected GTA municipalities.
 
-The municipality detail panel also includes **Resale market — TRREB**: archived
-2020–2025 median sale prices, sales and property days on market for 25 municipal
-reporting contexts. Choose a full-year or monthly report independently of the
-Census/CMHC dates. The approved aggregate archive is served directly by Vercel;
-no database import is needed. These are historical figures, not current quotes,
-and are not allocated to census tracts. See [archive operations](docs/trreb-vercel-archive.md)
-for attribution, coverage, updates and rollback.
+Use **View trends** to compare up to six areas over time, inspect the same
+period a year earlier and download the selected series. The [history guide](docs/phase4-analytics.md)
+explains the chart, exports and data gaps.
+
+- **CMHC** covers October rent and vacancy and calendar-year starts and
+  completions for 2018–2025 at both geographic levels.
+- **TRREB resale** covers January 2020 through November 2026 and six revised
+  year-end tables for 2020–2025. The **Resale market — TRREB** detail panel
+  lets users inspect monthly or full-year figures for one municipal area.
+- **TRREB leases** covers quarterly MLS apartment transactions and monthly
+  lease rents by bedroom type from Q1 2020 through Q3 2026.
+
+Vercel serves the reviewed TRREB aggregates. TRREB figures stay at the
+municipal reporting level, with source links and coverage warnings.
+See [archive operations](docs/trreb-vercel-archive.md) for updates and rollback.
 
 Census tract geometries use Statistics Canada 2021 cartographic census tract boundaries filtered to the selected GTA municipalities. Tract-level metrics are official Statistics Canada 2021 Census Profile values fetched via the SDMX DF_CT dataflow.
 

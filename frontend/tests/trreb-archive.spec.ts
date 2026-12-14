@@ -37,6 +37,17 @@ test("real archive works through the dashboard on desktop and narrow mobile", as
   await expect(section).toContainText("$855,000");
   await expect(section).toContainText("23,196");
   await expect(section).toContainText("January–December 2025");
+  await page.getByLabel("Report year", { exact: true }).selectOption("2026");
+  const period = page.getByLabel("Reporting period", { exact: true });
+  await expect(period.locator("option")).toHaveCount(11);
+  await expect(period).toHaveValue("11");
+  await expect(section).toContainText("November 2026");
+  await expect(section).toContainText("$812,500");
+  await expect(section).toContainText("1,752");
+  await expect(page).toHaveURL(/resale_month=11/);
+  await page.reload();
+  await expect(section).toContainText("November 2026");
+  await expect(section).toContainText("$812,500");
   await page.getByLabel("Report year", { exact: true }).selectOption("2020");
   await page.getByLabel("Reporting period", { exact: true }).selectOption("1");
   await expect(section).toContainText("$725,000");

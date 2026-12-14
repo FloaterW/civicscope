@@ -54,7 +54,7 @@ export function matchesRelease(frontend, backend, expected) {
 export function classifyApiTarget(raw, { base, api }) {
   const url = new URL(raw);
   if (!url.pathname.startsWith('/api/') && url.pathname !== '/health') return 'other';
-  const core = /^\/api\/(?:map-data|summary|compare|metrics|geographies|data-status|transit-routes)(?:\/|$)/.test(url.pathname);
+  const core = /^\/api\/(?:map-data|summary|compare|history|metrics|geographies|data-status|transit-routes)(?:\/|$)/.test(url.pathname);
   if (core && url.origin !== api.origin) return 'unexpected-core-origin';
   if (![base.origin, api.origin].includes(url.origin)) return 'unexpected-api-origin';
   return 'allowed';

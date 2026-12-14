@@ -63,8 +63,10 @@ def build_tract_count_allocations(
     municipality_name_to_geoid: Mapping[str, str],
     cmhc_by_geoid: Mapping[str, Any],
     real_tract_cmhc: Mapping[str, Any],
+    *,
+    metric_keys: frozenset[str] = CMHC_COUNT_METRICS,
 ) -> dict[str, dict[str, int | None]]:
-    """Resolve every tract CMHC count once for consistent API serialization.
+    """Resolve the requested tract CMHC counts once for consistent API serialization.
 
     Published tract starts/completions are fixed first. Any remaining municipal
     total is allocated among uncovered tracts by renter-household share. Other
@@ -84,7 +86,7 @@ def build_tract_count_allocations(
         if parent is None:
             continue
 
-        for metric_key in CMHC_COUNT_METRICS:
+        for metric_key in metric_keys:
             parent_value = metric_value(metric_key, parent)
             fixed: dict[str, int] = {}
             if metric_key in CMHC_REAL_TRACT_METRICS:

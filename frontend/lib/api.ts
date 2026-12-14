@@ -116,7 +116,7 @@ export async function fetchJson<T>(
   try {
     response = await fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
       signal: requestController.signal,
-      cache: /^\/api\/(?:map-data|summary|compare|transit-routes)(?:\?|$)/.test(path) ? "no-cache" : "default",
+      cache: /^\/api\/(?:map-data|summary|compare|history|transit-routes)(?:\?|$)/.test(path) ? "no-cache" : "default",
     });
     if (!response.ok) {
       reportClientError("api_response", apiErrorContext(path, startedAt, "http", response.status));
