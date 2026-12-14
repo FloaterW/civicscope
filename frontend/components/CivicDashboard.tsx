@@ -132,6 +132,27 @@ function commitDashboardUrl(
   }
 }
 
+// An anchor can resolve before the map, comparison and history chunks have
+// taken up their space. Follow those layout changes only until user input.
+function alignTrendAnchor(target: HTMLElement) {
+  const events = new AbortController();
+  const observer = new ResizeObserver(() => {
+    if (!events.signal.aborted) target.scrollIntoView({ block: "start" });
+  });
+  const timer = window.setTimeout(stop, 60_000);
+  function stop() {
+    observer.disconnect();
+    events.abort();
+    window.clearTimeout(timer);
+  }
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown", "popstate", "hashchange"]) {
+    window.addEventListener(type, stop, { signal: events.signal, passive: true, capture: true });
+  }
+  observer.observe(document.body);
+  observer.observe(target);
+  return stop;
+}
+
 export function CivicDashboard() {
   const [metric, setMetric] = useState<MetricKey>(DEFAULT_DASHBOARD_METRIC);
   const [geographyLevel, setGeographyLevel] = useState<GeographyLevel>(
@@ -163,6 +184,7 @@ export function CivicDashboard() {
   const [pendingUrlGeoid, setPendingUrlGeoid] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const trendsRef = useRef<HTMLDivElement>(null);
+  const cancelTrendJump = useRef<(() => void) | undefined>(undefined);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchRequestRef = useRef(0);
   const searchEditedRef = useRef(false);
@@ -278,9 +300,13 @@ export function CivicDashboard() {
   }, []);
 
   useEffect(() => {
+    if (window.location.hash === "#trends" && trendsRef.current && parseDashboardUrl(window.location.search).trend) {
+      cancelTrendJump.current = alignTrendAnchor(trendsRef.current);
+    }
     const initializationTimer = window.setTimeout(applyUrlState, 0);
     window.addEventListener("popstate", applyUrlState);
     return () => {
+      cancelTrendJump.current?.();
       window.clearTimeout(initializationTimer);
       window.removeEventListener("popstate", applyUrlState);
     };
@@ -333,10 +359,11 @@ export function CivicDashboard() {
 
   function showTrends() {
     if (!trendView.open) changeTrend({ ...trendView, open: true });
-    window.requestAnimationFrame(() => {
-      trendsRef.current?.focus({ preventScroll: true });
-      trendsRef.current?.scrollIntoView({ block: "start" });
-    });
+    if (trendsRef.current) {
+      cancelTrendJump.current?.();
+      trendsRef.current.focus({ preventScroll: true });
+      cancelTrendJump.current = alignTrendAnchor(trendsRef.current);
+    }
   }
 
   function resetUnsupportedTrend(level: GeographyLevel) {

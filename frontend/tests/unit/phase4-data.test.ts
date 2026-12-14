@@ -15,6 +15,16 @@ const toronto = { name: "Toronto", geoid: "3520005" };
 const brock = { name: "Brock", geoid: "3518039" };
 
 describe("historical dashboard state", () => {
+  it("links directly to the opened panel and preserves unrelated anchors", () => {
+    const state = parseDashboardUrl("?trend=leased&trend_period=2026-Q3");
+    const path = buildDashboardUrl("https://example.test/", state);
+    expect(path).toMatch(/#trends$/);
+    expect(buildDashboardUrl("https://example.test/#map", state)).toMatch(/#map$/);
+    expect(buildDashboardUrl("https://example.test" + path, {
+      ...state, trend: { ...state.trend!, open: false }
+    })).not.toContain("#trends");
+  });
+
   it("preserves a report selection, comparison, trend and other URL state independently", () => {
     const query = "?resale_year=2026&resale_month=11&compare=3520005,3518039&trend=rent_one&trend_period=2025-Q2&campaign=abc";
     const initial = parseDashboardUrl(query);
