@@ -103,6 +103,8 @@ export function buildDashboardUrl(
   const url = new URL(currentHref);
   const trend = state.trend ?? parseTrend(url.searchParams, state.level);
   for (const key of ["trend", "trend_frequency", "trend_period"]) url.searchParams.delete(key);
+  if (state.trend?.open && !url.hash) url.hash = "trends";
+  if (!trend?.open && url.hash === "#trends") url.hash = "";
   if (trend?.open) {
     url.searchParams.set("trend", trend.metric);
     url.searchParams.set("trend_frequency", trend.frequency);

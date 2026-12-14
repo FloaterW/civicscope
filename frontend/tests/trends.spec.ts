@@ -12,6 +12,35 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
+for (const leavePanel of [false, true]) {
+  test(`mobile shared link ${leavePanel ? "respects scrolling away" : "stays on the chart"} while comparison loads`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let resume!: () => void;
+    const delayed = new Promise<void>(resolve => { resume = resolve; });
+    await page.route("**/api/compare?**", async route => {
+      await delayed;
+      await route.continue();
+    });
+    const panel = page.getByTestId("historical-trends");
+    const shortcut = page.getByRole("button", { name: "View trends", exact: true });
+    try {
+      await page.goto(toronto + "&compare=3520005,3524001&trend=average_rent_total&trend_period=2024#trends");
+      await expect(panel.getByText("Loading historical trends…")).toBeInViewport();
+      if (leavePanel) {
+        await page.mouse.move(7, 500);
+        await page.mouse.wheel(0, -5000);
+        await expect(shortcut).toBeInViewport();
+      }
+    } finally {
+      resume();
+    }
+    await expect(panel.locator("tbody tr")).toHaveCount(2);
+    await expect(panel.getByLabel("Trend period", { exact: true })).toHaveValue("2024");
+    await expect(panel.locator("svg.recharts-surface")).toBeVisible();
+    await expect(leavePanel ? shortcut : panel.getByTestId("trend-plot")).toBeInViewport({ ratio: 0.9 });
+  });
+}
+
 test("the trends shortcut follows changes to the comparison without losing the map", async ({ page }) => {
   await page.goto("/?level=municipality&geoid=3520005&compare=3524001");
   const trends = page.getByTestId("historical-trends");
