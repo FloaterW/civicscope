@@ -39,15 +39,16 @@ export function WorkspaceDialog({ title, onDismiss, children }: {
   }, []);
   return (
     <dialog ref={ref} aria-labelledby={id} onCancel={onDismiss}
-      className="m-auto max-h-[90dvh] w-[min(36rem,calc(100%-1.5rem))] overflow-auto overscroll-contain rounded-xl border border-civic-line bg-civic-panel text-civic-ink shadow-xl backdrop:bg-slate-950/45">
-      <div className="sticky top-0 z-10 flex items-center justify-between border-b border-civic-line bg-civic-panel py-2 pl-5 pr-2">
+      className="m-auto max-h-[90dvh] w-[min(36rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-xl border border-civic-line bg-civic-panel text-civic-ink shadow-xl backdrop:bg-slate-950/45 open:flex">
+      <div className="flex shrink-0 items-center justify-between border-b border-civic-line bg-civic-panel py-2 pl-5 pr-2">
         <h2 id={id} className="text-lg font-semibold">{title}</h2>
         <button type="button" onClick={onDismiss} aria-label={`Close ${title.toLowerCase()}`}
           className="grid size-11 place-items-center rounded-md text-civic-muted hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
           <X className="size-5" aria-hidden="true" />
         </button>
       </div>
-      <div className="space-y-4 px-5 py-4 text-sm leading-5">{children}</div>
+      {/* Keep the heading outside the scroll area so it never hides a focused action. */}
+      <div className="min-h-0 scroll-py-3 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 text-sm leading-5">{children}</div>
     </dialog>
   );
 }

@@ -85,7 +85,7 @@ export function SavedViews({ onDismiss }: { onDismiss: () => void }) {
               <input ref={nameInput} id="saved-view-name" required autoComplete="off" maxLength={MAX_NAME}
                 value={name} onChange={e => { setName(e.target.value); setError(""); setStatus(""); }}
                 placeholder="e.g. York Region rents"
-                className="h-11 min-w-0 scroll-mt-24 flex-[1_1_12rem] rounded-md border border-civic-line bg-civic-panel px-3 placeholder:text-civic-muted focus:outline-hidden focus:ring-2 focus:ring-civic-teal" />
+                className="h-11 min-w-0 flex-[1_1_12rem] rounded-md border border-civic-line bg-civic-panel px-3 placeholder:text-civic-muted focus:outline-hidden focus:ring-2 focus:ring-civic-teal" />
               <button className={primaryAction} disabled={!name.trim()}>
                 <BookmarkPlus className="size-4" aria-hidden="true" />Save view
               </button>
@@ -110,7 +110,7 @@ export function SavedViews({ onDismiss }: { onDismiss: () => void }) {
                         nextFocus.current = event.currentTarget;
                         setConfirm(confirm === view ? null : view);
                       }}
-                      className={`scroll-mt-20 scroll-mb-3 ${confirm === view ? secondaryAction : "grid size-11 place-items-center rounded-md text-civic-muted hover:bg-civic-subtle focus-visible:outline-civic-teal"}`}>
+                      className={confirm === view ? secondaryAction : "grid size-11 place-items-center rounded-md text-civic-muted hover:bg-civic-subtle focus-visible:outline-civic-teal"}>
                       {confirm === view ? "Cancel" : <Trash2 aria-hidden="true" className="size-4" />}
                     </button>
                     {confirm === view && (

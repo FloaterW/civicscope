@@ -18,6 +18,28 @@ async function accessible(page: Page, selector: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 }
 
+test("backward navigation keeps report buttons clear of the heading on short screens", async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  const ids = "5350430.03,5350430.05,5350430.06,5350430.07,5350430.08,5350431.01";
+  await page.goto(`/?level=census_tract&metric=vacancy_rate&geoid=5350430.03&year=2018&compare=${ids}`);
+  await expect(page.getByTestId("comparison-panel").locator("tbody tr")).toHaveCount(6);
+  await expect(page.getByTestId("detail-panel")).toContainText("Whitchurch");
+  await page.getByRole("button", { name: "Reports", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("link").focus();
+  for (const name of ["Comparison PNG", "Map PNG", "Download PDF"]) {
+    await page.keyboard.press("Shift+Tab");
+    const button = dialog.getByRole("button", { name, exact: true });
+    await expect(button).toBeFocused();
+    // A sticky heading can obscure a button even when it is in the viewport.
+    await expect.poll(() => button.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+  }
+});
+
 test("shared pages have distinct canonical links and full-size social previews", async ({ page }) => {
   for (const path of ["/", "/methodology"]) {
     await page.goto(path === "/" ? view : path);
