@@ -11,6 +11,7 @@ together and the remaining compatibility boundary.
 | #111 | Regenerate both Python locks with FastAPI 0.168.1 and Uvicorn 0.57.0. | A Linux-only rebuild dropped pip and the Windows dependencies, and removed the Linux marker on uvloop. Preserve the platform markers and test both systems. |
 | #113 | Pair pdfminer.six 20260107 with pdfplumber 0.11.11. | The previous pdfplumber required a different exact version. Rebuilding 110 historical reports yielded the same 2,886 published observations. |
 | #114 | Keep ESLint 9.39.5 until the active plugins support the next major. | The installed import, JSX accessibility and React plugins declare support through ESLint 9. Avoid forcing installation. |
+| [#118](https://github.com/FloaterW/civicscope/pull/118) | Apply [Next.js 16.5.2](https://github.com/vercel/next.js/releases/tag/v16.5.2) with its matching bundle analyzer and lint configuration. | The clean installation passed strict peer checks, the native compiler check, the dependency audit and the production build. |
 
 ## What to check on the next update
 

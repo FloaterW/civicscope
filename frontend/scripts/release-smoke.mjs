@@ -674,6 +674,12 @@ async function main() {
   });
   await checkpoint('The overview loads only after the selected geography is cleared', async () => {
     const isOverview = raw => new URL(raw).pathname === '/api/summary';
+    const comparisons = () => results.browserRequests.filter(item =>
+      item.documentId === documentId && item.method === 'GET' && new URL(item.url).pathname === '/api/compare');
+    // Toronto already leads the default area list. Clearing its detail panel
+    // must not restart a read that would be interrupted by the next navigation.
+    await selectedReady('3520005', null);
+    const previous = comparisons().length;
     assert(!results.browserRequests.some(item => item.documentId === documentId && isOverview(item.url)));
     const summary = page.waitForResponse(response => isOverview(response.url()), { timeout: 90000 });
     await page.getByRole('button', { name: 'Clear selected geography', exact: true }).click();
@@ -681,6 +687,9 @@ async function main() {
     await expect(page.getByTestId('summary-panel')).toContainText('25 GTA municipalities', { timeout: 90000 });
     await expect(page.getByTestId('civic-map')).toHaveAttribute('data-selected-geoid', '');
     await expect(page.getByRole('button', { name: 'Clear selected geography', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('comparison-panel').locator('tbody tr')).toHaveCount(5);
+    await selectedReady('3520005', null);
+    assert.equal(comparisons().length, previous, 'Clearing Toronto restarted the same default comparison');
   });
   await checkpoint('Browser data came from the verified API origin', async () => {
     assert.equal(results.unexpectedApiOrigins.length, 0, 'Browser used an unverified API origin');

@@ -109,7 +109,20 @@ export async function fetchJson<T>(
   } else {
     signal?.addEventListener("abort", abortFromCaller, { once: true });
   }
+  const page = typeof window === "undefined" ? undefined : window;
+  // Firefox and WebKit can interrupt reads as soon as navigation starts.
+  // A user can still cancel the navigation, so keep the read alive until
+  // the browser actually discards this document.
+  let departure: BeforeUnloadEvent | undefined;
+  const noteDeparture = (event: BeforeUnloadEvent) => { departure = event; };
+  const cancelOnDeparture = (event: PageTransitionEvent) => {
+    if (event.persisted) departure = undefined;
+    else requestController.abort();
+  };
+  page?.addEventListener?.("beforeunload", noteDeparture);
+  page?.addEventListener?.("pagehide", cancelOnDeparture);
   const timeout = globalThis.setTimeout(() => {
+    if (requestController.signal.aborted) return;
     timedOut = true;
     requestController.abort();
   }, effectiveTimeoutMs);
@@ -152,16 +165,19 @@ export async function fetchJson<T>(
       if (!message.trim() || message.length > 240 || /[<>]/.test(message)) message = fallback;
       throw new Error(message);
     }
-    try {
-      return (await response.json()) as T;
-    } catch (error) {
-      if (!requestController.signal.aborted) {
-        reportClientError("api_decode", apiErrorContext(path, startedAt, "decode"));
-        throw new Error("The data service returned unreadable data. Please try again.");
-      }
-      throw error;
-    }
+    return (await response.json()) as T;
   } catch (error) {
+    // Chromium may reject a fetch or response body *between* pagehide
+    // listeners. Let the current event finish before classifying the error.
+    // A completed failure can no longer turn into a timeout.
+    if (page && !requestController.signal.aborted && (!response || response.ok)) {
+      globalThis.clearTimeout(timeout);
+      await new Promise<void>(resolve => globalThis.setTimeout(resolve, 0));
+    }
+    if (!response && !requestController.signal.aborted && departure && !departure.defaultPrevented &&
+        (error instanceof TypeError || (error instanceof Error && error.name === "AbortError"))) {
+      throw new Error("The request was interrupted during navigation. Please try again.");
+    }
     if (copy) {
       if (!timedOut && requestController.signal.aborted) throw error;
       reportClientError("copy_unavailable");
@@ -180,9 +196,15 @@ export async function fetchJson<T>(
       reportClientError("api_network", apiErrorContext(path, startedAt, failure));
       throw new Error("We couldn’t connect to the data service. Check your connection and try again.");
     }
+    if (response.ok) {
+      reportClientError("api_decode", apiErrorContext(path, startedAt, "decode"));
+      throw new Error("The data service returned unreadable data. Please try again.");
+    }
     throw error;
   } finally {
     globalThis.clearTimeout(timeout);
+    page?.removeEventListener?.("beforeunload", noteDeparture);
+    page?.removeEventListener?.("pagehide", cancelOnDeparture);
     signal?.removeEventListener("abort", abortFromCaller);
   }
 }

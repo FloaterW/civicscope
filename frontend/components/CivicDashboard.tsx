@@ -301,7 +301,10 @@ export function CivicDashboard() {
 
   const mapRequestKey = `${activeMapKey}:${retryKey}`;
   const summaryRequestKey = `${geographyLevel}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
-  const comparisonRequestKey = `${geographyLevel}:${comparisonIds.join(",")}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
+  // Clearing Toronto can produce a new array with the same default areas.
+  // Preserve both completed and pending reads when the ordered IDs match.
+  const comparisonList = comparisonIds.join(",");
+  const comparisonRequestKey = `${geographyLevel}:${comparisonList}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
   const dataRequestKey = `${mapRequestKey}|${summaryRequestKey}|${comparisonRequestKey}`;
   const mapError = mapFailure?.key === mapRequestKey ? mapFailure.error : null;
   const mapLoading = !hasCachedMapData && !mapError;
@@ -676,21 +679,23 @@ export function CivicDashboard() {
     }
     const controller = new AbortController();
 
-    getComparison(comparisonIds, geographyLevel, controller.signal, isCmhc ? selectedYear : undefined)
+    const requestedIds = comparisonList ? comparisonList.split(",") : [];
+    getComparison(requestedIds, geographyLevel, controller.signal, requestedMapYear)
       .then((comparisonPayload) => {
         if (controller.signal.aborted) return;
         // Only repair shared IDs after a successful response for those same
         // pins. A transient API error must never erase a user's comparison.
-        const valid = pinnedCompareIds.filter(id => comparisonPayload.items.some(item => item.geoid === id));
-        if (valid.length !== pinnedCompareIds.length) {
+        const valid = requestedIds.filter(id => comparisonPayload.items.some(item => item.geoid === id));
+        if (valid.length !== requestedIds.length) {
           const current = parseDashboardUrl(window.location.search);
-          if (current.level !== geographyLevel || current.compareIds?.join() !== pinnedCompareIds.join()) return;
-          setPinnedCompareIds(valid);
-          commitDashboardUrl({ ...current, compareIds: valid }, "replace");
-          setComparisonNotice(valid.length
-            ? "Unavailable areas were removed from the shared comparison."
-            : "No shared areas were found. Default comparison restored.");
-          return;
+          if (current.level === geographyLevel && current.compareIds?.join(",") === comparisonList) {
+            setPinnedCompareIds(valid);
+            commitDashboardUrl({ ...current, compareIds: valid }, "replace");
+            setComparisonNotice(valid.length
+              ? "Unavailable areas were removed from the shared comparison."
+              : "No shared areas were found. Default comparison restored.");
+            return;
+          }
         }
         setComparisonState({ key: comparisonRequestKey, data: comparisonPayload, error: null });
       })
@@ -702,7 +707,7 @@ export function CivicDashboard() {
       });
 
     return () => controller.abort();
-  }, [comparisonIds, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, pinnedCompareIds, selectedYear, urlStateReady]);
+  }, [comparisonList, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, requestedMapYear, urlStateReady]);
 
   const visibleMapData = useMemo(() => applyMetricToMapData(mapData, metric), [mapData, metric]);
 
