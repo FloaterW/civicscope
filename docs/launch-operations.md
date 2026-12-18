@@ -4,6 +4,12 @@ Hosting remains on the existing free Render and Vercel plans. No paid upgrade is
 
 ## Monitoring
 
+The existing GitHub workflow requests five evenly spaced checks per hour at
+minutes 7, 19, 31, 43 and 55 UTC. On December 18 several scheduled runs were
+hours apart. [GitHub can delay or drop scheduled jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule),
+especially at the top of an hour. Check the last run time before interpreting
+a green check as current. Run the workflow manually to verify recovery.
+
 The Production health checks workflow checks frontend content, database health, a positive population count, all 1,363 geographies and the numeric values and hashes of a public TRREB record. It records the first failure, one possible retry and total latency. HTTP error reports omit response bodies. A persistent failure opens one GitHub incident. Recovery closes the bot-created incident. Slow responses are reported separately. GitHub notification delivery depends on repository preferences.
 
 Each Census, CMHC or transit source can have a separate verification incident. A missing or overdue source check opens one. Recovery requires valid evidence for that source. An unavailable API cannot establish recovery. Observation years and verification dates have separate meanings. The workflow has a 16-minute budget for the five endpoint checks and incident reporting.

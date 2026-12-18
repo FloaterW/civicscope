@@ -127,6 +127,31 @@ def test_new_incident_confirmation_does_not_depend_on_search_indexing(source_inc
     assert events == [("create", "Source verification - transit"), ("close", module.LEGACY_SOURCE_TITLE)]
 
 
+@pytest.mark.parametrize("title", ["Production monitoring incident", "Data refresh incident - transit", "Source verification - census"])
+def test_incident_does_not_promise_live_service(source_incidents, monkeypatch, title):
+    module, _, _ = source_incidents
+    gh = module.gh
+    messages = []
+
+    def capture(*args):
+        if args[1] == "create":
+            messages.append(Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
+        return gh(*args)
+
+    monkeypatch.setattr(module, "gh", capture)
+    module.alert(title, True)
+    module.alert(title, True)
+    message, = messages
+    assert "https://github.com/example/civicscope/actions/runs/123" in message
+    assert "remains in service" not in message
+    if title == "Production monitoring incident":
+        assert "may be unavailable" in message
+        assert "launch-operations.md#service-interruptions" in message
+    else:
+        assert "does not replace published data" in message
+        assert "may be unavailable" not in message
+
+
 @pytest.mark.parametrize("change", [{"title": "Wrong incident"}, {"state": "CLOSED"}, {"author": {"login": "resident"}}, {"number": 999}])
 def test_direct_issue_confirmation_must_match_open_automation_incident(source_incidents, monkeypatch, change):
     module, issues, events = source_incidents

@@ -27,12 +27,24 @@ def alert(title, failed):
     repo = os.environ["GITHUB_REPOSITORY"]
     existing = existing_incident(title)
     if failed and not existing:
-        url = f"https://github.com/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        url = f"{server}/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+        if title == "Production monitoring incident":
+            guide = f"{server}/{repo}/blob/main/docs/launch-operations.md#service-interruptions"
+            impact = ("The dashboard or a required data service may be unavailable. "
+                      f"See [service interruptions and the dated data copy]({guide}).")
+        else:
+            impact = ("This check does not replace published data. Confirm source dates "
+                      "and review any changes before publication.")
         with tempfile.TemporaryDirectory() as directory:
             body = Path(directory) / "body.md"
-            body.write_text(f"An operational check failed. Inspect the [workflow run]({url}) for the affected source or endpoint.\n\nThe previous deployed data remains in service. This issue is closed automatically after recovery.\n", encoding="utf-8")
+            body.write_text(
+                f"An operational check failed. Inspect the [workflow run]({url}) for the affected source or endpoint.\n\n"
+                f"{impact}\n\nA successful follow-up check closes this issue automatically.\n",
+                encoding="utf-8",
+            )
             created_url = gh("issue", "create", "--repo", repo, "--title", title, "--body-file", str(body)).strip()
-        prefix = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com').rstrip('/')}/{repo}/issues/"
+        prefix = f"{server}/{repo}/issues/"
         if not created_url.startswith(prefix) or not created_url.removeprefix(prefix).isdigit():
             raise RuntimeError("Created incident was not confirmed")
         # Search indexing can lag creation. Read the returned issue directly so
