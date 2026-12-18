@@ -272,6 +272,70 @@ test.describe("critical cross-browser journeys", () => {
     await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Average rent (CMHC)");
   });
 
+  test("opening source dates before startup requires only one click", async ({ page }) => {
+    const hydrationErrors: string[] = [];
+    page.on("console", message => {
+      if (message.type() === "error" && /hydrat/i.test(message.text())) hydrationErrors.push(message.text());
+    });
+    let resume!: () => void;
+    const scripts = new Promise<void>(resolve => { resume = resolve; });
+    await page.route("**/_next/static/chunks/**", async route => {
+      if (route.request().resourceType() === "script") await scripts;
+      await route.continue();
+    });
+    let requests = 0;
+    await page.route("**/api/data-status", route => {
+      requests++;
+      return route.fulfill({ json: { sources: [
+        { source: "census", observation_year: 2021, last_checked_at: null, check_status: "unknown" }
+      ] } });
+    });
+    const disclosure = page.locator("footer details");
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await disclosure.locator("summary").click();
+      await expect(disclosure).toHaveJSProperty("open", true);
+      expect(requests).toBe(0);
+    } finally {
+      resume();
+    }
+    await expect(disclosure.getByText("Latest observation year 2021")).toBeVisible();
+    expect(requests).toBe(1);
+    expect(hydrationErrors).toEqual([]);
+  });
+
+  for (const width of [390, 1280]) {
+    test(`source dates stay under the pointer as the comparison arrives at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      let resume!: () => void;
+      const comparison = new Promise<void>(resolve => { resume = resolve; });
+      await page.route("**/api/compare?**", async route => {
+        await comparison;
+        await route.continue();
+      });
+      const summary = page.locator("footer details summary");
+      const panel = page.getByTestId("comparison-panel");
+      try {
+        await page.goto("/");
+        await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
+        await expect(panel.getByRole("button", { name: "Export comparison data as CSV" })).toBeDisabled();
+        await page.evaluate(() => document.fonts.ready);
+        await summary.hover();
+        const before = (await summary.boundingBox())!;
+        await page.mouse.down();
+        resume();
+        await expect(panel.locator("tbody tr")).toHaveCount(5);
+        const after = (await summary.boundingBox())!;
+        expect(Math.abs(after.y - before.y)).toBeLessThan(4);
+      } finally {
+        resume();
+        await page.mouse.up();
+      }
+      await expect(page.locator("footer details")).toHaveJSProperty("open", true);
+      await expect(page.locator("footer").getByText("Latest observation year 2021")).toBeVisible();
+    });
+  }
+
   for (const succeeds of [true, false]) {
     test(`source status distinguishes loading from ${succeeds ? "success" : "failure"}`, async ({ page }) => {
       let release!: () => void;
@@ -285,12 +349,13 @@ test.describe("critical cross-browser journeys", () => {
       });
       try {
         await page.goto("/");
-        const disclosure = page.locator("details").filter({ has: page.getByText("Data dates and update status", { exact: true }) });
+        await expect(page.getByTestId("comparison-panel").locator("tbody tr")).toHaveCount(5);
+        const disclosure = page.locator("footer details");
         await disclosure.locator("summary").click();
-        await expect(disclosure).toContainText("Loading update status…");
+        await expect(disclosure.getByText("Loading update status…")).toBeVisible();
         await expect(disclosure).not.toContainText("currently unavailable");
         release();
-        await expect(disclosure).toContainText(succeeds ? "Latest observation year 2021" : "Update status is currently unavailable.");
+        await expect(disclosure.getByText(succeeds ? "Latest observation year 2021" : "Update status is currently unavailable.")).toBeVisible();
         await expect(disclosure).not.toContainText("Loading update status…");
       } finally {
         release();

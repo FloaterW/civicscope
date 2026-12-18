@@ -47,13 +47,13 @@ const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews),
 const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
 const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-2.5 sm:text-sm";
 
+// Render the initial panels with the page. A zero-height chart until the
+// client bundle arrives moves the footer out from under an early click.
 const ComparisonPanel = dynamic(
-  () => import("./ComparisonPanel").then((m) => m.ComparisonPanel),
-  { ssr: false }
+  () => import("./ComparisonPanel").then((m) => m.ComparisonPanel)
 );
 const TrendPanel = dynamic(
-  () => import("./TrendPanel").then((m) => m.TrendPanel),
-  { ssr: false }
+  () => import("./TrendPanel").then((m) => m.TrendPanel)
 );
 const DetailPanel = dynamic(
   () => import("./DetailPanel").then((m) => m.DetailPanel),
@@ -146,7 +146,12 @@ function commitDashboardUrl(
 function alignTrendAnchor(target: HTMLElement) {
   const events = new AbortController();
   const observer = new ResizeObserver(() => {
-    if (!events.signal.aborted) target.scrollIntoView({ block: "start" });
+    if (events.signal.aborted) return;
+    // Avoid restarting native scrolling on resizes that did not move the link.
+    const inset = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    const remaining = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+    const offset = target.getBoundingClientRect().top - inset;
+    if (offset < -1 || (offset > 1 && remaining > 1)) target.scrollIntoView({ block: "start" });
   });
   const timer = window.setTimeout(stop, 60_000);
   function stop() {
@@ -1251,6 +1256,7 @@ export function CivicDashboard() {
             metric={metric}
             geographyLevel={geographyLevel}
             loading={comparisonLoading && !comparison}
+            pendingRowCount={comparisonIds.length || 6}
             loadingNotice={mapLoading ? null : waitingNotice}
             displayYear={isCmhc ? displayYear : undefined}
             isUserSelection={pinnedCompareIds.length > 0}

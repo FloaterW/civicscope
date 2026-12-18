@@ -30,6 +30,7 @@ type Props = {
   geographyLevel: GeographyLevel;
   loading: boolean;
   loadingNotice?: ReactNode;
+  pendingRowCount?: number;
   displayYear?: number;
   isUserSelection?: boolean;
   transitSnapshot?: TransitSnapshot;
@@ -52,7 +53,7 @@ function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [nu
   return [Math.min(0, minimum), minimum === 0 && maximum === 0 ? 1 : Math.max(0, maximum)];
 }
 
-export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
+export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, pendingRowCount = 0, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
   // Let Recharts manage pointer and keyboard activation. Only override it when
   // dismissing a tooltip; Recharts 3 no longer sends keyboard input to onMouseMove.
   const [chartTooltipDismissed, setChartTooltipDismissed] = useState(false);
@@ -208,9 +209,10 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
           <button type="button" className={actionClass} onClick={copyViewLink}>
             <LinkIcon className="h-3.5 w-3.5" aria-hidden="true" />Copy view link
           </button>
-          {hasRows && (
+          {(hasRows || loading) && (
             <button
               type="button"
+              disabled={!hasRows}
               onClick={handleExportCsv}
               className={actionClass}
               aria-label="Export comparison data as CSV"
@@ -416,6 +418,21 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               })}
             </tbody>
           </table>
+          {loading && !hasRows && (
+            // Match the cell padding, value and source line without exposing
+            // placeholder rows to screen readers or downloads.
+            <div aria-hidden="true">
+              {Array.from({ length: pendingRowCount }, (_, index) => (
+                <div key={index} className="flex items-center justify-between border-t border-civic-line px-3 py-2">
+                  <div className="h-3 w-1/3 rounded-sm bg-civic-subtle" />
+                  <div className="flex h-9 w-1/4 flex-col items-end justify-center gap-1">
+                    <div className="h-3 w-full rounded-sm bg-civic-subtle" />
+                    <div className="h-2 w-2/3 rounded-sm bg-civic-subtle" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

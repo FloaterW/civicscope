@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import { fetchJson } from "@/lib/api";
 import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
@@ -43,6 +43,10 @@ const date = (iso: string) => new Date(iso).toLocaleDateString("en-CA", {
 
 export function DataStatus() {
   const [open, setOpen] = useState(false);
+  // A native disclosure can open before React attaches its toggle listener.
+  const readInitialOpen = useCallback((node: HTMLDetailsElement | null) => {
+    if (node?.open) setOpen(true);
+  }, []);
   const copy = open && usingDataCopy();
   const [sources, setSources] = useState<Source[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -61,7 +65,8 @@ export function DataStatus() {
   }, [open, sources, attempt]);
 
   return (
-    <details onToggle={event => {
+    // Only this element's native open attribute may already differ at hydration.
+    <details ref={readInitialOpen} suppressHydrationWarning onToggle={event => {
       setOpen(event.currentTarget.open);
       setFailed(false);
     }}>

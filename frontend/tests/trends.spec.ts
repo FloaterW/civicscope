@@ -21,8 +21,7 @@ for (const [action, title] of [
     await page.setViewportSize({ width: 390, height: 844 });
     let resume!: () => void;
     const delayed = new Promise<void>(resolve => { resume = resolve; });
-    // Control when the detail panel expands. In Firefox it can otherwise
-    // change the document height in the middle of a single wheel gesture.
+    // Hold the comparison until the visitor has had a chance to scroll away.
     const pattern = action === "home" ? "**/api/{compare,map-data}?**" : "**/api/compare?**";
     await page.route(pattern, async route => {
       await delayed;
@@ -38,7 +37,9 @@ for (const [action, title] of [
       await expect(panel.getByText("Loading historical trends…")).toBeInViewport();
       if (action === "wheel") {
         await page.mouse.move(7, 500);
-        await page.mouse.wheel(0, -5000);
+        // Exercise a real sequence of wheel events. One 5,000px delta can
+        // be truncated by WebKit's asynchronous scrolling during layout.
+        for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -700);
       } else if (action === "home") {
         await expect(page.getByTestId("detail-panel")).not.toBeVisible();
         await page.keyboard.press("Home");
