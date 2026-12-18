@@ -85,7 +85,8 @@ versions. A revised file is recorded independently. Missing or superseded
 files might require the earlier private cache to reproduce a selected vintage.
 
 For a complete reconstruction, use an isolated environment with the backend
-dependencies and `pdfplumber==0.11.9`. Pick a fresh output directory.
+dependencies and the [locked PDF readers](../backend/etl/trreb-runner-requirements.txt)
+on Linux with Python 3.12. Pick a fresh output directory.
 
 ```sh
 python -m etl.trreb_candidates build --cache ../output/phase4/reports --output ../output/phase4/review

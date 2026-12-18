@@ -6,7 +6,7 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![API Docs](https://img.shields.io/badge/API-OpenAPI%20Docs-009688)](https://civicscope.onrender.com/docs)
 ![Next.js](https://img.shields.io/badge/Next.js-16.5.1-black)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.166.0-009688)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.168.1-009688)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-316192)
 
 [![CivicScope overview dashboard](docs/screenshots/overview-dashboard.png)](https://civicscope-gold.vercel.app)

@@ -173,8 +173,8 @@ off. See [production operations](trreb-production-operations.md).
 
 ## Reproduction
 
-Use an extraction environment with `pdfplumber==0.11.9`; SQLite is included in
-Python. From the repository root:
+Use the [pinned PDF readers](../backend/etl/trreb-runner-requirements.txt)
+with Python 3.12 on Linux. Run these commands from the repository root.
 
 ```text
 python -m backend.etl.trreb_archive --root out/trreb-history --family resale

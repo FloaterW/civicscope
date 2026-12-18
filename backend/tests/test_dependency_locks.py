@@ -1,10 +1,12 @@
 from email.message import Message
+from fnmatch import fnmatchcase
 from importlib import metadata
 from pathlib import Path
 import shutil
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from scripts.check_dependency_locks import validate_installed_closure, validate_lock, validate_portability
 
@@ -32,10 +34,9 @@ def test_host_only_lock_regressions_are_visible_on_either_runner(tmp_path):
     }
 
 
-def test_dependabot_supported_file_types_include_both_lock_pairs_and_constraints(tmp_path):
+def test_local_rebuild_keeps_both_inputs_and_the_runtime_constraint(tmp_path):
     backend = Path(__file__).resolve().parents[1]
-    # Dependabot's pip-compile discovery retains .in/.txt files, not arbitrary
-    # .lock constraints. Validate the complete inputs in that staged subset.
+    # A clean checkout must resolve the compiler inputs and constraints together.
     for path in backend.iterdir():
         if path.suffix in {".in", ".txt"}:
             shutil.copyfile(path, tmp_path / path.name)
@@ -43,6 +44,31 @@ def test_dependabot_supported_file_types_include_both_lock_pairs_and_constraints
         assert (tmp_path / f"{name}.in").is_file()
         assert (tmp_path / f"{name}.txt").is_file()
         assert validate_lock(tmp_path / f"{name}.in", tmp_path / f"{name}.txt") == []
+
+
+def test_update_proposals_target_all_installed_locks_and_pair_the_pdf_readers():
+    root = Path(__file__).resolve().parents[2]
+    config = yaml.safe_load((root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    pip = next(item for item in config["updates"] if item["package-ecosystem"] == "pip")
+    assert pip["directory"] == "/backend"
+
+    def scanned(path):
+        return not any(fnmatchcase(path, pattern) for pattern in pip.get("exclude-paths", []))
+
+    for name in ("requirements.in", "requirements-dev.in"):
+        assert not scanned(name), "A host-only pip-compile pass loses the Windows dependency markers"
+    for name in ("requirements.txt", "requirements-dev.txt", "etl/trreb-runner-requirements.txt"):
+        assert scanned(name)
+        lines = (root / "backend" / name).read_text(encoding="utf-8").splitlines()
+        assert not any(line.startswith(("-r ", "-c ", "--requirement ", "--constraint ")) for line in lines)
+
+    def first_group(package):
+        return next(group for group in pip["groups"].values()
+                    if any(fnmatchcase(package, pattern) for pattern in group["patterns"]))
+
+    readers = first_group("pdfplumber")
+    assert readers is first_group("pdfminer.six") is first_group("pdfminer-six")
+    assert "major" in readers.get("update-types", ["major"]), "pdfminer.six uses date-based releases"
 
 
 def test_input_minimum_cannot_silently_exceed_tested_lock(tmp_path):

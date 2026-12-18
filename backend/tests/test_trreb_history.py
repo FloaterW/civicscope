@@ -1,4 +1,5 @@
 import hashlib
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -9,6 +10,21 @@ from etl.trreb_annual import annual_rows
 from etl.trreb_rental import import_rental, rental_rows
 from etl.pilot_trreb import EXPECTED, FIELDS, GROUPS
 from etl.trreb_tables import glyph_rows, legacy_rows
+
+
+@pytest.mark.parametrize("family", ["resale", "resale_annual", "rental"])
+def test_pdf_dependency_lock_changes_invalidate_cached_extraction(monkeypatch, family):
+    from etl.trreb_parser_version import parser_version
+
+    previous = parser_version(family)
+    read = Path.read_bytes
+
+    def changed(path):
+        data = read(path)
+        return data + b"\n# new reader pins" if path.name == "trreb-runner-requirements.txt" else data
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    assert parser_version(family) != previous
 
 
 def synthetic_rows():

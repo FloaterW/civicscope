@@ -117,7 +117,11 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm ci
+        run: npm ci --strict-peer-deps
+
+      - name: Verify installed frontend dependencies
+        working-directory: frontend
+        run: npm ls --all > /dev/null
 
       - name: Typecheck frontend
         working-directory: frontend
