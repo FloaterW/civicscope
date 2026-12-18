@@ -481,22 +481,27 @@ def test_monitor_limits_outage_requests_without_clearing_freshness(
 ):
     from urllib.error import HTTPError
 
+    # The website shares the API's text prefix but has a different origin.
+    api = "https://api.example"
+    site = "https://api.example.test"
+    health_url = api + "/health"
+    archive_url = site + "/api/trreb-archive/resale/3520005?year=2025"
     calls = []
 
     def read(url):
         calls.append(url)
-        if url.startswith("https://api.example"):
+        if url == health_url:
             raise HTTPError(url, status, "private response", headers, None)
-        if "trreb-archive" in url:
+        if url == archive_url:
             return json.dumps(archive_response()).encode(), 0.1
-        return b"CivicScope", 0.1
+        if url == site:
+            return b"CivicScope", 0.1
+        pytest.fail(f"Unexpected request while the API is paused: {url}")
 
     monkeypatch.setattr(monitor, "read", read)
     monkeypatch.setattr(monitor.time, "sleep", MagicMock())
-    results = monitor.check("https://api.example", "https://frontend.example")
-    assert [url for url in calls if url.startswith("https://api.example")] == [
-        "https://api.example/health"
-    ] * expected_calls
+    results = monitor.check(api, site)
+    assert calls == [health_url] * expected_calls + [site, archive_url]
     assert monitor.time.sleep.call_count == expected_calls - 1
     assert "private" not in json.dumps(results)
     health, frontend, data, freshness, archive = results
