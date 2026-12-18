@@ -99,6 +99,23 @@ html.theme-changing *::after {
   background-color: #ffffff;
 }
 
+.civic-map {
+  container: civic-map / inline-size;
+}
+
+/* Reserve MapLibre's one or two lines of credits before the tiles load.
+   Longer credits and text zoom still use the measured height. */
+.civic-map-overlay {
+  --credit-reserve: 44px;
+  bottom: calc(12px + max(var(--credit-reserve), var(--civic-map-attribution-height, 0px)));
+}
+
+@container civic-map (max-width: 28rem) {
+  .civic-map-overlay {
+    --credit-reserve: 64px;
+  }
+}
+
 .civic-map .maplibregl-ctrl-bottom-right {
   max-width: 100%;
 }

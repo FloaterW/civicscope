@@ -776,8 +776,8 @@ export function CivicMap({
           data-testid="map-legend"
           role="group"
           aria-label={`${getMetricLabel(metric)} map legend`}
-          className={`absolute left-3 max-w-[230px] rounded-md border border-civic-line bg-civic-panel text-xs shadow-panel backdrop-blur-xs ${transitOpen ? "hidden sm:block" : ""}`}
-          style={{ bottom: "calc(var(--civic-map-attribution-height, 24px) + 12px)", maxWidth: "min(230px, calc(100% - 120px))" }}
+          className={`civic-map-overlay absolute left-3 rounded-md border border-civic-line bg-civic-panel text-xs shadow-panel backdrop-blur-xs ${transitOpen ? "hidden sm:block" : ""}`}
+          style={{ maxWidth: "min(230px, calc(100% - 120px))" }}
         >
           <button type="button" className="flex min-h-11 items-center gap-2 rounded-md px-3 font-semibold text-civic-ink focus-visible:outline-civic-teal sm:hidden"
             aria-controls="map-legend-values" aria-expanded={legendOpen}
@@ -834,8 +834,7 @@ export function CivicMap({
       )}
       {data && (
         <div
-          className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col-reverse items-end gap-1.5"
-          style={{ bottom: "calc(var(--civic-map-attribution-height, 24px) + 12px)" }}
+          className="civic-map-overlay pointer-events-none absolute right-3 top-3 z-10 flex flex-col-reverse items-end gap-1.5"
           onKeyDown={(event) => {
             if (transitOpen && event.key === "Escape") {
               event.preventDefault();

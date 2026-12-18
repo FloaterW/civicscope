@@ -38,6 +38,45 @@ test.describe("critical cross-browser journeys", () => {
     }
   });
 
+  test("a tap on Transit survives the map credits wrapping to a second line", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 690 });
+    const style = Promise.withResolvers<void>();
+    await page.route("https://tiles.openfreemap.org/styles/**", async route => {
+      await style.promise;
+      await route.fallback();
+    });
+    const map = page.getByTestId("civic-map");
+    const transit = map.getByRole("button", { name: "Transit", exact: true });
+    const legend = map.getByRole("button", { name: "Legend", exact: true });
+    const credits = map.locator(".maplibregl-ctrl-attrib");
+    const tops = async () => Promise.all([legend, transit].map(button =>
+      button.evaluate(node => node.getBoundingClientRect().top)));
+    let initial: number[];
+    try {
+      await page.goto("/?metric=population&geoid=3520005", { waitUntil: "domcontentloaded" });
+      await expect(credits).toBeAttached();
+      await page.evaluate(() => document.fonts.ready);
+      await transit.scrollIntoViewIfNeeded();
+      initial = await tops();
+      const box = (await transit.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+    } finally {
+      style.resolve();
+    }
+    try {
+      await expect(credits).toContainText("OpenStreetMap");
+      await expect.poll(() => credits.evaluate(node => node.clientHeight)).toBeGreaterThan(24);
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect.soft(await tops()).toEqual(initial);
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(transit).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("checkbox", { name: "Subway", exact: true })).toBeEnabled();
+  });
+
   test("loads the live data dashboard and changes geography level", async ({ page }) => {
     await page.goto("/");
 
