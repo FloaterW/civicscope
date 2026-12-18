@@ -174,6 +174,28 @@ test("the small-screen map keeps the legend out of the way and the methodology i
   await expect(page.getByTestId("detail-panel")).toContainText("Toronto");
 });
 
+test("tract reports also work with older map responses containing collapsed line fragments", async ({ page }, info) => {
+  let mixed = false;
+  await page.route("**/api/map-data?**", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const tract = json.features.find((f: { properties: { geoid: string } }) => f.properties.geoid === "5350017.01");
+    if (tract) {
+      mixed = true;
+      tract.geometry = { type: "GeometryCollection", geometries: [
+        tract.geometry, { type: "LineString", coordinates: [[-79.3567, 43.65475], [-79.3566, 43.6547]] }
+      ] };
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/?level=census_tract&metric=housing_completions&year=2025&geoid=5350017.01");
+  await expect(page.getByTestId("detail-panel").locator('[data-metric="housing_completions"]')).toContainText("206");
+  expect(mixed).toBe(true);
+  await page.getByRole("button", { name: "Reports", exact: true }).click();
+  await download(page, "Map PNG", "earlier-map.png", info);
+  await download(page, "Download PDF", "earlier-map.pdf", info);
+});
+
 test("a transit tract report stays local to the selected geography and works with storage unavailable", async ({ page }, info) => {
   await page.setViewportSize(mobile);
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("Storage unavailable"); } }));

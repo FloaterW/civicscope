@@ -99,7 +99,9 @@ function validateConstruction(payload, metric, year, status) {
   const sourceField = metric === 'housing_starts_total' ? 'starts_source' : 'completions_source';
   const sources = {};
   assert.equal(payload.features.length, 1338);
-  for (const { properties } of payload.features) {
+  for (const { properties, geometry } of payload.features) {
+    assert(['Polygon', 'MultiPolygon'].includes(geometry?.type) && geometry.coordinates?.length,
+      `Missing polygonal map boundary for ${properties.geoid}`);
     const cmhc = properties.cmhc_metrics;
     assert.equal(properties.value, cmhc?.[metric] ?? null);
     if (cmhc?.[metric] != null) {
@@ -140,6 +142,28 @@ function validateConstruction(payload, metric, year, status) {
     assert(sources.estimated > 0, 'Expected municipality allocation fallback');
   }
   return { metric, year, status, sources, label: payload.metadata.data_quality.label };
+}
+async function verifyReportFiles(dialog, stem, expectedTitle) {
+  const files = [];
+  for (const [button, extension] of [['Download PDF', 'pdf'], ['Map PNG', 'png']]) {
+    const event = page.waitForEvent('download', { timeout: 90000 });
+    await dialog.getByRole('button', { name: button, exact: true }).click();
+    const download = await event;
+    const target = path.join(output, `${stem}.${extension}`);
+    await download.saveAs(target);
+    const bytes = await fs.readFile(target);
+    assert(download.suggestedFilename().endsWith(`.${extension}`));
+    if (extension === 'pdf') {
+      const report = await requireProject('pdf-lib').PDFDocument.load(bytes);
+      assert.equal(report.getPageCount(), 3);
+      assert.match(report.getTitle(), expectedTitle);
+    } else {
+      assert.equal(bytes.toString('ascii', 1, 4), 'PNG');
+      assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [2400, 1520]);
+    }
+    files.push({ extension, bytes: bytes.length });
+  }
+  return files;
 }
 async function capture(name) {
   await page.evaluate(() => document.fonts.ready);
@@ -341,6 +365,17 @@ async function main() {
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2025');
     await mapReady('housing_completions', 2025, 'Official CMHC tract values');
     return compactLayout('tract-completions-2025-published-320');
+  });
+  await checkpoint('Tract reports include every regional boundary in PDF and PNG exports', async () => {
+    await selectedReady('5350400.16', '2025');
+    const trigger = page.getByRole('button', { name: 'Reports', exact: true });
+    await trigger.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('radio', { name: /Area profile.*Markham/ })).toBeChecked();
+    const files = await verifyReportFiles(dialog, 'markham-tract-completions', /Markham/);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    return files;
   });
   await checkpoint('UI municipal 2018 completions SCSS badge', async () => {
     await selectedReady('5350400.16', '2025');
@@ -623,25 +658,7 @@ async function main() {
     await trigger.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('radio', { name: /Area profile.*Toronto/ })).toBeChecked();
-    const files = [];
-    for (const [button, extension] of [['Download PDF', 'pdf'], ['Map PNG', 'png']]) {
-      const event = page.waitForEvent('download', { timeout: 90000 });
-      await dialog.getByRole('button', { name: button, exact: true }).click();
-      const download = await event;
-      const target = path.join(output, `toronto-population.${extension}`);
-      await download.saveAs(target);
-      const bytes = await fs.readFile(target);
-      assert(download.suggestedFilename().endsWith(`.${extension}`));
-      if (extension === 'pdf') {
-        const report = await requireProject('pdf-lib').PDFDocument.load(bytes);
-        assert.equal(report.getPageCount(), 3);
-        assert.match(report.getTitle(), /Toronto/);
-      } else {
-        assert.equal(bytes.toString('ascii', 1, 4), 'PNG');
-        assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [2400, 1520]);
-      }
-      files.push({ extension, bytes: bytes.length });
-    }
+    const files = await verifyReportFiles(dialog, 'toronto-population', /Toronto/);
     await page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
     await page.getByRole('button', { name: 'Saved views', exact: true }).click();

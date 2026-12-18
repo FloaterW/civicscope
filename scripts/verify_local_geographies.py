@@ -15,6 +15,9 @@ from itertools import batched
 from pathlib import Path
 from urllib.parse import urlencode
 
+from shapely.geometry import shape
+from shapely.validation import explain_validity
+
 DATA = Path(__file__).resolve().parents[1] / "backend" / "app" / "data"
 YEARS = list(range(2018, 2026))
 HISTORY = {
@@ -83,6 +86,18 @@ def verify(port):
             mapped = {f["properties"]["geoid"]: f["properties"] for f in features}
             check(len(features), count, (level, year))
             check(sorted(mapped), ids, (level, year, "map IDs"))
+            for feature in features:
+                boundary = feature["geometry"]
+                uid = feature["properties"]["geoid"]
+                if boundary["type"] not in {"Polygon", "MultiPolygon"} or not boundary.get("coordinates"):
+                    raise ValueError(f"Missing polygon for {uid} in {year}")
+                polygons = [boundary["coordinates"]] if boundary["type"] == "Polygon" else boundary["coordinates"]
+                for rings in polygons:
+                    if not rings or any(len(ring) < 4 or ring[0] != ring[-1] for ring in rings):
+                        raise ValueError(f"Unclosed or incomplete polygon for {uid} in {year}")
+                polygon = shape(boundary)
+                if not polygon.is_valid or polygon.is_empty or polygon.area <= 0:
+                    raise ValueError(f"Invalid polygon for {uid} in {year}: {explain_validity(polygon)}")
             check(sum(v["metrics"]["population"] for v in mapped.values()), population, (level, year))
             totals = defaultdict(Counter)
             for uid, row in mapped.items():

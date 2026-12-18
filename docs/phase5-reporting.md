@@ -18,7 +18,9 @@ Read both dates before sharing a file.
 
 The browser creates the files locally. A PDF normally has three pages. Long
 source notes can add a page. PNGs are 2,400 × 1,520 pixels. The dashboard
-tables and CSV provide text alternatives to the chart images.
+tables and CSV provide text alternatives to the chart images. On the regional
+map, a circle helps you find a small selected area. The dark outline inside
+the circle marks the actual boundary.
 
 ## Interpret the dates
 
@@ -67,5 +69,5 @@ existing deep links and query parameters working. No extra domain is required.
 
 Run the production archive browser suite to check real downloads across
 Chromium, Firefox and WebKit. The [release verifier](release-verification.md)
-also checks Toronto's profile and map in an isolated mobile browser. It saves
+also checks Toronto municipal and Markham tract reports in an isolated mobile browser. It saves
 the files locally and performs no server-side writes.

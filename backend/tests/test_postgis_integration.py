@@ -57,6 +57,18 @@ def test_seeded_geographies_have_valid_postgis_geometry(postgis_engine):
     assert missing_count == 0
 
 
+def test_all_postgis_export_boundaries_are_valid_after_simplification_and_rounding(postgis_engine):
+    from sqlalchemy.orm import Session
+    from app.services.postgis import load_postgis_map_geometries
+    from test_map_delivery import assert_area_shapes
+
+    with Session(postgis_engine) as session:
+        for level, count in (("municipality", 25), ("census_tract", 1338)):
+            for detail in ("display", "full"):
+                shapes = load_postgis_map_geometries(session, geography_type=level, detail=detail, year=2021)
+                assert_area_shapes(shapes, count)
+
+
 def test_full_packaged_seed_populates_application_datasets(postgis_engine):
     with postgis_engine.connect() as connection:
         geography_count = connection.execute(text("SELECT COUNT(*) FROM geographies")).scalar_one()

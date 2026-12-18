@@ -85,6 +85,21 @@ function panel(map: MapData, kind: string) {
 }
 
 type Position = [number, number];
+
+// During staggered deployments or cache revalidation a repaired boundary
+// can still include collapsed line segments alongside polygons. Draw the
+// area components, retaining each outer ring together with its holes.
+export function areaPolygons(geometry: unknown): Position[][][] {
+  if (!geometry || typeof geometry !== "object" || !("type" in geometry)) return [];
+  if (geometry.type === "GeometryCollection" && "geometries" in geometry && Array.isArray(geometry.geometries)) {
+    return geometry.geometries.flatMap(areaPolygons);
+  }
+  if (!("coordinates" in geometry) || !Array.isArray(geometry.coordinates) || !geometry.coordinates.length) return [];
+  if (geometry.type === "Polygon") return [geometry.coordinates as Position[][]];
+  if (geometry.type === "MultiPolygon") return geometry.coordinates as Position[][][];
+  return [];
+}
+
 export function mapArtwork({ map, areas }: ReportContext) {
   const pen = panel(map, "Regional map");
   const scale = buildChoroplethScale(map);
@@ -97,7 +112,8 @@ export function mapArtwork({ map, areas }: ReportContext) {
   if (!Number.isFinite(k) || k <= 0) throw new Error("Invalid map bounds");
   const selected: Path2D[] = [];
   for (const { geometry, properties } of map.features) {
-    const polys = (geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates) as Position[][][];
+    const polys = areaPolygons(geometry);
+    if (!polys.length) throw new Error("A map boundary has no polygon");
     const path = new Path2D();
     for (const rings of polys) for (const ring of rings) {
       ring.forEach(([lon, lat], i) => {
@@ -117,6 +133,31 @@ export function mapArtwork({ map, areas }: ReportContext) {
     if (ids.has(properties.geoid)) selected.push(path);
   }
   pen.lineJoin = "round";
+  // At the regional scale an urban tract can be smaller than the outline.
+  // Put the locator outside the entire bounding box, never over its fill.
+  const locators = new Path2D();
+  let hasLocators = false;
+  for (const { properties } of map.features) {
+    if (!ids.has(properties.geoid)) continue;
+    const [w, s, e, n] = properties.bbox;
+    const diagonal = Math.hypot((e - w) * k * ratio, (n - s) * k);
+    if (diagonal >= 30) continue;
+    const x = 396 + (w + e - west - east) * k * ratio / 2;
+    const y = 400 - (s + n - south - north) * k / 2;
+    const radius = Math.max(13, diagonal / 2 + 5);
+    locators.moveTo(x + radius, y);
+    locators.arc(x, y, radius, 0, 2 * Math.PI);
+    hasLocators = true;
+  }
+  if (hasLocators) {
+    pen.strokeStyle = "white";
+    pen.lineWidth = 6;
+    pen.stroke(locators);
+    pen.strokeStyle = ink;
+    pen.lineWidth = 2.5;
+    pen.stroke(locators);
+  }
+  // Keep the exact outlines visible even when nearby circles intersect.
   for (const path of selected) {
     pen.strokeStyle = "white";
     pen.lineWidth = 4.5;
@@ -151,7 +192,8 @@ export function mapArtwork({ map, areas }: ReportContext) {
       label(pen, cells[i].display + (cells[i].caution ? "*" : ""), 1156, 475 + 27*i, 16, 104, teal, 700, "right");
     });
   }
-  credits(pen, ["Boundaries · Statistics Canada, 2021 Census cartographic files. Simplified for display.", ...mapCredits(map),
+  credits(pen, ["Boundaries · Statistics Canada, 2021 Census cartographic files. Simplified for display." +
+    (hasLocators ? " Circles locate small selections." : ""), ...mapCredits(map),
     ...(cells.some(cell => cell.caution) ? ["* CMHC grade D. Use the marked survey estimates with caution."] : [])]);
   return pen.canvas;
 }

@@ -9,9 +9,15 @@ from sqlalchemy.orm import Session
 
 SUPPORTED_GEOGRAPHY_TYPES = {"municipality", "census_tract"}
 
+# ST_MakeValid can preserve zero-area line fragments in a collection. Those
+# are not part of the Census area. Reduce precision topologically before
+# encoding because simply rounding the output can introduce self-intersections.
+_POLYGONS = "ST_CollectionExtract(g.geom, 3)"
+_SIMPLIFIED = f"ST_SimplifyPreserveTopology({_POLYGONS}, :tolerance)"
+_DISPLAY = f"ST_ReducePrecision({_SIMPLIFIED}, 0.00001)"
 _GEOMETRY_EXPRS = {
-    "display": "ST_AsGeoJSON(ST_SimplifyPreserveTopology(g.geom, :tolerance), 5)",
-    "full": "ST_AsGeoJSON(g.geom, 8)",
+    "display": f"ST_AsGeoJSON(ST_ForcePolygonCCW({_DISPLAY}), 5)",
+    "full": f"ST_AsGeoJSON(ST_ForcePolygonCCW({_POLYGONS}), 15)",
 }
 
 
@@ -92,11 +98,16 @@ def load_postgis_map_geometries(
         },
     ).mappings()
 
-    return {
-        str(row["geoid"]): json.loads(str(row["geometry"]))
-        for row in rows
-        if row["geometry"] is not None
-    }
+    geometries = {}
+    for row in rows:
+        if row["geometry"] is None:
+            continue
+        geometry = json.loads(str(row["geometry"]))
+        # A polygon smaller than the display grid can collapse. Leaving
+        # that ID absent lets the map route fall back to its original area.
+        if geometry.get("coordinates") and geometry["type"] in {"Polygon", "MultiPolygon"}:
+            geometries[str(row["geoid"])] = geometry
+    return geometries
 
 
 def display_tolerance(geography_type: str | None) -> float:

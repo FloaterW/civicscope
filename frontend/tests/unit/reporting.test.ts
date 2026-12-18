@@ -5,6 +5,7 @@ import { publicOrigin } from "@/lib/site";
 import { buildTooltipHtml } from "@/lib/tooltip";
 import { buildGeographyExportRows } from "@/lib/csv-export";
 import { buildTrendSeries } from "@/lib/trends";
+import { areaPolygons } from "@/lib/report-graphics";
 import type { CompareResponse, MapData } from "@/types";
 
 const compare = { year: 2021, items: [{
@@ -39,6 +40,22 @@ it("uses the active map year and preserves the difference between missing, publi
   expect(coherentComparison(map, { ...compare, items: [stale] })[0].cmhc_metrics?.average_rent_2br).toBe(2100);
   expect(coherentComparison(map, { ...compare, items: [{ ...area, cmhc_metrics: { ...area.cmhc_metrics!, year: 2023 } }] })).toEqual([]);
   expect(coherentComparison(map, { ...compare, items: [{ ...area, geoid: "5350017.02" }] })).toEqual([]);
+});
+
+it("exports valid parts of earlier PostGIS collections without filling holes or drawing stray lines", () => {
+  const shell = [[0, 0], [5, 0], [5, 5], [0, 5], [0, 0]];
+  const hole = [[1, 1], [1, 2], [2, 2], [1, 1]];
+  const island = [[6, 6], [8, 6], [7, 8], [6, 6]];
+  const prior = { type: "GeometryCollection", geometries: [
+    { type: "LineString", coordinates: [[5, 0], [6, 6]] },
+    { type: "Polygon", coordinates: [shell, hole] },
+    { type: "GeometryCollection", geometries: [
+      { type: "Point", coordinates: [5, 0] },
+      { type: "MultiPolygon", coordinates: [[island]] }
+    ] }
+  ] };
+  expect(areaPolygons(prior)).toEqual([[shell, hole], [island]]);
+  expect(areaPolygons({ type: "MultiPolygon", coordinates: [] })).toEqual([]);
 });
 
 it("keeps a survey caution on the exact observation, including a published zero", async () => {

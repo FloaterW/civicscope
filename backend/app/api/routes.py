@@ -25,6 +25,7 @@ from app.services.cmhc_rentals import (
 )
 from app.services.cmhc_reliability import caution_fields
 from app.services.geojson import compact_geometry
+from app.services.map_boundaries import map_boundary
 from app.services.metric_calculations import (
     CMHC_METRICS,
     TRANSIT_METRICS,
@@ -202,7 +203,7 @@ def serialize_geography(
         "geometry_source": geography.geometry_source,
     }
     if include_geometry:
-        payload["geometry"] = geography.geometry
+        payload["geometry"] = map_boundary(geography.geometry, "full", geography.type)
     if metric is not None:
         payload["metrics"] = serialize_metric(metric)
     return payload
@@ -636,7 +637,7 @@ def get_map_data(
     geography_type: str | None = Query(default=DEFAULT_GEOGRAPHY_TYPE, alias="type"),
     detail: Literal["full", "display"] = Query(
         default="full",
-        description="Use display for map-ready simplified geometry; full returns stored geometry.",
+        description="Use display for simplified map boundaries or full for the repaired polygon at full resolution.",
     ),
     year: int | None = Query(default=None, ge=1900, le=2100),
     db: Session = Depends(get_db),
@@ -652,15 +653,8 @@ def get_map_data(
     # non-2021 year previously emptied the map). The `year` param applies only to
     # CMHC data, resolved separately via resolve_cmhc_year below.
     metric_year = resolve_year(db, None)
-    postgis_geometries = (
-        load_postgis_map_geometries(
-            db,
-            year=metric_year,
-            detail=detail,
-            geography_type=normalized_type,
-        )
-        if detail == "display"
-        else {}
+    postgis_geometries = load_postgis_map_geometries(
+        db, year=metric_year, detail=detail, geography_type=normalized_type,
     )
     records = joined_records(
         db,
@@ -769,7 +763,7 @@ def get_map_data(
         props["cmhc_year"] = cmhc_year
         geometry = postgis_geometries.get(geography.geoid)
         if geometry is None:
-            geometry = map_geometry(geography.geometry, detail, normalized_type)
+            geometry = map_boundary(geography.geometry, detail, normalized_type)
 
         features.append(
             {
@@ -824,20 +818,6 @@ def get_map_data(
         "features": features,
     }
     return _geojson_response(request, JSONResponse(payload).body)
-
-
-@lru_cache(maxsize=1600)
-def _display_geometry(source: str, tolerance: float) -> dict[str, Any]:
-    # Only used when PostGIS cannot simplify the shape. Content keys avoid
-    # stale boundaries across seed changes or multiple database connections.
-    return compact_geometry(json.loads(source), tolerance=tolerance, precision=5)
-
-
-def map_geometry(geometry: dict[str, Any], detail: str, geography_type: str | None) -> dict[str, Any]:
-    if detail == "display":
-        tolerance = 0.00035 if geography_type == "census_tract" else 0.00008
-        return _display_geometry(json.dumps(geometry, separators=(",", ":")), tolerance)
-    return geometry
 
 
 def is_transit_metric(metric_key: str) -> bool:
