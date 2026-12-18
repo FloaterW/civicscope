@@ -34,6 +34,31 @@ test.describe("critical cross-browser journeys", () => {
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
 
+  test("the selected label follows the observation independently of the map coverage", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/?level=census_tract&metric=vacancy_rate&geoid=5350400.16&year=2025");
+    const panel = page.getByTestId("detail-panel");
+    const selection = panel.getByTestId("data-quality-badge");
+    const layer = page.getByTestId("map-panel").getByTestId("data-quality-badge");
+    const picker = page.getByLabel("Map metric", { exact: true });
+    await expect(panel.locator('[data-metric="vacancy_rate"]')).toContainText("Not published");
+    await expect(selection).toHaveText("Vacancy rate · Unavailable");
+    await expect(layer).toHaveText("CMHC survey-zone values");
+    await picker.selectOption("average_rent_total");
+    await expect(selection).toHaveText("Average rent · CMHC survey zone");
+    await page.getByLabel("CMHC data year", { exact: true }).selectOption("2022");
+    await expect(selection).toHaveText("Average rent · Parent municipality");
+    await picker.selectOption("housing_starts_total");
+    await expect(layer).toHaveText("CMHC tract values (official + estimated)");
+    await expect(selection).toHaveText("Housing starts · CMHC tract count");
+    await expect(selection.locator("svg")).toHaveClass(/lucide-badge-check/);
+    const starts = panel.locator('[data-metric="housing_starts_total"]');
+    await expect(starts.locator(".tabular-nums")).toHaveText("0");
+    await expect(starts.getByTestId("official-flag")).toHaveText("CMHC tract data");
+    await expect(panel).not.toContainText("Parent-tract estimates");
+    expect(await selection.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(320);
+  });
+
   test("the whole dropdown is clickable and a wrapped warning keeps rental figures aligned", async ({ page }) => {
     await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
     const rental = page.locator('[data-topic="rental"]');

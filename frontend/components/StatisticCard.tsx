@@ -7,7 +7,7 @@ export function StatisticCard({ label, value, metricKey, selected = false, sourc
   value: ReactNode;
   metricKey?: string;
   selected?: boolean;
-  sourceLabel?: string;
+  sourceLabel?: ReactNode;
   definition?: boolean;
   className?: string;
 }) {

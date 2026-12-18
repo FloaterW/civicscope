@@ -1224,10 +1224,15 @@ test.describe("CivicScope dashboard regressions", () => {
         ? "Official CMHC tract values"
         : "CMHC tract values (official + estimated)";
       await expect(badge).toHaveText(label);
-      await expect(panel.getByTestId("data-quality-badge")).toHaveText(label);
-      await expect(starts.locator(".tabular-nums")).toHaveText(
-        new RegExp(`^${state.value}\\s*${state.official ? "CMHC tract data" : "est\\. \\(CMHC parent tract\\)"}$`)
-      );
+      await expect(panel.getByTestId("data-quality-badge")).toHaveText(state.official
+        ? "Housing starts · CMHC tract count"
+        : "Housing starts · Estimated from parent tract");
+      await expect(starts.locator(".tabular-nums")).toHaveText(state.value);
+      const note = starts.getByTestId(state.official ? "official-flag" : "parent-est-flag");
+      await expect(note).toHaveText(state.official ? "CMHC tract data" : "Parent tract estimate");
+      const amount = await starts.locator(".tabular-nums").boundingBox();
+      const source = await note.boundingBox();
+      expect(source!.y).toBeGreaterThanOrEqual(amount!.y + amount!.height - 1);
       await expect(starts.getByTestId("official-flag")).toHaveCount(state.official ? 1 : 0);
       await expect(starts.getByTestId("cmhc-estimated-flag")).toHaveCount(0);
       await expect(starts.getByTestId("parent-est-flag")).toHaveCount(state.official ? 0 : 1);
@@ -1246,17 +1251,18 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(completions.getByTestId("parent-est-flag")).toBeVisible();
     for (const [period, value] of [["2023", "0"], ["2024", "770"], ["2025", "206"]]) {
       await year.selectOption(period);
-      await expect(completions.locator(".tabular-nums")).toHaveText(new RegExp(`^${value}\\s*CMHC tract data$`));
+      await expect(completions.locator(".tabular-nums")).toHaveText(value);
+      await expect(completions.getByTestId("official-flag")).toHaveText("CMHC tract data");
       await expect(completions.getByTestId("official-flag")).toBeVisible();
       await expect(completions.getByTestId("parent-est-flag")).toHaveCount(0);
-      await expect(panel.getByTestId("data-quality-badge")).toHaveText("Official CMHC tract values");
+      await expect(panel.getByTestId("data-quality-badge")).toHaveText("Housing completions · CMHC tract count");
     }
     await year.selectOption("2022");
     await expect(completions.getByTestId("parent-est-flag")).toBeVisible();
     await expect(completions.getByTestId("official-flag")).toHaveCount(0);
   });
 
-  test("a parent-tract-allocated tract is flagged 'est. (CMHC parent tract)'", async ({ page }) => {
+  test("a split tract identifies the parent estimate and explains the boundary change", async ({ page }) => {
     await blockExternalMapAssets(page);
     await page.goto("/");
     await page.getByRole("button", { name: "Census tracts" }).click();
@@ -1272,7 +1278,8 @@ test.describe("CivicScope dashboard regressions", () => {
 
     const panel = page.getByTestId("detail-panel");
     await expect(panel.getByTestId("parent-est-flag").first()).toBeVisible();
-    await expect(panel).toContainText("CMHC parent tract");
+    await expect(panel.getByTestId("parent-est-flag").first()).toHaveText("Parent tract estimate");
+    await expect(panel).toContainText("Parent-tract estimates split a published count");
   });
 
   test("tract rental counts switch between published, estimated and missing without carrying over", async ({ page }) => {

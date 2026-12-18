@@ -174,7 +174,7 @@ async function capture(name) {
   await fs.writeFile(path.join(output, `${name}.yml`), await page.locator('body').ariaSnapshot());
   results.screenshots.push(`${name}-viewport.png`, `${name}-map.png`);
 }
-async function mapReady(metric, year, label, geography = 'census_tract') {
+async function mapReady(metric, year, label, selectedLabel, geography = 'census_tract') {
   const map = page.getByTestId('civic-map');
   await expect(map).toHaveAttribute('data-metric', metric, { timeout: 90000 });
   await expect(map).toHaveAttribute('data-geography-type', geography);
@@ -183,7 +183,7 @@ async function mapReady(metric, year, label, geography = 'census_tract') {
   await expect(page.getByLabel('CMHC data year', { exact: true })).toHaveValue(String(year));
   await expect(page.getByTestId('map-panel')).toContainText(`CMHC ${year}`, { timeout: 90000 });
   await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge')).toHaveText(label, { timeout: 90000 });
-  await expect(page.getByTestId('detail-panel').getByTestId('data-quality-badge')).toHaveText(label);
+  await expect(page.getByTestId('detail-panel').getByTestId('data-quality-badge')).toHaveText(selectedLabel);
   await page.evaluate(() => document.fonts.ready);
 }
 async function compactLayout(name) {
@@ -347,14 +347,14 @@ async function main() {
   const mixed = 'CMHC tract values (official + estimated)';
   await checkpoint('UI tract starts 2025 published', async () => {
     await page.goto(`${base.origin}/?level=census_tract&metric=housing_starts_total&year=2025&geoid=5350400.16`, { waitUntil: 'domcontentloaded' });
-    await mapReady('housing_starts_total', 2025, 'Official CMHC tract values');
+    await mapReady('housing_starts_total', 2025, 'Official CMHC tract values', 'Housing starts · CMHC tract count');
     await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-badge-check/);
     await capture('tract-starts-2025-published');
   });
   await checkpoint('UI tract starts 2022 mixed and 320px layout', async () => {
     markDataSuperseded('data-year:2022');
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2022');
-    await mapReady('housing_starts_total', 2022, mixed);
+    await mapReady('housing_starts_total', 2022, mixed, 'Housing starts · CMHC tract count');
     await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-triangle-alert/);
     return compactLayout('tract-starts-2022-mixed-320');
   });
@@ -363,7 +363,7 @@ async function main() {
     await page.getByLabel('Map metric', { exact: true }).selectOption('housing_completions');
     markDataSuperseded('data-year:2025');
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2025');
-    await mapReady('housing_completions', 2025, 'Official CMHC tract values');
+    await mapReady('housing_completions', 2025, 'Official CMHC tract values', 'Housing completions · CMHC tract count');
     return compactLayout('tract-completions-2025-published-320');
   });
   await checkpoint('Tract reports include every regional boundary in PDF and PNG exports', async () => {
@@ -382,7 +382,7 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 });
     markSuperseded('navigation:municipality-completions-2018');
     await page.goto(`${base.origin}/?level=municipality&metric=housing_completions&year=2018&geoid=3520005`, { waitUntil: 'domcontentloaded' });
-    await mapReady('housing_completions', 2018, 'CMHC Starts & Completions Survey', 'municipality');
+    await mapReady('housing_completions', 2018, 'CMHC Starts & Completions Survey', 'Housing completions · CMHC municipal count', 'municipality');
     await capture('municipality-completions-2018-scss');
   });
   await checkpoint('UI real transit availability and Select/Clear all', async () => {
@@ -427,7 +427,7 @@ async function main() {
     await expect(page.getByTestId('map-canvas-host')).toHaveAttribute('data-map-theme', 'dark');
     markDataSuperseded('data-year:2025');
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2025');
-    await mapReady('housing_completions', 2025, 'CMHC Starts & Completions Survey', 'municipality');
+    await mapReady('housing_completions', 2025, 'CMHC Starts & Completions Survey', 'Housing completions · CMHC municipal count', 'municipality');
     const after = await page.locator('#transit-layer-panel input[type="checkbox"]').evaluateAll(inputs => inputs.map(input => ({ label: input.parentElement.textContent.trim(), checked: input.checked, disabled: input.disabled })));
     assert.deepEqual(after, results.transitPreferenceBefore);
     const layout = await compactLayout('municipality-scss-transit-dark-320');
@@ -706,14 +706,14 @@ async function main() {
       await page.goto(`${base.origin}/?data=copy&level=municipality&metric=vacancy_rate&year=2025&geoid=3524001`, { waitUntil: 'domcontentloaded' });
       const notice = page.getByTestId('data-copy');
       await expect(notice).toContainText('Live update checks are off');
-      await mapReady('vacancy_rate', 2025, 'CMHC Rental Market Survey', 'municipality');
+      await mapReady('vacancy_rate', 2025, 'CMHC Rental Market Survey', 'Vacancy rate · CMHC grade D', 'municipality');
       const vacancy = page.getByTestId('detail-panel').locator('[data-metric="vacancy_rate"]');
       await expect(vacancy).toContainText('3.3%');
       await expect(vacancy).toContainText('CMHC grade D');
       markSuperseded('navigation:published-tracts');
       await page.goto(`${base.origin}/?data=copy&level=census_tract&metric=housing_starts_total&year=2025&geoid=5350400.16`, { waitUntil: 'domcontentloaded' });
       await expect(notice).toContainText('Live update checks are off');
-      await mapReady('housing_starts_total', 2025, 'Official CMHC tract values');
+      await mapReady('housing_starts_total', 2025, 'Official CMHC tract values', 'Housing starts · CMHC tract count');
       await page.getByRole('button', { name: 'Transit', exact: true }).click();
       await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-status', 'loaded');
       await expect(page.getByRole('checkbox', { name: 'Subway', exact: true })).toBeEnabled();

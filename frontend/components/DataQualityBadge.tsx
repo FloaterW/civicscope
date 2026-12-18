@@ -2,12 +2,13 @@
 
 import { BadgeCheck, Calculator, CircleMinus, MapPinned, TriangleAlert } from "lucide-react";
 
-import type { GeographyLevel, MapMetricStatus } from "@/types";
+import type { BadgeStatus } from "@/lib/selection-quality";
+import type { GeographyLevel } from "@/types";
 
 type Props = {
   geographyLevel: GeographyLevel;
   dataQualityLabel?: string;
-  metricStatus?: MapMetricStatus;
+  metricStatus?: BadgeStatus;
 };
 
 const qualityCopy: Record<
@@ -34,6 +35,7 @@ const unavailableTone = "border-civic-line bg-civic-subtle text-civic-muted";
 export function DataQualityBadge({ geographyLevel, dataQualityLabel, metricStatus }: Props) {
   const quality = qualityCopy[geographyLevel];
   const label = dataQualityLabel ?? (metricStatus === "unavailable" ? "Data unavailable" : quality.label);
+  const warning = metricStatus === "estimated" || metricStatus === "mixed" || metricStatus === "caution";
   const Icon =
     metricStatus === "unavailable"
       ? CircleMinus
@@ -41,19 +43,19 @@ export function DataQualityBadge({ geographyLevel, dataQualityLabel, metricStatu
       ? MapPinned
       : metricStatus === "derived"
         ? Calculator
-      : metricStatus === "estimated" || metricStatus === "mixed"
+      : warning
         ? TriangleAlert
         : quality.icon;
   const tone =
     metricStatus === "unavailable" ? unavailableTone :
     metricStatus === "zone" ? zoneTone :
     metricStatus === "derived" ? derivedTone :
-    metricStatus === "estimated" || metricStatus === "mixed" ? estimatedTone : quality.tone;
+    warning ? estimatedTone : quality.tone;
 
   return (
     <div
       data-testid="data-quality-badge"
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${tone}`}
+      className={`inline-flex max-w-full items-center text-balance gap-1.5 rounded-md border px-2 py-1 text-xs font-medium ${tone}`}
     >
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {label}

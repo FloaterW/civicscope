@@ -1204,8 +1204,6 @@ export function CivicDashboard() {
             cmhcError={Boolean(mapError)}
             onRetryCmhc={retryRequests}
             cmhcYear={selectedCmhcYear ?? (isCmhc ? displayYear : undefined)}
-            dataQualityLabel={visibleMapData?.metadata.data_quality?.label}
-            metricStatus={mapError && isCmhc ? "unavailable" : visibleMapData?.metadata.data_quality?.metric_status}
             transitSnapshot={visibleMapData?.metadata.transit_snapshot}
             onClear={() => {
               setSelected(null);
