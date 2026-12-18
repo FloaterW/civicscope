@@ -25,7 +25,8 @@ the circle marks the actual boundary.
 ## If the data service is unavailable
 
 After ten seconds or a failed map, summary or comparison request, the dashboard
-offers **Open data copy**. Check the date on the button. The copy includes
+offers **Open data copy**. When a map or comparison is still loading, look
+inside that panel for the button. Check its date. The copy includes
 both geography levels, CMHC history and the optional transit layer. TRREB
 still comes from its separate website archive. The site and street tiles
 require a connection.

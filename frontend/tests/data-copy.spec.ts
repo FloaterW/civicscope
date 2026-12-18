@@ -123,6 +123,35 @@ test("a slow service offers a choice and can recover without downloading the cop
   expect(files).toEqual([]);
 });
 
+test("a slow comparison offers a copy in the chart space without moving a shared trend", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 690 });
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/compare?**", async route => {
+    await pending.promise;
+    await route.continue();
+  });
+  const comparison = page.getByTestId("comparison-panel");
+  const trend = page.getByTestId("historical-trends");
+  const trendTop = () => trend.evaluate(node => Math.round(node.getBoundingClientRect().top + scrollY));
+  try {
+    await page.goto("/?level=municipality&metric=population&geoid=3520005&compare=3520005,3524001&trend=average_rent_total&trend_period=2024#trends");
+    await expect(comparison.getByTestId("data-service-status")).toContainText("Still loading the comparison");
+    await expect(trend.getByText("Loading historical trends…")).toBeInViewport();
+    const before = await trendTop();
+    await expect(comparison.getByRole("button", { name: "Open data copy" })).toBeVisible({ timeout: 20_000 });
+    await expect(openCopy(page)).toHaveCount(1);
+    expect(await trendTop()).toBe(before);
+    await expect(trend.getByText("Loading historical trends…")).toBeInViewport();
+    await openCopy(page).click();
+    await expect(page).toHaveURL(/data=copy/);
+  } finally {
+    pending.resolve();
+  }
+  await expect(trend.locator("tbody tr")).toHaveCount(2);
+  await expect(trend.getByLabel("Trend period", { exact: true })).toHaveValue("2024");
+  await expect(reconnect(page)).toBeVisible();
+});
+
 test("a shared tract copy supports all tracts, annual history and lazy transit", async ({ page }) => {
   const attempts: string[] = [];
   await page.route(core, route => {

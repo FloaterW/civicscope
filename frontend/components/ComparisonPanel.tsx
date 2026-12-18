@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, Link as LinkIcon, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -29,6 +29,7 @@ type Props = {
   metric: MetricKey;
   geographyLevel: GeographyLevel;
   loading: boolean;
+  loadingNotice?: ReactNode;
   displayYear?: number;
   isUserSelection?: boolean;
   transitSnapshot?: TransitSnapshot;
@@ -51,7 +52,7 @@ function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [nu
   return [Math.min(0, minimum), minimum === 0 && maximum === 0 ? 1 : Math.max(0, maximum)];
 }
 
-export function ComparisonPanel({ comparison, metric, geographyLevel, loading, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
+export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
   // Let Recharts manage pointer and keyboard activation. Only override it when
   // dismissing a tooltip; Recharts 3 no longer sends keyboard input to onMouseMove.
   const [chartTooltipDismissed, setChartTooltipDismissed] = useState(false);
@@ -277,12 +278,16 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
         >
           {loading && !hasChartData ? (
             <div className="flex h-full flex-col items-center justify-center gap-2">
-              <div className="skeleton h-4 w-48" />
-              <div className="flex w-full items-end justify-center gap-3 pt-4">
-                {[0.6, 0.85, 0.45, 0.7, 0.55].map((h, i) => (
-                  <div key={i} className="skeleton w-10" style={{ height: `${h * 140}px` }} />
-                ))}
-              </div>
+              {loadingNotice ?? (
+                <>
+                  <div className="skeleton h-4 w-48" />
+                  <div className="flex w-full items-end justify-center gap-3 pt-4">
+                    {[0.6, 0.85, 0.45, 0.7, 0.55].map((h, i) => (
+                      <div key={i} className="skeleton w-10" style={{ height: `${h * 140}px` }} />
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           ) : !hasChartData ? (
             <div className="grid h-full place-items-center text-sm text-civic-muted">

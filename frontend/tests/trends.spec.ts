@@ -44,6 +44,13 @@ for (const [action, title] of [
         await page.keyboard.press("Home");
       }
       if (action !== "stay") await expect(shortcut).toBeInViewport({ ratio: 0.9 });
+      if (action !== "wheel") {
+        // The slow-request notice must stay in the pending panel. A new
+        // banner above the dashboard can interrupt native WebKit scrolling.
+        const pending = page.getByTestId(action === "home" ? "map-panel" : "comparison-panel");
+        await expect(pending.getByTestId("data-service-status")).toBeVisible();
+        await expect(action === "home" ? shortcut : panel.getByText("Loading historical trends…")).toBeInViewport();
+      }
     } finally {
       resume();
     }

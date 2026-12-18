@@ -162,6 +162,28 @@ function alignTrendAnchor(target: HTMLElement) {
   return stop;
 }
 
+function DataModeButton({ copy }: { copy: boolean }) {
+  return (
+    <button
+      type="button"
+      className={copy ? secondaryAction : primaryAction}
+      onClick={() => {
+        // A reload keeps live and copied data in separate map caches.
+        window.location.replace(dataCopyUrl(window.location.href, !copy));
+      }}
+    >
+      {copy ? "Reconnect to data service" : (
+        <span>
+          Open data copy{" "}
+          <span className="max-[400px]:block max-[400px]:text-xs max-[400px]:font-medium">
+            <span aria-hidden="true" className="max-[400px]:hidden">· </span>{dataCopyDate}
+          </span>
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function CivicDashboard() {
   const [dialog, setDialog] = useState<"views" | "reports" | null>(null);
   const [metric, setMetric] = useState<MetricKey>(DEFAULT_DASHBOARD_METRIC);
@@ -832,6 +854,18 @@ export function CivicDashboard() {
     }
   }
 
+  // A late banner above a shared chart can interrupt an in-progress scroll.
+  // Keep a pending map or comparison in its existing, fixed-height slot.
+  const waitingNotice = slowConnection && !summaryLoading ? (
+    <div className="grid justify-items-center gap-3 text-center text-sm text-civic-ink" data-testid={offerCopy ? "data-copy" : undefined}>
+      <p role="status" data-testid="data-service-status">
+        Still loading the {mapLoading ? "map" : "comparison"}…
+        <span className="mt-1 block text-xs text-civic-muted">Results will appear automatically.</span>
+      </p>
+      {offerCopy && <DataModeButton copy={false} />}
+    </div>
+  ) : null;
+
   return (
     <main
       data-testid="dashboard-root"
@@ -1053,7 +1087,7 @@ export function CivicDashboard() {
         {contextAnnouncement}
       </div>
 
-      {(copy || error || offerCopy || (slowConnection && !summaryLoading)) && (
+      {(copy || error || (offerCopy && summaryLoading)) && (
         <div className="mx-auto mt-4 max-w-[1600px] px-4 lg:px-6" data-testid={copy || offerCopy ? "data-copy" : undefined}>
           <div
             data-testid={error ? "api-error" : copy ? undefined : "data-service-status"}
@@ -1079,25 +1113,7 @@ export function CivicDashboard() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {error && <button type="button" onClick={retryRequests} className={secondaryAction}>Retry</button>}
-              {(copy || offerCopy) && (
-                <button
-                  type="button"
-                  className={copy ? secondaryAction : primaryAction}
-                  onClick={() => {
-                    // A reload keeps live and copied data in separate map caches.
-                    window.location.replace(dataCopyUrl(window.location.href, !copy));
-                  }}
-                >
-                  {copy ? "Reconnect to data service" : (
-                    <span>
-                      Open data copy{" "}
-                      <span className="max-[400px]:block max-[400px]:text-xs max-[400px]:font-medium">
-                        <span aria-hidden="true" className="max-[400px]:hidden">· </span>{dataCopyDate}
-                      </span>
-                    </span>
-                  )}
-                </button>
-              )}
+              {(copy || offerCopy) && <DataModeButton copy={copy} />}
             </div>
           </div>
         </div>
@@ -1160,7 +1176,7 @@ export function CivicDashboard() {
               </div>
             </div>
           </div>
-          <div className="min-h-[360px] flex-1 xl:min-h-0">
+          <div className="relative min-h-[360px] flex-1 xl:min-h-0">
             <CivicMap
               key={geographyLevel}
               data={visibleMapData}
@@ -1172,6 +1188,9 @@ export function CivicDashboard() {
               error={mapError}
               onRetry={retryRequests}
             />
+            {mapLoading && waitingNotice && (
+              <div className="absolute inset-0 z-10 grid place-items-center bg-civic-panel p-3">{waitingNotice}</div>
+            )}
           </div>
         </section>
 
@@ -1232,6 +1251,7 @@ export function CivicDashboard() {
             metric={metric}
             geographyLevel={geographyLevel}
             loading={comparisonLoading && !comparison}
+            loadingNotice={mapLoading ? null : waitingNotice}
             displayYear={isCmhc ? displayYear : undefined}
             isUserSelection={pinnedCompareIds.length > 0}
             hasInspectedSelection={Boolean(selectedGeoid)}
