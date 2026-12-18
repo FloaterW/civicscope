@@ -10,6 +10,8 @@ from pathlib import Path
 from alembic import op
 from sqlalchemy import text
 
+from app.db import revision_rows
+
 revision = "0016_transit_up_express"
 down_revision = "0015_cmhc_rental_zones"
 branch_labels = None
@@ -23,7 +25,7 @@ BOUNDARY = (
 )
 
 
-def apply_snapshot(connection, *, reverse=False):
+def apply_snapshot(connection, *, reverse=False, journal=None):
     content = SNAPSHOT.read_bytes().replace(b"\r\n", b"\n")
     if hashlib.sha256(content).hexdigest() != SHA256:
         raise ValueError("Transit migration data does not match the audited change set")
@@ -36,7 +38,7 @@ def apply_snapshot(connection, *, reverse=False):
         }
         for row in csv.DictReader(content.decode("ascii").splitlines())
     ]
-    connection.execute(text("""
+    statement = text("""
         UPDATE metrics
            SET transit_route_count = :new_count, transit_score = :new_score
          WHERE geoid = :geoid AND year = 2021
@@ -45,12 +47,13 @@ def apply_snapshot(connection, *, reverse=False):
                SELECT 1 FROM geographies g WHERE g.geoid = metrics.geoid
                  AND g.type = 'census_tract' AND g.geometry_source = :boundary
            )
-    """), changes)
+    """)
+    revision_rows.update_rows(connection, statement, changes, revision=journal, reverse=reverse)
 
 
 def upgrade():
-    apply_snapshot(op.get_bind())
+    apply_snapshot(op.get_bind(), journal=revision)
 
 
 def downgrade():
-    apply_snapshot(op.get_bind(), reverse=True)
+    apply_snapshot(op.get_bind(), journal=revision, reverse=True)

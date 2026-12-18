@@ -52,3 +52,19 @@ def test_postgres_tract_migration():
             check_tract_migration(connection)
     finally:
         engine.dispose()
+
+
+@pytest.mark.skipif(not os.getenv("POSTGIS_TEST_DATABASE_URL"), reason="Dedicated PostGIS test database required")
+def test_postgres_mixed_upgrade_and_rollback(monkeypatch):
+    from test_revision_rows import check_mixed_upgrade
+
+    engine = create_engine(os.environ["POSTGIS_TEST_DATABASE_URL"])
+    try:
+        # The schema creation and all test rows roll back on connection close.
+        with engine.connect() as connection:
+            schema = "revision_check_" + uuid.uuid4().hex
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+            check_mixed_upgrade(connection, monkeypatch)
+    finally:
+        engine.dispose()

@@ -11,6 +11,8 @@ from pathlib import Path
 from alembic import op
 from sqlalchemy import text
 
+from app.db import revision_rows
+
 revision = "0015_cmhc_rental_zones"
 down_revision = "0014_cmhc_tract_codes"
 branch_labels = None
@@ -46,7 +48,7 @@ def _value(field, raw):
     return float(raw) if field == "vacancy_rate" else int(raw)
 
 
-def apply_snapshot(connection, *, reverse=False):
+def apply_snapshot(connection, *, reverse=False, journal=None):
     content = SNAPSHOT.read_bytes().replace(b"\r\n", b"\n")
     if hashlib.sha256(content).hexdigest() != SHA256:
         raise ValueError("CMHC municipal migration data differs from the audited snapshot")
@@ -59,12 +61,16 @@ def apply_snapshot(connection, *, reverse=False):
             old, new = _value(field, row[f"old_{field}"]), _value(field, row[f"new_{field}"])
             values[f"old_{field}"], values[f"new_{field}"] = (new, old) if reverse else (old, new)
         params.append(values)
-    connection.execute(UPDATE, params)
+    revision_rows.update_rows(connection, UPDATE, params, revision=journal, reverse=reverse)
 
 
 def upgrade():
-    apply_snapshot(op.get_bind())
+    connection = op.get_bind()
+    revision_rows.rows.create(connection)
+    apply_snapshot(connection, journal=revision)
 
 
 def downgrade():
-    apply_snapshot(op.get_bind(), reverse=True)
+    connection = op.get_bind()
+    apply_snapshot(connection, journal=revision, reverse=True)
+    revision_rows.rows.drop(connection)

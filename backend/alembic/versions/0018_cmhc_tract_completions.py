@@ -12,6 +12,8 @@ from pathlib import Path
 from alembic import op
 from sqlalchemy import text
 
+from app.db import revision_rows
+
 revision = "0018_cmhc_tract_completions"
 down_revision = "0017_add_coastal_tracts"
 branch_labels = None
@@ -73,11 +75,11 @@ def _shoreline(connection, row, reverse):
         """), marker)
 
 
-def apply_snapshot(connection, *, reverse=False):
+def apply_snapshot(connection, *, reverse=False, journal=None):
     raw = SNAPSHOT.read_bytes().replace(b"\r\n", b"\n")
     if hashlib.sha256(raw).hexdigest() != SHA256:
         raise ValueError("CMHC tract migration differs from the reviewed completion records")
-    if not connection.execute(text("SELECT 1 FROM cmhc_tract_metrics LIMIT 1")).first():
+    if not reverse and not connection.execute(text("SELECT 1 FROM cmhc_tract_metrics LIMIT 1")).first():
         return
     updates, coastal = [], []
     for row in csv.DictReader(raw.decode("ascii").splitlines()):
@@ -92,14 +94,14 @@ def apply_snapshot(connection, *, reverse=False):
             "new_source": None if reverse else "official",
         }
         (coastal if added else updates).append(params)
-    connection.execute(UPDATE, updates)
+    revision_rows.update_rows(connection, UPDATE, updates, revision=journal, reverse=reverse)
     for row in coastal:
         _shoreline(connection, row, reverse)
 
 
 def upgrade():
-    apply_snapshot(op.get_bind())
+    apply_snapshot(op.get_bind(), journal=revision)
 
 
 def downgrade():
-    apply_snapshot(op.get_bind(), reverse=True)
+    apply_snapshot(op.get_bind(), journal=revision, reverse=True)
