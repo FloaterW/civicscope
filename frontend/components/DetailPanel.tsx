@@ -150,7 +150,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
           <h2 className="text-sm font-medium text-civic-ink">
             <button type="button" onClick={onFindArea} className="rounded-xs py-1 font-semibold text-civic-teal underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
               {emptyCopy[geographyLevel]}
-            </button>{" "}or select one on the map.
+            </button>{!cmhcError && " or select one on the map."}
           </h2>
           <p className="mt-1 text-xs leading-5 text-civic-muted">{description}</p>
         </div>

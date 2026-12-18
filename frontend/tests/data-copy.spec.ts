@@ -13,6 +13,32 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
+test("a narrow landing page keeps both recovery actions in view and supports a second reconnect", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.route(core, route => route.fulfill({ status: 503, body: "" }));
+  await page.goto("/");
+  const retry = page.getByTestId("api-error").getByRole("button", { name: "Retry", exact: true });
+  const guidance = page.getByTestId("detail-panel");
+  await expect(page.getByText("Map data is unavailable")).toBeVisible();
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await expect(openCopy(page)).toContainText(dataCopyDate);
+  await expect(openCopy(page)).toBeInViewport({ ratio: 1 });
+  await expect(guidance).not.toContainText("select one on the map");
+  await openCopy(page).click();
+  await expect(page.getByTestId("civic-map")).toHaveAttribute("data-feature-count", "25");
+  await expect(guidance).toContainText("select one on the map");
+  await reconnect(page).click();
+  await expect(page).not.toHaveURL(/data=copy/);
+  await expect(retry).toBeVisible();
+  await openCopy(page).click();
+  await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
+  await page.unroute(core);
+  await reconnect(page).click();
+  await expect(page).not.toHaveURL(/data=copy/);
+  await expect(page.getByTestId("civic-map")).toHaveAttribute("data-feature-count", "25");
+  await expect(page.getByTestId("data-copy")).toHaveCount(0);
+});
+
 test("an outage offers a dated copy without losing pins, CMHC warnings, trends or exports", async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 690 });
   const reads: string[] = [];

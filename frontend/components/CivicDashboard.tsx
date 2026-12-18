@@ -1088,7 +1088,14 @@ export function CivicDashboard() {
                     window.location.replace(dataCopyUrl(window.location.href, !copy));
                   }}
                 >
-                  {copy ? "Reconnect to data service" : `Open data copy · ${dataCopyDate}`}
+                  {copy ? "Reconnect to data service" : (
+                    <span>
+                      Open data copy{" "}
+                      <span className="max-[400px]:block max-[400px]:text-xs max-[400px]:font-medium">
+                        <span aria-hidden="true" className="max-[400px]:hidden">· </span>{dataCopyDate}
+                      </span>
+                    </span>
+                  )}
                 </button>
               )}
             </div>
