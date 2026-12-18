@@ -364,6 +364,13 @@ export function CivicDashboard() {
     updateDashboardUrl({ trend });
   }
 
+  function openWorkspace(trigger: HTMLButtonElement, panel: "views" | "reports") {
+    // WebKit does not always give a clicked button focus. Remember the
+    // opener before the dialog loads so Escape can return to it.
+    trigger.focus({ preventScroll: true });
+    setDialog(panel);
+  }
+
   function showTrends() {
     if (!trendView.open) changeTrend({ ...trendView, open: true });
     if (trendsRef.current) {
@@ -836,10 +843,10 @@ export function CivicDashboard() {
               <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={navAction}>
                 <ChartLine aria-hidden="true" className="size-4" />View trends
               </button>
-              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={() => setDialog("views")}>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "views")}>
                 <Bookmark className="size-4" aria-hidden="true" />Saved views
               </button>
-              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={() => setDialog("reports")}>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "reports")}>
                 <FileText className="size-4" aria-hidden="true" />Reports
               </button>
             </nav>

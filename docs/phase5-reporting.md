@@ -67,7 +67,10 @@ setting and verify both origins before redirecting traffic. Check the dashboard,
 methodology, robots file, sitemap and social preview on the new host. Keep
 existing deep links and query parameters working. No extra domain is required.
 
-Run the production archive browser suite to check real downloads across
-Chromium, Firefox and WebKit. The [release verifier](release-verification.md)
-also checks Toronto municipal and Markham tract reports in an isolated mobile browser. It saves
-the files locally and performs no server-side writes.
+The [dashboard tests](../frontend/tests/export-matrix.spec.ts) select each
+of the 10 municipal and 12 tract metrics in turn. They check a profile PDF,
+map PNG and comparison PNG for each selection. The archive suite checks
+representative downloads across Chromium, Firefox and WebKit over HTTPS.
+The [release verifier](release-verification.md) checks Toronto municipal and
+Markham tract reports in an isolated mobile browser. It saves the files
+locally and performs no server-side writes.

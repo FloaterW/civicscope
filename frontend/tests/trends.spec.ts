@@ -12,12 +12,19 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
-for (const leavePanel of [false, true]) {
-  test(`mobile shared link ${leavePanel ? "respects scrolling away" : "stays on the chart"} while comparison loads`, async ({ page }) => {
+for (const [action, title] of [
+  ["stay", "stays on the chart"],
+  ["wheel", "respects scrolling away"],
+  ["home", "respects Home before the map arrives"]
+] as const) {
+  test(`mobile shared link ${title} while comparison loads`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     let resume!: () => void;
     const delayed = new Promise<void>(resolve => { resume = resolve; });
-    await page.route("**/api/compare?**", async route => {
+    // Control when the detail panel expands. In Firefox it can otherwise
+    // change the document height in the middle of a single wheel gesture.
+    const pattern = action === "home" ? "**/api/{compare,map-data}?**" : "**/api/compare?**";
+    await page.route(pattern, async route => {
       await delayed;
       await route.continue();
     });
@@ -25,19 +32,26 @@ for (const leavePanel of [false, true]) {
     const shortcut = page.getByRole("button", { name: "View trends", exact: true });
     try {
       await page.goto(toronto + "&compare=3520005,3524001&trend=average_rent_total&trend_period=2024#trends");
+      if (action === "wheel") {
+        await expect(page.getByTestId("detail-panel").locator('[data-metric="population"]')).toContainText("2,794,356");
+      }
       await expect(panel.getByText("Loading historical trends…")).toBeInViewport();
-      if (leavePanel) {
+      if (action === "wheel") {
         await page.mouse.move(7, 500);
         await page.mouse.wheel(0, -5000);
-        await expect(shortcut).toBeInViewport();
+      } else if (action === "home") {
+        await expect(page.getByTestId("detail-panel")).not.toBeVisible();
+        await page.keyboard.press("Home");
       }
+      if (action !== "stay") await expect(shortcut).toBeInViewport({ ratio: 0.9 });
     } finally {
       resume();
     }
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("data-selected-geoid", "3520005");
     await expect(panel.locator("tbody tr")).toHaveCount(2);
     await expect(panel.getByLabel("Trend period", { exact: true })).toHaveValue("2024");
     await expect(panel.locator("svg.recharts-surface")).toBeVisible();
-    await expect(leavePanel ? shortcut : panel.getByTestId("trend-plot")).toBeInViewport({ ratio: 0.9 });
+    await expect(action === "stay" ? panel.getByTestId("trend-plot") : shortcut).toBeInViewport({ ratio: 0.9 });
   });
 }
 

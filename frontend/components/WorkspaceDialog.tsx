@@ -11,18 +11,30 @@ export function WorkspaceDialog({ title, onDismiss, children }: {
 }) {
   const id = useId();
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const resumeFocus = useRef<HTMLElement | null>(null);
   // Close while the dialog is still in the document so browsers can restore
   // keyboard focus to the button that opened it, including after a download.
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    const opener = document.activeElement;
+    if (!opener.current && document.activeElement instanceof HTMLElement) {
+      opener.current = document.activeElement;
+    }
+    const trigger = opener.current;
     const before = document.documentElement.style.overflow;
     dialog.showModal();
     document.documentElement.style.overflow = "hidden";
+    // An effect restart (including React Strict Mode) can occur after
+    // typing has begun. showModal otherwise moves focus to Close.
+    if (resumeFocus.current && dialog.contains(resumeFocus.current)) {
+      resumeFocus.current.focus({ preventScroll: true });
+    }
     return () => {
+      const active = document.activeElement;
+      resumeFocus.current = active instanceof HTMLElement && dialog.contains(active) ? active : null;
       dialog.close();
       document.documentElement.style.overflow = before;
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);
   return (

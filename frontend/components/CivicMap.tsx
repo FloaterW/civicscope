@@ -356,7 +356,7 @@ export function CivicMap({
       if (basemapRequestRef.current !== controller || mapRef.current !== map) return;
       mapReadyRef.current = false;
       containerRef.current?.setAttribute("data-civic-layer-order", "loading");
-      map.setStyle(normalizeBasemapStyle(style), { diff: false });
+      map.setStyle(normalizeBasemapStyle(style, theme === "dark"), { diff: false });
       setBasemapStatus("ready");
     } catch {
       if (basemapRequestRef.current !== controller || mapRef.current !== map) return;

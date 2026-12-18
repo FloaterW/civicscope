@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { PDFDocument } from "pdf-lib";
+import { download } from "./report-files";
 import { siteUrl } from "../lib/site";
 
 const view = "/?level=municipality&metric=vacancy_rate&year=2024&geoid=3520005&compare=3520005,3524001&trend=rent_one&trend_frequency=quarterly&trend_period=2024-Q4&campaign=other";
@@ -16,24 +16,6 @@ async function accessible(page: Page, selector: string) {
   const results = await new AxeBuilder({ page }).include(selector).analyze();
   expect(results.violations.map(v => [v.id, v.nodes.map(n => [n.target, n.failureSummary])])).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-}
-
-async function download(page: Page, name: string, filename: string, info: TestInfo) {
-  const done = page.waitForEvent("download");
-  await page.getByRole("button", { name, exact: true }).click();
-  const file = await done;
-  expect(file.suggestedFilename()).toMatch(/^civicscope-.*\.(pdf|png)$/);
-  const path = info.outputPath(filename);
-  await file.saveAs(path);
-  const bytes = await readFile(path);
-  if (filename.endsWith(".png")) {
-    expect(bytes.subarray(1, 4).toString()).toBe("PNG");
-    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([2400, 1520]);
-  } else {
-    const pdf = await PDFDocument.load(bytes);
-    expect(pdf.getPageCount()).toBe(3);
-    expect(pdf.getTitle()).toMatch(/^CivicScope/);
-  }
 }
 
 test("shared pages have distinct canonical links and full-size social previews", async ({ page }) => {

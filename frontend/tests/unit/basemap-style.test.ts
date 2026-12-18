@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { featureFilter } from "@maplibre/maplibre-gl-style-spec";
-import type { LineLayerSpecification, StyleSpecification } from "maplibre-gl";
+import type { LineLayerSpecification, StyleSpecification, SymbolLayerSpecification } from "maplibre-gl";
 import { fallbackBasemapStyle, normalizeBasemapStyle } from "@/lib/basemap-style";
 
 const boundary: LineLayerSpecification = {
@@ -11,6 +11,25 @@ const boundary: LineLayerSpecification = {
 const style: StyleSpecification = { version: 8, sources: {}, layers: [boundary, { id: "background", type: "background" }] };
 
 describe("basemap boundary filter", () => {
+  it("keeps dark place labels readable without restyling roads, icons or the light map", () => {
+    const city: SymbolLayerSpecification = {
+      id: "place_city", type: "symbol", source: "openmaptiles", "source-layer": "place",
+      layout: { "text-field": "{name}" },
+      paint: { "text-color": "rgb(101,101,101)", "text-halo-width": 1, "icon-opacity": 0.6 }
+    };
+    const road = { ...city, id: "road", "source-layer": "transportation_name" };
+    const icon = { ...city, id: "icon", layout: { "icon-image": "town" } };
+    const original = { ...style, layers: [city, road, icon] };
+    const dark = normalizeBasemapStyle(original, true);
+    expect(dark.layers[0]).toEqual({
+      ...city, paint: { ...city.paint, "text-color": "#f1f5f9", "text-halo-color": "#0f172a", "text-halo-width": 1.5 }
+    });
+    expect(dark.layers[1]).toBe(road);
+    expect(dark.layers[2]).toBe(icon);
+    expect(normalizeBasemapStyle(original).layers[0]).toBe(city);
+    expect(city.paint?.["text-color"]).toBe("rgb(101,101,101)");
+  });
+
   it("provides a network-independent fallback for both themes", () => {
     for (const dark of [false, true]) {
       const fallback = fallbackBasemapStyle(dark);
