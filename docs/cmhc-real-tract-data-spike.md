@@ -1,6 +1,8 @@
 # Spike: Real CMHC census-tract data
 
-Status: **implemented count-first; RMS tract ingestion remains follow-up**. Date: 2026-05-30; implementation status updated 2026-07-11.
+This May 30, 2026 research note records the July 11 implementation status.
+See the [December 18 coverage review](cmhc-source-review-2026-12-18.md) for
+the current rental and construction data.
 
 ## Goal
 

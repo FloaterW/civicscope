@@ -31,11 +31,6 @@ export function TrendPanel({ areas, comparisonLoading, retryComparison, level, v
     const controller = new AbortController();
     fetchHistory(ids, level, source, frequency, controller.signal).then(history => {
       if (controller.signal.aborted) return;
-      if (history.items.length !== ids.split(",").length ||
-          history.items.map(item => item.geoid).join(",") !== ids ||
-          history.items.some(item => !Array.isArray(item.observations))) {
-        throw new Error("Unexpected historical coverage");
-      }
       setResult({ key, history });
     }).catch(() => {
       if (!controller.signal.aborted) setResult({ key, history: null });

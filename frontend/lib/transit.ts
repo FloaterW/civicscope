@@ -37,5 +37,9 @@ export function transitMetricStatus(
 ): string {
   const baseStatus = status ?? "unavailable";
   if (baseStatus === "unavailable") return baseStatus;
+  if (snapshot?.coverage_status === "complete") {
+    const count = snapshot.included_agencies.length;
+    return `${baseStatus} (${count} ${count === 1 ? "operator" : "operators"})`;
+  }
   return `${baseStatus} (${snapshot?.coverage_status ?? "unknown"} coverage)`;
 }

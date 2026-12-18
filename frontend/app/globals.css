@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
 @import "maplibre-gl/dist/maplibre-gl.css" layer(components);
-@config "../tailwind.config.ts";
+@config "../tailwind.config.mts";
 /* Match the original source boundary; generated reports must not trigger HMR. */
 @source ".";
 @source "../components";

@@ -78,6 +78,22 @@ def test_absent_and_zero_are_different():
         expected_rental_areas('2026-Q4')
 
 
+def test_reconciliation_requires_complete_groups_and_checks_grand_total():
+    rows = {area: {'total_listed': 0, 'total_leased': 0} for area in EXPECTED}
+    rows['York Region']['total_listed'] = 1
+    del rows['Georgina']
+    rows['Halton Region']['total_leased'] = 3
+    rows['Oakville']['total_leased'] = 2
+    rows['All TRREB Areas']['total_listed'] = 1
+    warnings = candidates.rental_warnings(rows)
+    assert set(warnings) == {'Halton Region', 'All TRREB Areas'}
+    assert warnings['Halton Region'] == [{'area': 'Halton Region', 'field': 'total_leased',
+                                          'reported': 3, 'children_sum': 2, 'difference': 1}]
+    assert warnings['All TRREB Areas'][0]['difference'] == -3
+    rows['Milton']['total_leased'] = None
+    assert 'Halton Region' not in candidates.rental_warnings(rows)
+
+
 def test_live_page_completes_archive_and_conflicting_link_is_rejected(monkeypatch):
     archive = candidates.ARCHIVES['resale']
     pages = {archive: b'<a href="/mw2010.pdf">October</a>',
@@ -155,8 +171,22 @@ def test_public_archives_preserve_coverage_and_warn_about_source_totals():
     archive = json.loads(path.read_text(encoding='utf-8'))
     rows = archive['observations']
     assert len(rows) == 661
+    all_areas = {name for name, _ in candidates.MUNICIPALITIES.values()}
+    gaps = {period: all_areas - {r['source_area'] for r in rows if r['period'] == period}
+            for period in candidates.read_pins()['rental']}
+    assert {p: names for p, names in gaps.items() if names} == {
+        '2025-Q1': {'Brock', 'Georgina', 'Scugog', 'Uxbridge'},
+        '2025-Q2': {'Brock', 'Georgina', 'Scugog'},
+        '2025-Q3': {'Brock', 'Scugog'}, '2025-Q4': {'Brock', 'Scugog'},
+        '2026-Q1': {'Brock', 'Scugog'}, '2026-Q2': {'Brock'},
+    }
     assert {r['source_area'] for r in rows if r['warnings']} == {'Oakville', 'Milton', 'Burlington', 'Halton Hills'}
     assert {r['period'] for r in rows if r['warnings']} == {'2024-Q4'}
+    flagged = [r for r in rows if r['warnings']]
+    for field, total, delta in [('total_listed', 1272, 100), ('total_leased', 474, 11)]:
+        for row in flagged:
+            assert {'area': 'Halton Region', 'field': field, 'reported': total,
+                    'children_sum': sum(r[field] for r in flagged), 'difference': delta} in row['warnings']
     assert all('raw_average_rent' not in b for row in rows for b in row['bedrooms'])
     pins = candidates.read_pins()
     rows[0]['total_listed'] += 1

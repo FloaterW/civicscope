@@ -29,6 +29,7 @@ export type TrendPoint = {
   sourceUrl?: string;
   page?: number;
   warning?: string;
+  caution?: boolean;
 };
 export type TrendSeries = TrendArea & { points: TrendPoint[] };
 export const TREND_SOURCES = { cmhc: "CMHC", resale: "TRREB resale", lease: "TRREB leases" };

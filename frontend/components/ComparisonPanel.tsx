@@ -18,21 +18,11 @@ import { formatChartLabel } from "@/lib/chart-format";
 import { COMPARISON_BAR_COLOR } from "@/lib/colors";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
 import { isTransitMetric, transitAgencyNames, transitSnapshotDate } from "@/lib/transit";
+import attribution from "@/data/transit-attribution.json";
 import type { CompareResponse, Geography, GeographyLevel, MetricKey, TransitSnapshot } from "@/types";
 import { MetricTooltip } from "./MetricTooltip";
 
-function exportMetricLabel(metric: MetricKey): string {
-  return metric === "median_income" ? "Median household income" : metric === "average_rent_total" ? "Average rent" : metric === "housing_starts_total" ? "Housing starts" : metric === "housing_completions" ? "Housing completions" : getMetricLabel(metric);
-}
-
-function provenanceLabel(row?: string[]): string {
-  if (!row || row[5] === "unavailable") return "Unavailable";
-  if (row[5] === "estimated_parent") return "Estimated from parent tract";
-  if (row[5] === "estimated") return "Estimated";
-  if (row[4].includes("Inherited")) return "Parent municipality";
-  if (row[4].includes("survey-zone")) return "Survey-zone value";
-  return row[5].replaceAll("_", " ");
-}
+import { exportMetricLabel, provenanceLabel } from "@/lib/reporting";
 
 type Props = {
   comparison: CompareResponse | null;
@@ -143,7 +133,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
     if (!comparison) return;
     const metricLabel = getMetricLabel(metric);
     const transitHeaders = isTransit
-      ? ["Transit coverage", "Included agencies", "Missing agencies", "Snapshot date"]
+      ? ["Transit coverage", "Included agencies", "Missing agencies", "Snapshot date", "Transit attribution"]
       : [];
     const rows = [[
       "Area",
@@ -174,7 +164,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
               transitSnapshot?.coverage_status ?? "unknown",
               transitAgencyNames(transitSnapshot?.included_agencies),
               transitAgencyNames(transitSnapshot?.missing_agencies),
-              transitSnapshotDate(transitSnapshot)
+              transitSnapshotDate(transitSnapshot),
+              [attribution.metrolinx, attribution.oakville, attribution.oakvilleLicense].join(" ")
             ]
           : []),
         ...(showsRentRatio ? [item.metrics.rent_to_income_ratio != null ? String(item.metrics.rent_to_income_ratio) : ""] : [])

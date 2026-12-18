@@ -97,6 +97,28 @@ describe("reviewed TRREB series", () => {
     }
   });
 
+  it("keeps the actual regional discrepancy on the affected rows and in trend exports", async () => {
+    const ids = "3524002,3524015,3524009,3524001,3520005";
+    const history = await (await get(`ids=${ids}&frequency=quarterly`)).json();
+    const view: TrendView = { open: true, metric: "leased", frequency: "quarterly" };
+    const areas = ids.split(",").map(geoid => ({ geoid, name: geoid }));
+    const data = buildTrendSeries(history, areas, "municipality", view);
+    const flagged = data.flatMap(area => area.points.filter(point => point.warning));
+    expect(flagged.map(p => p.value)).toEqual([94, 1, 87, 281]);
+    for (const point of flagged) {
+      expect(point.period).toBe("2024-Q4");
+      expect(point.warning).toContain("Halton Region");
+      expect(point.warning).toContain("1,272 vs 1,172 listings");
+      expect(point.warning).toContain("474 vs 463 leases");
+    }
+    expect(trendCsv(view, data)).toContain("474 vs 463 leases");
+    const annual = await (await get("ids=3518039&frequency=annual")).json();
+    const [series] = buildTrendSeries(annual, [brock], "municipality", { ...view, metric: "sales", frequency: "annual" });
+    const note = series.points.find(p => p.period === "2023")?.warning;
+    expect(note).toContain("Durham Region");
+    expect(note).toContain("new listings");
+  });
+
   it("uses revised annual sales, with no synthetic 2026 total", async () => {
     const annual = (await (await get("ids=3520005&frequency=annual")).json()).items[0].observations;
     expect(annual).toHaveLength(6);

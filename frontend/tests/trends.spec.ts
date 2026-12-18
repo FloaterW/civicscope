@@ -85,10 +85,10 @@ test("CMHC trends share the exact period, keyboard navigation, chart selection a
   const period = panel.getByLabel("Trend period", { exact: true });
   const torontoRow = panel.getByRole("row").filter({ hasText: "Toronto" });
   await expect(period).toHaveValue("2024");
-  await expect(torontoRow).toContainText("$1,852");
+  await expect(torontoRow).toContainText("$1,851");
   const initialRequests = requests.length;
   await panel.getByRole("button", { name: "Next trend period" }).press("Enter");
-  await expect(torontoRow).toContainText("$1,917");
+  await expect(torontoRow).toContainText("$1,916");
   await expect(torontoRow).toContainText("+3.5%");
   await expect(page).toHaveURL(/trend_period=2025/);
   await panel.getByLabel("Trend metric").selectOption("vacancy_rate");
@@ -196,11 +196,11 @@ test("annual resale, monthly resale and quarterly apartment lease reports stay d
   await expect(row).toContainText("15,917");
   await panel.getByLabel("Trend metric").selectOption("rent_two");
   await expect(row).toContainText("$3,198");
-  await expect(panel.getByRole("link", { name: /Q3 2026 report/ }).first()).toHaveAttribute("href", /rental_report_Q3-2026.pdf$/);
+  await expect(panel.getByRole("link", { name: /Q3 2026 report/ }).first()).toHaveAttribute("href", /rental_report_Q3-2026\.pdf#page=2$/);
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await panel.getByLabel("Trend source").selectOption("cmhc");
   await expect(period).toHaveValue("2025");
-  await expect(row).toContainText("$1,917");
+  await expect(row).toContainText("$1,916");
   await expect(panel.getByText(/MLS® apartment leases/)).toHaveCount(0);
 });
 

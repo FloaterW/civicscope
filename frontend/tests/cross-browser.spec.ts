@@ -21,7 +21,8 @@ test.describe("critical cross-browser journeys", () => {
       "census_tract",
       { timeout: 30_000 }
     );
-    await expect(page.getByTestId("summary-panel")).toContainText("1,334 GTA census tracts");
+    await expect(page.getByTestId("summary-panel")).toContainText("1,338 GTA census tracts");
+    await expect(page.getByTestId("summary-panel")).toContainText("Brock and Scugog");
   });
 
   test("map hover dismisses the previous metric after a keyboard change and recovers on movement", async ({ page }) => {
@@ -170,6 +171,24 @@ test.describe("critical cross-browser journeys", () => {
       }
     });
   }
+
+  test("inconsistent source checks can be retried without reloading the dashboard", async ({ page }) => {
+    const row = { source: "census", observation_year: 2021, check_status: "checked", last_checked_at: "2026-12-18T15:00:00Z" };
+    let attempts = 0;
+    await page.route("**/api/data-status", route => {
+      const sources = ++attempts === 1 ? [row, row] : attempts === 2 ? [{ ...row, last_checked_at: "bad date" }] : [row];
+      return route.fulfill({ json: { sources } });
+    });
+    await page.goto("/");
+    await page.getByText("Data dates and update status", { exact: true }).click();
+    const retry = page.getByRole("button", { name: "Retry update status" });
+    await retry.click();
+    await retry.click();
+    await expect(page.locator("footer")).toContainText("Latest observation year 2021");
+    await expect(page.locator("footer")).not.toContainText("Invalid Date");
+    await expect(page.getByText("Source check unavailable", { exact: true })).toHaveCount(2);
+    expect(attempts).toBe(3);
+  });
 
   test("shared views skip unused requests and reuse a verified map when changing topics", async ({ page }) => {
     const requests: URL[] = [];

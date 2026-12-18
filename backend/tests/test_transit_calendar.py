@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from etl.transit_calendar import validate_route_identity_periods
+from etl.transit_calendar import select_service_week, validate_route_identity_periods
 
 
 def feed(tmp_path, *, second=None, calendar=None, exceptions=None, trips=None, zone="America/Toronto"):
@@ -191,3 +191,69 @@ def test_incomplete_stop_or_route_coverage_holds_active_service(tmp_path):
         parse_gtfs_stop_routes(path, {"old", "new"})
     with pytest.raises(ValueError, match="active route missing representative shape"):
         route_features("go_transit", path, {"old", "new"})
+
+
+def scheduled_feed(tmp_path, agency, first, last, exceptions=None):
+    return feed(
+        tmp_path, calendar=[weekly("old", first, last), weekly("new", first, last)],
+        exceptions=exceptions,
+    ).rename(tmp_path / f"{agency}.zip")
+
+
+def test_common_week_handles_ttc_replacement_timetable_without_moving_explicit_dates(tmp_path):
+    feeds = {
+        "ttc": scheduled_feed(tmp_path, "ttc", "20261220", "20270102"),
+        "miway": scheduled_feed(tmp_path, "miway", "20261201", "20270131",
+                                [exception("old", f"202612{day}", "2") for day in range(20, 27)]),
+    }
+    start, selected = select_service_week(feeds, date(2026, 12, 14))
+    assert start == date(2026, 12, 20)
+    assert selected == {"ttc": {"old", "new"}, "miway": {"new"}}
+    with pytest.raises(ValueError, match="ttc does not cover every service date"):
+        select_service_week(feeds, date(2026, 12, 14), exact=True)
+
+
+def test_common_week_defaults_to_today_and_can_end_on_final_service_day(tmp_path):
+    path = scheduled_feed(tmp_path, "ttc", "20261201", "20261221")
+    assert select_service_week({"ttc": path}, date(2026, 12, 14))[0] == date(2026, 12, 14)
+    assert select_service_week({"ttc": path}, date(2026, 12, 21))[0] == date(2026, 12, 15)
+
+
+@pytest.mark.parametrize("first,last", [
+    ("20261101", "20261213"),  # An entirely past week.
+    ("20261221", "20270101"),  # Starts a full week ahead.
+    ("20261214", "20261219"),  # Only six days of overlapping service.
+])
+def test_common_week_rejects_stale_distant_or_short_feeds(tmp_path, first, last):
+    feeds = {
+        "ttc": scheduled_feed(tmp_path, "ttc", first, last),
+        "miway": scheduled_feed(tmp_path, "miway", "20261201", "20270131"),
+    }
+    with pytest.raises(ValueError, match="No complete shared GTFS service week"):
+        select_service_week(feeds, date(2026, 12, 14))
+
+
+def test_common_week_does_not_hide_an_interior_gap_or_ambiguity(tmp_path):
+    path = scheduled_feed(tmp_path, "ttc", "20261201", "20261231",
+                          [exception(service, "20261216", "2") for service in ["old", "new"]])
+    with pytest.raises(ValueError, match="No complete shared GTFS service week"):
+        select_service_week({"ttc": path}, date(2026, 12, 14))
+    go = feed(tmp_path, calendar=[weekly("old", "20261201", "20261215"), weekly("new", "20261216", "20261231")])
+    with pytest.raises(ValueError, match="schedule-version routes"):
+        select_service_week({"go_transit": go}, date(2026, 12, 14))
+
+
+def test_no_boarding_and_no_alighting_is_a_timing_point_not_a_passenger_stop(tmp_path):
+    from etl.load_transit import parse_gtfs_stop_routes
+
+    path = feed(tmp_path)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("stops.txt", "stop_id,stop_lat,stop_lon\nx,43,-79\ny,44,-79\nz,45,-79\nq,46,-79\n")
+        archive.writestr("stop_times.txt", "trip_id,stop_id,pickup_type,drop_off_type\n"
+                         "old,x,1,1\nold,y,0,1\nold,z,1,0\nold,q,2,2\nnew,x,1,1\n")
+    expected = {"go_transit:09261126-ST"}
+    assert parse_gtfs_stop_routes(path, {"old"}) == {
+        (44, -79): expected, (45, -79): expected, (46, -79): expected,
+    }
+    with pytest.raises(ValueError, match="active trip missing passenger stops"):
+        parse_gtfs_stop_routes(path, {"new"})

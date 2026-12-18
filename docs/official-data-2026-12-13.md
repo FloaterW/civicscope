@@ -1,5 +1,8 @@
 # Census and CMHC source review, December 13, 2026
 
+This is a historical review. The [December 18 CMHC review](cmhc-source-review-2026-12-18.md)
+updates the tract coverage, municipal survey definitions and official data sources.
+
 ## What changed
 
 The [December 7 workflow](https://github.com/FloaterW/civicscope/actions/runs/47916211716)

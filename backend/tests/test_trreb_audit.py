@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from etl.audit_trreb import audit_history
-from etl.trreb_history import connect, import_report
+from etl.trreb_history import audit, connect, import_report
 from etl.trreb_parser_version import parser_version
 from etl.trreb_rental import import_rental, expected_rental_areas, BEDROOMS
 from etl.pilot_trreb import EXPECTED, FIELDS
@@ -45,9 +45,27 @@ def test_complete_archive_passes(archive):
     assert audit_history(archive)['errors'] == []
 
 
+def test_incomplete_monthly_sales_do_not_create_year_end_revisions(archive):
+    with sqlite3.connect(archive / 'trreb.sqlite') as db:
+        db.execute("""UPDATE resale SET sales=1 WHERE source_area IN ('Ajax','Oshawa') AND report_id=(
+            SELECT id FROM reports WHERE family='resale' AND period='2021-07')""")
+        db.execute("""UPDATE resale SET sales=NULL WHERE source_area='Ajax' AND report_id=(
+            SELECT id FROM reports WHERE family='resale' AND period='2021-08')""")
+        totals = audit(db)['annual_sales_as_published']
+        assert ('2021', 'Oshawa', 1, 12) in totals
+        assert not any(row[:2] == ('2021', 'Ajax') for row in totals)
+    assert audit_history(archive)['year_end_revision_differences'] == [
+        {'year': '2021', 'source_area': 'Oshawa', 'december_ytd_sales': 0,
+         'archived_monthly_sales': 1, 'difference': -1}]
+
+
 @pytest.mark.parametrize('mutation,expected', [
     ("UPDATE reports SET parser_version='old' WHERE id=1", 'Stale parser'),
+    ("UPDATE reports SET family='unknown' WHERE id=1", 'Unexpected source'),
+    ("UPDATE reports SET period='2027-Q4' WHERE period='2025-Q4'", 'Unexpected source'),
     ("DELETE FROM rental_bedrooms WHERE source_area='Ajax' AND bedroom='bachelor'", 'Missing rental bedroom'),
+    ("UPDATE rental_bedrooms SET quality='reported' WHERE source_area='Ajax'", 'Inconsistent bedroom rent quality'),
+    ("UPDATE rental_bedrooms SET leased=NULL WHERE source_area='Ajax' AND bedroom='one'", 'bedroom lease count'),
     ("UPDATE resale SET source_area='Unknown' WHERE source_area='Ajax' AND report_id=1", 'Unexpected resale areas'),
 ])
 def test_audit_blocks_stale_or_incomplete_extractions(archive, mutation, expected):

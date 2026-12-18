@@ -1,18 +1,8 @@
 {
-  "checked_at": "2026-09-24T13:17:58.332963+00:00",
-  "source": "Statistics Canada 2021 Census Profile official bulk CSV",
-  "source_archives": [
-    {
-      "url": "https://www12.statcan.gc.ca/census-recensement/2021/dp-pd/prof/details/download-telecharger/comp/GetFile.cfm?FILETYPE=CSV&GEONO=021&Lang=E",
-      "sha256": "f8b76c95ce173fd62e56343d03e32b70c4a3aeb477c75e0202e8805093c879b6"
-    },
-    {
-      "url": "https://www12.statcan.gc.ca/census-recensement/2021/dp-pd/prof/details/download-telecharger/comp/GetFile.cfm?FILETYPE=CSV&GEONO=007&Lang=E",
-      "sha256": "5d29811e5c3171cb16c9564bfbce0a08da45d1584810be2bd74764cbd2329ffc"
-    }
-  ],
+  "checked_at": "2026-12-18T16:08:10.961537+00:00",
+  "source": "Statistics Canada 2021 Census Profile, SDMX total-count observations and suppression flags",
   "municipalities": 25,
-  "tracts": 1334,
+  "tracts": 1338,
   "coverage": {
     "row_coverage_pct": 100.0,
     "field_coverage_pct": {
@@ -29,7 +19,21 @@
     "partial": false
   },
   "artifacts": {
-    "demo_seed.json": "0ce30bc45105eb8a83631943ea87d4f79a1a1cdb75290a2482217d9f08b68c9d",
-    "statcan_ct_metrics.csv": "e444dc58fe929bdf147dd64972944eb070e3e572be0172d8c5a2ad8d6b651a7b"
+    "demo_seed.json": "cd77ce2654da16ce95de43d3eb52e9e164fa41ef80982964eb0643dbb62ac918",
+    "statcan_ct_metrics.csv": "233db46c0f3fa2f5f307bd16c9a49cae91572cebdf0f370c734053c5277ed70b"
+  },
+  "baseline_archives": [
+    {
+      "url": "https://www12.statcan.gc.ca/census-recensement/2021/dp-pd/prof/details/download-telecharger/comp/GetFile.cfm?FILETYPE=CSV&GEONO=021&Lang=E",
+      "sha256": "f8b76c95ce173fd62e56343d03e32b70c4a3aeb477c75e0202e8805093c879b6"
+    },
+    {
+      "url": "https://www12.statcan.gc.ca/census-recensement/2021/dp-pd/prof/details/download-telecharger/comp/GetFile.cfm?FILETYPE=CSV&GEONO=007&Lang=E",
+      "sha256": "5d29811e5c3171cb16c9564bfbce0a08da45d1584810be2bd74764cbd2329ffc"
+    }
+  ],
+  "source_dataflows": {
+    "municipalities": "https://api.statcan.gc.ca/census-recensement/profile/sdmx/rest/data/STC_CP,DF_CSD",
+    "tracts": "https://api.statcan.gc.ca/census-recensement/profile/sdmx/rest/data/STC_CP,DF_CT"
   }
 }

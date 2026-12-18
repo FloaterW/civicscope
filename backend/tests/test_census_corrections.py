@@ -28,7 +28,7 @@ def test_census_source_artifacts_match_reviewed_hashes_and_csv_has_portable_newl
     for name, expected in manifest["artifacts"].items():
         assert hashlib.sha256((ROOT / "app/data" / name).read_bytes()).hexdigest() == expected
     assert b"\r\n" not in (ROOT / "app/data/statcan_ct_metrics.csv").read_bytes()
-    assert manifest["municipalities"] == 25 and manifest["tracts"] == 1334
+    assert manifest["municipalities"] == 25 and manifest["tracts"] == 1338
     assert manifest["coverage"]["partial"] is False
     assert len(correction_snapshot()["geographies"]) == 1359
 

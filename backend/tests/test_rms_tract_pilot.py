@@ -11,6 +11,8 @@ SAMPLE = (
     "Universe by Bedroom Type by Census Tract\nOctober 2025 Row / Apartment\n"
     ",Studio,1 Bedroom,2 Bedroom,3 Bedroom +,Total,\n"
     "0001.00,**,1,2,**,3,\n0002.00,0,0,0,0,0,\n,0,1,2,0,3,\n"
+    '\nNotes\n"CMA, CA and CSD definitions are based on 2021 Census Geography Definitions"\n'
+    "Source,CMHC Rental Market Survey\n"
 )
 
 
@@ -25,6 +27,17 @@ def test_preserves_flags_and_genuine_zero_without_inferring_suppressed_cells():
 def test_rejects_wrong_period_universe_or_schema(text):
     with pytest.raises(ValueError):
         parse_universe(text, 2025)
+
+
+@pytest.mark.parametrize("original,bad", [
+    ("0002.00", "0002.0"), ("0002.00,0,0,0,0,0,", "0002.00,0,0,0,0,0,2,"),
+    ("2021 Census", "2016 Census"), ("Source,CMHC", "Source,Other"),
+    ("3 Bedroom +,Total,", "3 Bedroom +,Total,Unexpected,"),
+    ("0002.00,0,0,0,0,0,", "0002.00,5,0,0,0,0,"),
+])
+def test_identifier_and_source_errors_cannot_hide_in_zero_count_rows(original, bad):
+    with pytest.raises(ValueError):
+        parse_universe(SAMPLE.replace(original, bad), 2025)
 
 
 def test_does_not_infer_a_missing_tract_total_from_bedrooms():
@@ -45,9 +58,15 @@ def test_unknown_flags_and_formula_like_counts_are_rejected():
             count_cell(text)
 
 
-def test_output_cannot_target_application_data(tmp_path):
+@pytest.mark.parametrize("relative", ["backend/app/data/pilot", "out", "out/../backend/app/data", "outside"])
+def test_output_cannot_target_application_data(tmp_path, monkeypatch, relative):
+    # The test runner may itself store temporary files in the repository's
+    # allowed out/ directory. Check paths in an isolated repository instead.
+    monkeypatch.setattr(pilot, "ROOT", tmp_path / "backend")
+    monkeypatch.setattr(pilot, "fetch_universe", lambda *_: pytest.fail("Unexpected network access"))
     with pytest.raises(ValueError, match="beneath the repository out"):
-        run_pilot(2025, tmp_path / "not-allowed")
+        run_pilot(2025, tmp_path / relative)
+    assert not (tmp_path / relative).exists()
 
 
 def test_duplicate_summary_is_rejected_even_if_first_total_is_suppressed():

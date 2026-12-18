@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/public-sans/wght.css";
 import "./globals.css";
 import { Monitoring } from "@/components/Monitoring";
+import { siteDescription, siteUrl } from "@/lib/site";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -9,15 +10,15 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://civicscope-gold.vercel.app"),
+  metadataBase: new URL(siteUrl),
   title: "CivicScope — GTA Housing Affordability Explorer",
-  description:
-    "Interactive dashboard mapping rent burden, income, and CMHC housing data for 25 GTA municipalities and 1,334 census tracts.",
+  description: siteDescription,
+  alternates: { canonical: "/" },
   icons: { icon: "/favicon.svg" },
   openGraph: {
     title: "CivicScope — GTA Housing Affordability Explorer",
-    description:
-      "Explore rent burden, income, and CMHC rental data across 25 municipalities and 1,334 census tracts in the Greater Toronto Area.",
+    description: siteDescription,
+    url: "/",
     siteName: "CivicScope",
     type: "website",
     locale: "en_CA"
@@ -25,8 +26,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "CivicScope — GTA Housing Affordability Explorer",
-    description:
-      "Explore rent burden, income, and CMHC rental data across the Greater Toronto Area."
+    description: siteDescription
   }
 };
 
@@ -36,7 +36,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en-CA" suppressHydrationWarning>
       <head>
         {process.env.NEXT_PUBLIC_API_URL && (
           <link rel="preconnect" href={process.env.NEXT_PUBLIC_API_URL} crossOrigin="anonymous" />

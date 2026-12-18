@@ -5,7 +5,8 @@ from functools import lru_cache
 
 ARTIFACTS = {
     "census": ("demo_seed.json", "statcan_ct_metrics.csv"),
-    "cmhc": ("cmhc_seed.json", "cmhc_ct_metrics.csv"),
+    "cmhc": ("cmhc_seed.json", "cmhc_ct_metrics.csv", "cmhc_tract_zone_crosswalk.csv",
+             "cmhc_zone_rms.csv", "cmhc_tract_rms.csv"),
     "transit": ("transit_scores.csv", "transit_routes.geojson", "transit_manifest.json"),
 }
 

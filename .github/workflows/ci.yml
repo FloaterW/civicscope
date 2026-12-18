@@ -215,6 +215,10 @@ jobs:
           raise SystemExit("Backend did not become healthy")
           PY
 
+      - name: Reconcile all local geographies and years across maps, sources and history
+        if: matrix.suite == 'dashboard'
+        run: python scripts/verify_local_geographies.py
+
       # Public and archive modes have different build-time flags. Their own
       # Playwright configurations build isolated production bundles in each job.
       - name: Run browser suite

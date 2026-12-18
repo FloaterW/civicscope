@@ -81,6 +81,14 @@ def test_tract_census_coverage_gate_passes_full_coverage():
     assert coverage_pct >= MIN_COVERAGE_PCT
 
 
+def test_a_single_missing_tract_is_incomplete_at_full_scale():
+    geoids = [f"535{i:04d}.00" for i in range(1338)]
+    records = [_make_metric(g) for g in geoids[:-1]]
+    with pytest.raises(ValueError, match="row coverage"):
+        validate_tract_coverage(records, geoids)
+    assert validate_tract_coverage(records, geoids, allow_partial=True)["partial"]
+
+
 def test_tract_census_field_gate_rejects_complete_rows_with_missing_values():
     geoids = [f"535000{i}.00" for i in range(100)]
     metrics = [replace(_make_metric(geoid), median_rent=None) for geoid in geoids]
@@ -125,7 +133,13 @@ def test_cmhc_seed_gate_accepts_complete_unsurveyed_row():
             geoid="test",
             year=2024,
             housing_starts_total=1,
+            housing_starts_single=1,
+            housing_starts_semi=0,
+            housing_starts_row=0,
+            housing_starts_apartment=0,
             housing_completions=2,
+            units_under_construction=2,
+            unabsorbed_units=0,
         )
     ]
 
@@ -173,17 +187,42 @@ def test_transit_download_feed_reports_failure(tmp_path: Path):
             assert ok is False
 
 
-def test_transit_download_feed_reports_success(tmp_path: Path):
+def _transit_zip():
     import io
+    import zipfile
 
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        for name in ("stops", "trips", "stop_times", "calendar_dates", "routes", "agency", "shapes"):
+            archive.writestr(f"{name}.txt", "example\n")
+    return io.BytesIO(payload.getvalue())
+
+
+def test_transit_download_feed_reports_success(tmp_path: Path):
     with patch("etl.load_transit.GTFS_CACHE_DIR", tmp_path):
-        mock_resp = io.BytesIO(b"PK\x03\x04fake zip data")
-        mock_resp.read = lambda: b"PK\x03\x04fake zip data"
-        with patch("etl.load_transit.urlopen", return_value=mock_resp):
-            mock_resp.__enter__ = lambda s: s
-            mock_resp.__exit__ = lambda s, *a: None
+        with patch("etl.load_transit.urlopen", return_value=_transit_zip()):
             _, ok = download_feed("test_agency", "http://fake")
             assert ok is True
+
+
+def test_transit_failed_download_does_not_replace_valid_cache(tmp_path):
+    import io
+    cached = tmp_path / "ttc.zip"
+    old = _transit_zip().getvalue()
+    cached.write_bytes(old)
+    with patch("etl.load_transit.GTFS_CACHE_DIR", tmp_path):
+        with patch("etl.load_transit.urlopen", return_value=io.BytesIO(b"<html>Maintenance</html>")):
+            _, ok = download_feed("ttc", "https://example.invalid", force=True)
+    assert not ok
+    assert cached.read_bytes() == old
+
+
+def test_transit_download_retries_temporary_error(tmp_path):
+    with patch("etl.load_transit.GTFS_CACHE_DIR", tmp_path), patch("etl.load_transit.time.sleep"):
+        with patch("etl.load_transit.urlopen", side_effect=[TimeoutError(), _transit_zip()]) as request:
+            _, ok = download_feed("ttc", "https://example.invalid")
+    assert ok
+    assert request.call_count == 2
 
 
 def test_transit_min_agencies_gate():
@@ -194,7 +233,6 @@ def test_transit_min_agencies_gate():
 
 
 def test_transit_stale_cache_is_refreshed(tmp_path: Path):
-    import io
     cached = tmp_path / "test_agency.zip"
     cached.write_bytes(b"old")
     import os
@@ -203,14 +241,13 @@ def test_transit_stale_cache_is_refreshed(tmp_path: Path):
     stale = time.time() - ((DEFAULT_CACHE_MAX_AGE_HOURS + 1) * 3600)
     os.utime(cached, (stale, stale))
     with patch("etl.load_transit.GTFS_CACHE_DIR", tmp_path):
-        mock_response = io.BytesIO(b"new")
+        mock_response = _transit_zip()
+        expected = mock_response.getvalue()
         with patch("etl.load_transit.urlopen", return_value=mock_response):
-            mock_response.__enter__ = lambda value: value
-            mock_response.__exit__ = lambda value, *args: None
             path, ok = download_feed("test_agency", "http://fake")
 
     assert ok is True
-    assert path.read_bytes() == b"new"
+    assert path.read_bytes() == expected
 
 
 def test_transit_parse_empty_zip_returns_empty():

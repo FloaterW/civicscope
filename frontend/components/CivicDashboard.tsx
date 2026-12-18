@@ -1,6 +1,8 @@
 "use client";
 
-import { AlertCircle, ChartLine, ChevronDown, Search } from "lucide-react";
+import { AlertCircle, Bookmark, ChartLine, ChevronDown, FileText, Search } from "lucide-react";
+import Link from "next/link";
+import attribution from "@/data/transit-attribution.json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -38,6 +40,10 @@ import type {
 import dynamic from "next/dynamic";
 
 import { BrandMark } from "./BrandMark";
+
+const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews), { ssr: false });
+const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
+const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-2.5 sm:text-sm";
 
 const ComparisonPanel = dynamic(
   () => import("./ComparisonPanel").then((m) => m.ComparisonPanel),
@@ -154,6 +160,7 @@ function alignTrendAnchor(target: HTMLElement) {
 }
 
 export function CivicDashboard() {
+  const [dialog, setDialog] = useState<"views" | "reports" | null>(null);
   const [metric, setMetric] = useState<MetricKey>(DEFAULT_DASHBOARD_METRIC);
   const [geographyLevel, setGeographyLevel] = useState<GeographyLevel>(
     DEFAULT_DASHBOARD_LEVEL
@@ -818,23 +825,29 @@ export function CivicDashboard() {
     >
       <header className="border-b border-civic-line bg-civic-panel">
         <div className="mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-4 lg:px-6">
-          <div className="flex flex-col gap-1">
+          <div className="grid grid-cols-1 gap-y-1 sm:grid-cols-[auto_1fr] sm:items-center">
             <div className="flex items-center gap-2">
               <BrandMark className="h-7 w-7 shrink-0" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-civic-teal">
-                CivicScope
-              </span>
-              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady}
-                className="-my-2 ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
-                <ChartLine aria-hidden="true" className="h-4 w-4" />View trends
-              </button>
+              <span className="text-sm font-bold tracking-tight text-civic-ink">CivicScope</span>
+              <Link href="/methodology" className="ml-auto text-xs font-medium text-civic-teal underline underline-offset-2 sm:hidden">Methodology</Link>
             </div>
-            <h1 className="text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
+            <nav aria-label="Dashboard tools" className="order-last -mb-2 flex flex-wrap items-center justify-between gap-x-1 sm:order-none sm:-my-2 sm:justify-end">
+              <span className="hidden sm:block"><Link href="/methodology" className={navAction}>Methodology</Link></span>
+              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={navAction}>
+                <ChartLine aria-hidden="true" className="size-4" />View trends
+              </button>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={() => setDialog("views")}>
+                <Bookmark className="size-4" aria-hidden="true" />Saved views
+              </button>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={() => setDialog("reports")}>
+                <FileText className="size-4" aria-hidden="true" />Reports
+              </button>
+            </nav>
+            <h1 className="col-span-full text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
               Greater Toronto Housing Affordability Explorer
             </h1>
-            <p className="text-xs text-civic-muted lg:text-sm">
-              Explore rent burden, income, and CMHC housing data across 25 GTA municipalities and
-              1,334 census tracts.
+            <p className="col-span-full text-xs text-civic-muted lg:text-sm">
+              Explore housing costs, construction and transit across 25 GTA municipalities and 1,338 census tracts.
             </p>
           </div>
           {/* Firefox restores dynamic disabled states on reload unless autocomplete is off.
@@ -1010,6 +1023,15 @@ export function CivicDashboard() {
         </div>
       </header>
 
+      {dialog === "views" && <SavedViews onDismiss={() => setDialog(null)} />}
+      {dialog === "reports" && (
+        <Reports key={dataRequestKey} onDismiss={() => setDialog(null)}
+          map={pendingUrlYear === null ? visibleMapData : null}
+          selectedId={shareableGeoid} comparison={comparison}
+          mapError={Boolean(mapError)} comparisonError={Boolean(comparisonError)}
+          trend={trendView} resale={resaleView} />
+      )}
+
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {contextAnnouncement}
       </div>
@@ -1050,7 +1072,7 @@ export function CivicDashboard() {
         </div>
       )}
 
-      <div className="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 [--workspace-panel-height:clamp(560px,72dvh,760px)] xl:grid-cols-[minmax(0,1.45fr)_430px] lg:px-6">
+      <div className="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 [--workspace-panel-height:clamp(608px,72dvh,760px)] xl:grid-cols-[minmax(0,1.45fr)_430px] xl:grid-rows-[max-content_1fr] lg:px-6">
         {!shareableGeoid && <div className="order-1 xl:col-start-2 xl:row-start-1">
           <SummaryCards
             summary={summary}
@@ -1076,15 +1098,17 @@ export function CivicDashboard() {
               {geographyLevel === "census_tract" &&
                 visibleMapData?.metadata.data_quality?.label?.includes("survey-zone") && (
                   <p className="mt-1 max-w-prose text-xs leading-5 text-teal-700 dark:text-teal-400">
-                    Matched tracts show their CMHC survey zone&apos;s value. Tracts without a zone
-                    match use the parent municipality and disclose that fallback in exported data.
+                    Tracts in the same CMHC survey zone share its published value.{" "}
+                    {visibleMapData.metadata.data_quality.metric_status === "mixed"
+                      ? "The parent municipality supplies missing values where available."
+                      : "Areas without a published figure show no data."}
                   </p>
                 )}
               {geographyLevel === "census_tract" &&
                 visibleMapData?.metadata.data_quality?.label?.includes("inherited") && (
                   <p className="mt-1 max-w-prose text-xs leading-5 text-amber-700 dark:text-amber-400">
-                    Showing each tract&apos;s municipal average. A matching survey-zone value
-                    is not available in this dataset for the selected metric and year.
+                    Where published, tracts use their parent municipality&apos;s value.
+                    Other tracts show no data for this metric and year.
                   </p>
                 )}
             </div>
@@ -1140,6 +1164,7 @@ export function CivicDashboard() {
           className={`${detailsPanelOpen ? "block" : "hidden xl:block"} order-3 min-w-0 xl:col-start-2 ${selected ? "xl:row-span-2 xl:row-start-1 xl:h-[var(--workspace-panel-height)] xl:min-h-0" : "xl:row-start-2"}`}
         >
           <DetailPanel
+            onFindArea={() => searchInputRef.current?.focus()}
             resaleView={resaleView}
             onResaleViewChange={(view) => {
               setResaleView(view);
@@ -1220,11 +1245,11 @@ export function CivicDashboard() {
             Tract CMHC values use survey zones and published tract construction counts where
             available; inherited or allocated fallbacks are labeled per value.
           </p>
+          <p>{attribution.metrolinx}</p>
+          <p><ExternalFooterLink href={attribution.oakvilleLicense}>{attribution.oakville}</ExternalFooterLink></p>
           <DataStatus />
           <nav aria-label="Project documentation" className="flex flex-wrap gap-x-4 gap-y-1">
-            <ExternalFooterLink href="https://github.com/FloaterW/civicscope/blob/main/docs/etl.md">
-              Data methodology
-            </ExternalFooterLink>
+            <Link className="font-medium text-civic-teal underline underline-offset-2" href="/methodology">Data methodology</Link>
             <ExternalFooterLink href="https://github.com/FloaterW/civicscope/blob/main/docs/data-dictionary.md">
               Data dictionary
             </ExternalFooterLink>

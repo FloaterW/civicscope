@@ -1,11 +1,12 @@
 import { ImageResponse } from "next/og";
+import { siteUrl } from "@/lib/site";
 
 export const socialImageSize = {
   width: 1200,
   height: 630
 };
 
-export function createSocialImage() {
+export function createSocialImage(methodology = false) {
   return new ImageResponse(
     (
       <div
@@ -51,17 +52,19 @@ export function createSocialImage() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 56 }}>
           <div style={{ width: 610, display: "flex", flexDirection: "column", gap: 26 }}>
             <div style={{ display: "flex", flexDirection: "column", fontSize: 62, lineHeight: 1.03, fontWeight: 750, letterSpacing: -2.2 }}>
-              <span>GTA Housing</span>
-              <span>Affordability Explorer</span>
+              <span>{methodology ? "How to read" : "GTA Housing"}</span>
+              <span>{methodology ? "the housing data" : "Affordability Explorer"}</span>
             </div>
             <div style={{ display: "flex", width: 570, fontSize: 25, lineHeight: 1.42, color: "#4f5b6b" }}>
-              Explore rent burden, income, housing supply, and transit access across the Greater Toronto Area.
+              {methodology
+                ? "See where GTA housing figures come from, how they’re calculated and which areas you can compare."
+                : "Compare GTA housing costs, construction and transit. Download a report for your area."}
             </div>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               {[
                 "25 municipalities",
-                "1,334 census tracts",
-                "Census + CMHC + transit"
+                "1,338 census tracts",
+                methodology ? "Methods and sources" : "Maps and reports"
               ].map((label) => (
                 <div
                   key={label}
@@ -101,8 +104,8 @@ export function createSocialImage() {
               </div>
               <span style={{ display: "flex", border: "1px solid #d8dee6", borderRadius: 7, padding: "5px 9px", fontSize: 13, color: "#4f5b6b" }}>Census 2021</span>
             </div>
-            <div style={{ display: "flex", flex: 1, padding: 18, background: "#eef3ef" }}>
-              <svg width="384" height="224" viewBox="0 0 384 224" aria-hidden="true">
+            <div style={{ display: "flex", flex: 1, justifyContent: "center", alignItems: "center", background: "#eef3ef" }}>
+              <svg width="360" height="210" viewBox="0 0 384 224" aria-hidden="true">
                 <path d="M18 72 88 24l61 27-10 72-82 27-39-31Z" fill="#e8f2ed" stroke="#fff" strokeWidth="3" />
                 <path d="m88 24 95 4 39 55-83 40 10-72Z" fill="#8cc9bb" stroke="#fff" strokeWidth="3" />
                 <path d="m183 28 89 21 28 70-78-36Z" fill="#2e8471" stroke="#fff" strokeWidth="3" />
@@ -125,7 +128,7 @@ export function createSocialImage() {
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", color: "#4f5b6b", fontSize: 17 }}>
           <span>Official sources · transparent estimates · shareable views</span>
-          <span style={{ color: "#0b6864", fontWeight: 700 }}>civicscope-gold.vercel.app</span>
+          <span style={{ color: "#0b6864", fontWeight: 700 }}>{new URL(siteUrl).host}</span>
         </div>
       </div>
     ),

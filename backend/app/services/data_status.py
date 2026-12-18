@@ -41,9 +41,12 @@ def build_data_status(db):
             "coverage": transit.get("coverage_status", "unknown") if name == "transit" else None,
         })
     last_load = db.query(func.max(ETLRun.completed_at)).filter(ETLRun.status == "success").scalar()
+    # The SQLite driver strips timezone information from the UTC ETL timestamp.
+    if last_load and last_load.tzinfo is None:
+        last_load = last_load.replace(tzinfo=UTC)
     return {
         "sources": status,
         "geography_count": db.query(Geography).count(),
         "last_database_load_at": last_load.isoformat() if last_load else None,
-        "note": "Source checks and database loads are not observation dates. Unknown means no matching verified refresh record is available. CMHC checks cover municipality and tract files, not the separately maintained survey-zone snapshot.",
+        "note": "Source checks and database loads are separate from observation dates. Unknown means there is no matching verified refresh record. CMHC checks cover municipality, tract and survey-zone files.",
     }

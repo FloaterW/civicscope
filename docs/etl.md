@@ -39,7 +39,7 @@ Source:
 
 - Statistics Canada 2021 Cartographic Boundary Files census tract service: `https://geo.statcan.gc.ca/geo_wa/rest/services/2021/Cartographic_boundary_files/MapServer/11`
 
-See `tract-metric-upgrade.md` for the completed official tract metric upgrade notes and remaining follow-ups.
+See the [tract coverage review](tract-metric-upgrade.md) for the four restored shoreline tracts. The census check distinguishes missing rows from suppressed fields. It rejects duplicate identifiers, invalid observations and incomplete identifier sets. Keep diagnostic output from `--allow-partial` outside the packaged data directory.
 
 ## Census Metric Loader
 
@@ -99,23 +99,61 @@ The map payload includes all relevant values plus a per-metric metadata catalog.
 
 ## CMHC tract verification
 
-Run the commands from `backend` with the backend dependencies installed. Use a fresh
-output path for the pilot. Each command contacts official CMHC services. These
-examples leave the application database and packaged CSV files unchanged.
+Run these commands from `backend` with the backend dependencies installed.
+Use new output paths under `out`. These checks contact CMHC and leave the
+application database and packaged files unchanged.
 
 ```bash
+python etl/load_cmhc.py --update-seed --output ../out/reviewed-cmhc.json
 python etl/load_cmhc_tracts.py --generate-csv --output ../out/reviewed-scss.csv
 python -m etl.verify_cmhc_zones
-python -m etl.pilot_cmhc_rms_tracts --year 2025 --output ../out/rms-2025-pilot
+python -m etl.pilot_cmhc_rms_tracts --year 2026 --output ../out/rms-2026-pilot
 ```
 
-The SCSS loader defaults to 2018–25 starts and 2018–22 completions. Scheduled
-candidates derive supported years from the packaged nonempty cells. An independent
-CMHC geographic directory check precedes the annual exports. The zone verifier
-checks October 2024 and 2025 RMS totals, assignments and rates. Neither the pilot
-nor zone verification promotes rental counts or overwrites official values.
-See the [December source review](official-data-2026-12-13.md) for geographic
-codes, coverage and limitations.
+The municipal loader checks subdivision codes and uses CMHC's published
+rents for each bedroom type. It requests one historical starts series per
+municipality and validates the components and calendar periods. For the
+separate annual cross-check, run `python etl/load_cmhc.py --verify-annual-starts`.
+That read-only check compares the packaged seed with 200 annual exports.
+It runs only on demand.
+
+The tract construction loader supports starts
+and completions for 2018–25. Each available annual tract table must match
+the correct metropolitan area and an independent control. The archived
+2023–25 completion tables use the separately reviewed monthly evidence.
+Scheduled refreshes verify the evidence digest and all 108 monthly totals
+against three live metro exports. A revision stops the refresh.
+
+The normal CMHC candidate refresh needs 403 requests before retries.
+This includes 298 municipal survey tables, 78 annual tract and control
+tables, three completion controls, 18 rental stock and zone tables, and
+six geographic directory requests. A full monthly review is separate.
+
+For a full monthly review, use a new cache outside the application data.
+This checks the 1,524 tract identifiers and fetches 1,523 covered
+construction histories, three independent metro histories and 23
+municipal histories.
+Rerunning in the same cache resumes a partial download. The second command
+replays the cached files without contacting CMHC.
+
+```bash
+python -m etl.verify_cmhc_completions --cache ../out/cmhc-completions-review
+python -m etl.verify_cmhc_completions --cache ../out/cmhc-completions-review --offline
+```
+
+Review the output and hash before replacing any snapshot. Offsetting changes
+that leave aggregate controls unchanged require a full review. The promotion
+check also verifies starts and completions against each covered municipality
+for 2023–25.
+
+The rental verifier checks the 2023–25 crosswalk and all reported counts
+against the corresponding zones, municipalities and metro totals. In the
+isolated refresh run, `--generate-csv` writes the three candidate rental
+files. Missing files, incompatible zone assignments and inconsistent
+stock totals stop API startup. Blank rents and vacancy fields remain
+valid missing observations. The separate pilot never alters application data. See the
+[December 18 review](cmhc-source-review-2026-12-18.md) for exclusions,
+publication thresholds and migration behavior.
 
 ## Publication Safety
 
@@ -129,7 +167,7 @@ packaged seed.
 ## Transit Loader
 
 `backend/etl/load_transit.py` builds route and tract-score artifacts from the configured
-TTC, MiWay, GO Transit, Durham Region Transit, and Brampton Transit GTFS feeds. Canonical
+TTC, MiWay, GO Transit, Durham Region Transit, Brampton Transit, UP Express and Oakville Transit GTFS feeds. Canonical
 publication requires all configured feeds. Downloads are refreshed after 24 hours (or
 with `--refresh`), are staged atomically, and never replace a usable cached feed on a
 failed request. `--skip-download` is the explicit offline-cache mode.
@@ -138,8 +176,13 @@ Every canonical generation also writes `app/data/transit_manifest.json` with age
 coverage, timestamps, method parameters, and artifact hashes. As with the other loaders,
 `--allow-partial` requires an explicit noncanonical output and cannot update the database.
 
-The loader uses `routes-within-800m-service-week-v3`. Its default start date
-is today in `America/Toronto`. To replay a candidate offline, use
+The loader uses `routes-within-800m-service-week-v4`. Its preferred start date
+is today in `America/Toronto`. If an operator replaces a timetable before it
+starts, the loader accepts the first shared week starting up to six days ahead.
+When a schedule is ending, it can move the first day back by up to six days
+provided the week still contains today. The console and manifest report any
+change. No interior service gaps are skipped. Review holiday schedules separately
+before publishing. To replay an exact week offline, use
 `--skip-download --service-start YYYY-MM-DD` with its original, verified GTFS
 ZIPs. Keep the original retrieval timestamps. The selected service week runs
 through the sixth day after the start date, inclusive.
@@ -147,11 +190,13 @@ through the sixth day after the start date, inclusive.
 Each configured agency must have a scheduled trip on every service date.
 The importer applies weekday schedules, added dates and cancellations before
 selecting trips for both the route overlay and the scores. An active route must
-have stops with valid coordinates and a representative shape. Two active route
+have stops with valid coordinates and a representative shape. Stops with
+both pickup and drop-off prohibited are excluded. Each active trip must have
+at least one passenger stop. Two active route
 IDs with the same operator, short name, long name and mode in disjoint schedule
 periods hold the refresh for review. No route names are merged. Score
 normalization includes all tracts, including tracts with zero routes.
-See the [December 13 review](transit-review-2026-12-13.md) for reproduction,
+See the [December 18 review](transit-review-2026-12-18.md) for reproduction,
 coverage limits and promotion checks.
 
 ## Isolated refreshes and incident handling

@@ -3,11 +3,14 @@ import argparse
 import json
 import math
 import os
+import re
 import time
 import urllib.request
 from urllib.error import HTTPError
 
 SOURCES = ("census", "cmhc", "transit")
+EXPECTED_GEOGRAPHIES = 25 + 1338
+SLOW_SECONDS = 5
 
 
 def source_verified(entry):
@@ -16,6 +19,24 @@ def source_verified(entry):
     return entry.get("status") == "checked" and (
         entry.get("source") != "transit" or entry.get("coverage") == "complete"
     )
+
+
+def source_checks(payload):
+    """An absent or ambiguous source cannot clear its own alert."""
+    rows = payload.get("sources")
+    rows = rows if isinstance(rows, list) else []
+    checks = []
+    for name in SOURCES:
+        matches = [row for row in rows if isinstance(row, dict) and row.get("source") == name]
+        record = matches[0] if len(matches) == 1 else {}
+        status = record.get("check_status")
+        coverage = record.get("coverage")
+        checks.append({
+            "source": name,
+            "status": status if status in ("checked", "overdue") else "unknown",
+            "coverage": coverage if coverage in ("complete", "partial", "unknown") else None,
+        })
+    return checks
 
 
 def read(url):
@@ -32,22 +53,26 @@ def check(api, frontend):
     for label, url in [("api_health", api + "/health"), ("frontend", frontend), ("data", api + "/api/summary?type=municipality"), ("freshness", api + "/api/data-status"), ("trreb_archive", frontend + "/api/trreb-archive/resale/3520005?year=2025")]:
         error = None
         http_status = None
+        first_failure = None
         started = time.monotonic()
         for attempt in range(2):
             try:
                 body, seconds = read(url)
                 if label != "frontend":
                     payload = json.loads(body)
+                    if not isinstance(payload, dict):
+                        raise ValueError("Expected an API object")
                     if label == "api_health" and payload.get("status") != "ok":
                         raise ValueError("Database health is degraded")
-                    if label == "data" and not payload.get("population"):
+                    if label == "data" and (type(payload.get("population")) is not int or payload["population"] <= 0):
                         raise ValueError("Summary has no population data")
-                    if label == "freshness" and payload.get("geography_count") != 1359:
-                        raise ValueError("Expected 25 municipalities and 1,334 tracts")
+                    if label == "freshness" and payload.get("geography_count") != EXPECTED_GEOGRAPHIES:
+                        raise ValueError("Expected 25 municipalities and 1,338 tracts")
                     if label == "trreb_archive":
                         if (payload.get("geoid") != "3520005" or payload.get("period") != "2025"
                                 or payload.get("preview_only") is not False
-                                or not payload.get("source_sha256") or not payload.get("archive_sha256")
+                                or any(not re.fullmatch("[0-9a-f]{64}", str(payload.get(key, "")))
+                                       for key in ("source_sha256", "archive_sha256"))
                                 or type(payload.get("median_price")) not in (int, float)
                                 or not math.isfinite(payload["median_price"])
                                 or payload["median_price"] <= 0
@@ -58,11 +83,13 @@ def check(api, frontend):
                             raise ValueError("Invalid public TRREB archive response")
                 elif b"CivicScope" not in body:
                     raise ValueError("Frontend content is missing")
-                result = {"check": label, "seconds": round(seconds, 3), "retried": bool(attempt), "slow": seconds > 5}
-                result["total_seconds"] = round(time.monotonic() - started, 3)
+                elapsed = max(seconds, time.monotonic() - started)
+                result = {"check": label, "seconds": round(seconds, 3), "retried": bool(attempt),
+                          "slow": elapsed > SLOW_SECONDS, "total_seconds": round(elapsed, 3)}
+                if first_failure:
+                    result["first_failure"] = first_failure
                 if label == "freshness":
-                    sources = {source.get("source"): source for source in payload.get("sources", []) if isinstance(source, dict)}
-                    result["source_checks"] = [{"source": name, "status": sources.get(name, {}).get("check_status", "unknown"), "coverage": sources.get(name, {}).get("coverage")} for name in SOURCES]
+                    result["source_checks"] = source_checks(payload)
                     result["freshness_warning"] = any(not source_verified(source) for source in result["source_checks"])
                 results.append(result)
                 error = None
@@ -71,9 +98,13 @@ def check(api, frontend):
                 error = type(exc).__name__
                 http_status = exc.code if isinstance(exc, HTTPError) else None
                 if attempt == 0:
+                    first_failure = {"type": error, "seconds": round(time.monotonic() - started, 3)}
+                    if http_status is not None:
+                        first_failure["http_status"] = http_status
                     time.sleep(5)
         if error:
             failure = {"check": label, "error": error, "attempts": 2, "total_seconds": round(time.monotonic() - started, 3)}
+            failure["first_failure"] = first_failure
             if http_status is not None:
                 failure["http_status"] = http_status
             results.append(failure)
@@ -101,8 +132,13 @@ def report(results):
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write("## CivicScope production checks\n\n")
             for result in results:
-                state = "FAILED" if "error" in result else "SLOW" if result.get("slow") else "OK"
-                stream.write(f"- {result['check']}: {state}; {result.get('total_seconds', 0)} seconds total\n")
+                if "error" in result:
+                    state = "FAILED"
+                elif result.get("retried"):
+                    state = "RECOVERED after retry"
+                else:
+                    state = "SLOW" if result.get("slow") else "OK"
+                stream.write(f"- {result['check']} — {state} in {result.get('total_seconds', 0)} seconds total\n")
             stream.write(f"\nSource verification: {freshness_result}. See structured log for source details.\n")
             for name, state in source_results.items():
                 stream.write(f"- {name}: {state}\n")

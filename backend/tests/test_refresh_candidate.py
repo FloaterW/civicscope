@@ -6,6 +6,7 @@ import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,7 +30,7 @@ def artifact_dirs(tmp_path):
         directory.mkdir()
         put_json(directory / "demo_seed.json", seed)
         (directory / "statcan_ct_metrics.csv").write_text("geoid,year\ntract,2021\n")
-        (directory / "transit_scores.csv").write_text("geoid,transit_score\ntract,42\n")
+        (directory / "transit_scores.csv").write_text("geoid,transit_route_count,transit_score\ntract,1,50.0\n")
         put_json(directory / "transit_routes.geojson", {"type": "FeatureCollection", "features": [
             {"properties": {"agency_id": agency}} for agency in GTFS_FEEDS
         ]})
@@ -37,13 +38,30 @@ def artifact_dirs(tmp_path):
             "coverage_status": "complete", "included_agencies": [{"id": agency} for agency in GTFS_FEEDS],
             "method_version": METHOD_VERSION,
             "service_calendar_policy": service_calendar_policy(datetime(2026, 12, 7).date()),
-            "artifacts": {name: {"sha256": refresh.digest(directory / name)} for name in ("transit_scores.csv", "transit_routes.geojson")},
+            "artifacts": {
+                "transit_scores.csv": {"sha256": refresh.digest(directory / "transit_scores.csv"), "tract_count": 1},
+                "transit_routes.geojson": {
+                    "sha256": refresh.digest(directory / "transit_routes.geojson"), "feature_count": len(GTFS_FEEDS),
+                },
+            },
         })
     return before, after
 
 
 def test_complete_transit_candidate_passes(artifact_dirs):
     refresh.validate_candidate("transit", *artifact_dirs)
+
+
+@pytest.mark.parametrize("row", ["1,49.9", "1,nan", "-1,50.0", "9999,50.0", ",", "1.5,50.0"])
+def test_rejects_transit_value_drift_even_with_a_matching_digest(artifact_dirs, row):
+    before, after = artifact_dirs
+    path = after / "transit_scores.csv"
+    path.write_text(f"geoid,transit_route_count,transit_score\ntract,{row}\n")
+    manifest = json.loads((after / "transit_manifest.json").read_bytes())
+    manifest["artifacts"][path.name]["sha256"] = refresh.digest(path)
+    put_json(after / "transit_manifest.json", manifest)
+    with pytest.raises(ValueError, match="Transit"):
+        refresh.validate_candidate("transit", before, after)
 
 
 def test_cmhc_supported_cells_exclude_unpublished_years_and_keep_zero(tmp_path):
@@ -59,10 +77,48 @@ def test_cmhc_supported_cells_exclude_unpublished_years_and_keep_zero(tmp_path):
 def test_cmhc_candidate_cannot_drop_an_existing_tract_value(artifact_dirs):
     before, after = artifact_dirs
     for directory in (before, after):
-        put_json(directory / "cmhc_seed.json", {"metadata": {"years": [2022, 2023]}})
-        (directory / "cmhc_ct_metrics.csv").write_text("geoid,year,housing_starts_total,housing_completions\ntract,2022,1,0\ntract,2023,2,\n")
+        put_json(directory / "demo_seed.json", {"geographies": [
+            {"geoid": "city", "name": "Toronto", "type": "municipality"},
+            {"geoid": "5350001.00", "county": "Toronto", "type": "census_tract"},
+        ]})
+        years = [2023, 2024, 2025]
+        put_json(directory / "cmhc_seed.json", {"metadata": {"years": [2022, *years]}, "metrics": [
+            {"geoid": "city", "year": year, "rental_universe": 7,
+             "housing_starts_total": 1 if year == 2022 else 2, "housing_completions": 0}
+            for year in [2022, *years]
+        ]})
+        (directory / "cmhc_tract_zone_crosswalk.csv").write_text(
+            "geoid,zone_code,zone_name,match_type\n5350001.00,01,South,direct\n"
+        )
+        (directory / "cmhc_zone_rms.csv").write_text("zone_name,year,vacancy_rate,average_rent_total,rental_universe\n"
+            + "".join(f"South,{year},2,1750,7\n" for year in years))
+        (directory / "cmhc_tract_rms.csv").write_text("geoid,year,rental_universe\n"
+            + "".join(f"5350001.00,{year},7\n" for year in years))
+        (directory / "cmhc_ct_metrics.csv").write_text(
+            "geoid,year,housing_starts_total,housing_starts_total_source,housing_completions,housing_completions_source\n"
+            "5350001.00,2022,1,official,0,official\n"
+            + "".join(f"5350001.00,{year},2,official,0,official\n" for year in years)
+        )
     refresh.validate_candidate("cmhc", before, after)
-    (after / "cmhc_ct_metrics.csv").write_text("geoid,year,housing_starts_total,housing_completions\ntract,2022,1,0\ntract,2023,,\n")
+    rental_file = after / "cmhc_tract_rms.csv"
+    original = rental_file.read_text()
+    rental_file.write_text(original.replace("2025,7", "2025,6"))
+    with pytest.raises(ValueError, match="do not reconcile"):
+        refresh.validate_candidate("cmhc", before, after)
+    rental_file.write_text(original)
+    construction = after / "cmhc_ct_metrics.csv"
+    original = construction.read_text()
+    for bad_count in (0, 2):
+        construction.write_text(original.replace("2022,1,official", f"2022,{bad_count},official"))
+        with pytest.raises(ValueError, match="construction totals do not reconcile"):
+            refresh.validate_candidate("cmhc", before, after)
+    construction.write_text(original.replace("2023,2,official,0", "2023,2,official,1"))
+    with pytest.raises(ValueError, match="construction totals do not reconcile"):
+        refresh.validate_candidate("cmhc", before, after)
+    construction.write_text(original.replace("2023,2,official", "2023,2,estimated_parent"))
+    with pytest.raises(ValueError, match="Missing direct CMHC tract"):
+        refresh.validate_candidate("cmhc", before, after)
+    construction.write_text(original.replace("2023,2,official", "2023,,"))
     with pytest.raises(ValueError, match="removed 1 supported CMHC tract cells"):
         refresh.validate_candidate("cmhc", before, after)
 
@@ -70,6 +126,7 @@ def test_cmhc_candidate_cannot_drop_an_existing_tract_value(artifact_dirs):
 @pytest.mark.parametrize("fault", [
     "partial", "agency", "omitted_agency", "overlay", "missing_tract", "duplicate_tract",
     "hash", "geographies", "missing_artifact", "missing_policy", "incomplete_week", "unfiltered",
+    "wrong_feature_count", "wrong_tract_count",
 ])
 def test_rejects_invalid_transit_candidate(artifact_dirs, fault):
     before, after = artifact_dirs
@@ -98,6 +155,10 @@ def test_rejects_invalid_transit_candidate(artifact_dirs, fault):
         (after / "transit_scores.csv").write_text("geoid,transit_score\ntract,42\ntract,42\n")
     elif fault == "hash":
         manifest["artifacts"]["transit_routes.geojson"]["sha256"] = "incorrect"
+    elif fault == "wrong_feature_count":
+        manifest["artifacts"]["transit_routes.geojson"]["feature_count"] += 1
+    elif fault == "wrong_tract_count":
+        manifest["artifacts"]["transit_scores.csv"]["tract_count"] += 1
     elif fault == "geographies":
         put_json(after / "demo_seed.json", {"geographies": []})
     else:
@@ -330,7 +391,7 @@ def test_freshness_uses_verified_checks_not_observation_year(tmp_path, monkeypat
     db = MagicMock()
     db.query.return_value.scalar.side_effect = [2021, 2025]
     db.query.return_value.filter.return_value.scalar.return_value = None
-    db.query.return_value.count.return_value = 1359
+    db.query.return_value.count.return_value = 1363
     result = data_status.build_data_status(db)
     assert [s["observation_year"] for s in result["sources"]] == [2021, 2025, None]
     assert all(s["check_status"] == expected for s in result["sources"])
@@ -347,19 +408,39 @@ def monitor():
     return module
 
 
-def test_monitor_recovers_cold_start_without_masking_retry(monitor, monkeypatch):
-    responses = iter([TimeoutError("sleeping"), (b'{"status":"ok"}', 0.2), (b'CivicScope', 0.1), (b'{"population":100}', 0.1), (b'{"geography_count":1359}', 0.1), (json.dumps(archive_response()).encode(), 0.1)])
+def test_monitor_recovers_cold_start_without_masking_retry(monitor, monkeypatch, tmp_path):
+    responses = iter([TimeoutError("sleeping"), (b'{"status":"ok"}', 0.2), (b'CivicScope', 0.1), (b'{"population":100}', 0.1), (b'{"geography_count":1363}', 0.1), (json.dumps(archive_response()).encode(), 0.1)])
     def read(url):
         result = next(responses)
         if isinstance(result, Exception):
             raise result
         return result
     monkeypatch.setattr(monitor, "read", read)
-    monkeypatch.setattr(monitor.time, "sleep", MagicMock())
+    clock = iter([0.0, 60.0, 65.2])
+    monkeypatch.setattr(monitor, "time", SimpleNamespace(monotonic=lambda: next(clock, 65.3), sleep=MagicMock()))
     results = monitor.check("https://api.example", "https://frontend.example")
     assert len(results) == 5
     assert results[0]["retried"] is True
+    assert results[0]["slow"] and results[0]["total_seconds"] == 65.2
+    assert results[0]["seconds"] == 0.2
+    assert results[0]["first_failure"] == {"type": "TimeoutError", "seconds": 60.0}
     assert not any("error" in result for result in results)
+    summary = tmp_path / "monitor.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert monitor.report(results) == 0
+    assert "RECOVERED after retry in 65.2 seconds" in summary.read_text(encoding="utf-8")
+
+
+def test_monitor_rejects_ambiguous_evidence_without_invalidating_other_sources(monitor):
+    duplicate = {"source": "census", "check_status": "checked"}
+    checks = monitor.source_checks({"sources": [
+        duplicate, None, {"source": "cmhc", "check_status": "checked"}, duplicate,
+        {"source": "transit", "check_status": "checked", "coverage": "unrecognized"},
+    ]})
+    assert [monitor.source_verified(row) for row in checks] == [False, True, False]
+    for rows in [None, {}, ["malformed"]]:
+        assert all(row["status"] == "unknown" for row in monitor.source_checks({"sources": rows}))
 
 
 def test_monitor_reports_persistent_invalid_content_and_continues(monitor, monkeypatch):
@@ -369,7 +450,7 @@ def test_monitor_reports_persistent_invalid_content_and_continues(monitor, monke
         if "summary" in url:
             return b'{"population":100}', 0.1
         if "data-status" in url:
-            return b'{"geography_count":1359}', 0.1
+            return b'{"geography_count":1363}', 0.1
         if "trreb-archive" in url:
             return json.dumps(archive_response()).encode(), 0.1
         return b'CivicScope', 0.1
@@ -403,7 +484,7 @@ def test_monitor_preserves_http_status_without_sensitive_response(monitor, monke
 @pytest.mark.parametrize("status,expected", [("checked", "success"), ("overdue", "failure"), ("unknown", "failure")])
 def test_monitor_reports_freshness_separately_from_availability(monitor, monkeypatch, tmp_path, status, expected):
     def read(url):
-        payload = archive_response() if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1359,
+        payload = archive_response() if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1363,
             "sources": [{"source": name, "check_status": status, "coverage": "complete" if name == "transit" else None}
                         for name in ("census", "cmhc", "transit")]}
         return (b"CivicScope" if url == "https://frontend.example" else json.dumps(payload).encode()), 0.1
@@ -421,7 +502,7 @@ def test_monitor_reports_freshness_separately_from_availability(monitor, monkeyp
 def test_recent_partial_transit_keeps_only_its_source_incident_open(monitor, monkeypatch, tmp_path, coverage):
     def read(url):
         payload = archive_response() if "trreb-archive" in url else {
-            "status": "ok", "population": 100, "geography_count": 1359,
+            "status": "ok", "population": 100, "geography_count": 1363,
             "sources": [{"source": name, "check_status": "checked", "coverage": coverage}
                         for name in ("census", "cmhc", "transit")],
         }
@@ -461,11 +542,11 @@ def test_monitor_emits_each_sources_independent_result(monitor, monkeypatch, tmp
     assert json.loads(outputs["source_results"]) == {"census": "success", "cmhc": "failure", "transit": "failure"}
 
 
-@pytest.mark.parametrize("field,value", [("median_price", True), ("median_price", float("nan")), ("property_days", float("inf")), ("sales", True), ("preview_only", True)])
+@pytest.mark.parametrize("field,value", [("median_price", True), ("median_price", float("nan")), ("property_days", float("inf")), ("sales", True), ("preview_only", True), ("source_sha256", "bad-hash"), ("archive_sha256", "z" * 64)])
 def test_archive_monitor_rejects_invalid_values(monitor, monkeypatch, field, value):
     payload = {**archive_response(), field: value}
     def read(url):
-        data = payload if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1359}
+        data = payload if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1363}
         return (b"CivicScope" if url == "https://frontend.example" else json.dumps(data).encode()), 0.1
     monkeypatch.setattr(monitor, "read", read)
     monkeypatch.setattr(monitor.time, "sleep", MagicMock())

@@ -2,7 +2,9 @@
 
 import { CalendarRange, ChartLine, ChevronDown, Database, Download, SlidersHorizontal } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useId } from "react";
+import { useId, useState } from "react";
+import { downloadFile } from "@/lib/reporting";
+import { reportClientError } from "@/lib/error-reporting";
 
 import {
   TREND_FREQUENCIES, TREND_METRICS, TREND_SOURCES,
@@ -37,6 +39,21 @@ const icon = "ml-2 h-4 w-4 shrink-0 text-civic-muted";
 const action = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-civic-line px-3 text-sm font-medium text-civic-ink enabled:hover:bg-civic-subtle disabled:cursor-not-allowed disabled:text-civic-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal";
 
 export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, data, loading, error, onRetry }: Props) {
+  const [image, setImage] = useState<"idle" | "busy" | "failed">("idle");
+  async function downloadChart() {
+    if (!data || image === "busy") return;
+    setImage("busy");
+    try {
+      const { png, trendArtwork } = await import("@/lib/report-graphics");
+      await document.fonts.ready;
+      const blob = await png(trendArtwork(view, data));
+      downloadFile(blob, `civicscope-${view.metric}-${view.frequency}.png`);
+      setImage("idle");
+    } catch {
+      setImage("failed");
+      reportClientError("graphic_export");
+    }
+  }
   const id = useId();
   const showMarkets = level === "municipality" && trrebEnabled;
   const source = TREND_METRICS[view.metric].source;
@@ -103,11 +120,18 @@ export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, d
                   {frequencies.map(key => <option key={key} value={key}>{key === "annual" ? "Annual" : "Monthly"}</option>)}
                 </SelectControl>
               </div>}
-              <button type="button" disabled={!ready} onClick={() => data && downloadTrendCsv(view, data)}
-                className={`${action} ${showFrequency ? "lg:ml-auto" : "sm:ml-auto"}`} title="Download all periods for this metric">
-                <Download aria-hidden="true" className="h-4 w-4" />Download trend CSV
-              </button>
+              <div className={`flex flex-wrap gap-2 ${showFrequency ? "lg:ml-auto" : "sm:ml-auto"}`}>
+                <button type="button" disabled={!ready} onClick={() => data && downloadTrendCsv(view, data)}
+                  className={action} title="Download all periods for this metric">
+                  <Download aria-hidden="true" className="h-4 w-4" />Download trend CSV
+                </button>
+                <button type="button" disabled={!ready || image === "busy"} onClick={downloadChart}
+                  className={action}>
+                  {image === "busy" ? "Preparing…" : "Download chart PNG"}
+                </button>
+              </div>
             </div>
+            {image === "failed" && <p role="alert" className="text-sm">The chart couldn’t be saved. Try again.</p>}
             {loading ? <LoadingTrends />
               : error ? <div role="alert" className="flex min-h-80 flex-col items-start gap-3 text-sm">
                   <p>{error}</p>

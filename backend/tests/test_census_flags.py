@@ -58,3 +58,28 @@ def test_tract_rejects_missing_flags(monkeypatch):
     monkeypatch.setattr(load_tract_census, "urlopen", lambda *a, **k: io.BytesIO(b"REF_AREA,CHARACTERISTIC,OBS_VALUE\n"))
     with pytest.raises(ValueError, match="omitted FLAG"):
         load_tract_census.fetch_batch(["2021S05075320001_00"])
+
+
+@pytest.mark.parametrize("value", ["NaN", "inf", "-1", "1.2"])
+def test_rejects_invalid_counts_without_losing_suppression(value):
+    header = "REF_AREA,CHARACTERISTIC,OBS_VALUE,FLAG\n"
+    with pytest.raises(ValueError, match="Census"):
+        load_census.parse_profile_csv_text(header + f"2021A00053520005,1,{value},\n", require_flags=True)
+    assert load_census.parse_profile_csv_text(header + f"2021A00053520005,1,{value},6\n", require_flags=True)[0].population is None
+
+
+@pytest.mark.parametrize("extra,match", [
+    ("2021,1,100,", "Duplicate"),
+    ("2016,2,100,", "2021 Census"),
+    ("2021,1478,100.1,", "Invalid Census"),
+    ("2021,2,100", "omitted FLAG"),
+])
+def test_rejects_ambiguous_census_rows_for_both_geography_levels(monkeypatch, extra, match):
+    def sample(geoid):
+        return f"REF_AREA,TIME_PERIOD,CHARACTERISTIC,OBS_VALUE,FLAG\n{geoid},2021,1,50,\n{geoid},{extra}\n"
+    with pytest.raises(ValueError, match=match):
+        load_census.parse_profile_csv_text(sample("2021A00053520005"), require_flags=True)
+    tract = "2021S05075320001_00"
+    monkeypatch.setattr(load_tract_census, "urlopen", lambda *a, **k: io.BytesIO(sample(tract).encode()))
+    with pytest.raises(ValueError, match=match):
+        load_tract_census.fetch_batch([tract])

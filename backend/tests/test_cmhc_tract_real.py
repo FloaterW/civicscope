@@ -132,8 +132,8 @@ def test_correct_metro_area_is_used_for_construction_and_rent(client):
         assert (metric["housing_starts_total"], metric["average_rent_total"], metric["vacancy_rate"]) == {
             "5320001.00": (6, 1743, 4.7), "5370206.00": (3, 1977, 2.0),
         }[item["geoid"]]
-        assert metric["starts_source"] == "official"
-        assert metric["completions_source"] == "estimated"
+        assert metric["housing_completions"] == {"5320001.00": 6, "5370206.00": 0}[item["geoid"]]
+        assert metric["starts_source"] == metric["completions_source"] == "official"
         assert metric["average_rent_total_source"] == metric["vacancy_rate_source"] == "survey_zone"
 
 

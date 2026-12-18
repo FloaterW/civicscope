@@ -144,14 +144,14 @@ test.describe("CivicScope dashboard regressions", () => {
 
     const map = page.getByTestId("civic-map");
     await expect(page.getByText("Rent burden by census tract")).toBeVisible();
-    await expect(page.getByTestId("summary-panel")).toContainText("1,334 GTA census tracts");
+    await expect(page.getByTestId("summary-panel")).toContainText("1,338 GTA census tracts");
     // The refreshed Census archive supplies published values wherever reported;
     // unavailable values stay unavailable, without claiming estimates exist.
     await expect(
       page.getByTestId("data-quality-badge").filter({ hasText: "Official tract metrics" })
     ).toHaveCount(1);
     await expect(map).toHaveAttribute("data-geography-type", "census_tract", { timeout: 30000 });
-    await expect(map).toHaveAttribute("data-feature-count", "1334", { timeout: 30000 });
+    await expect(map).toHaveAttribute("data-feature-count", "1338", { timeout: 30000 });
     await expect(page.getByTestId("detail-panel")).toContainText("Estimated and unavailable tract values are labeled");
 
     await page.getByTestId("geography-search").fill("5350001.00");
@@ -426,7 +426,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(map).toHaveAttribute("data-feature-count", "25");
 
     await page.getByRole("button", { name: "Census tracts" }).click();
-    await expect(map).toHaveAttribute("data-feature-count", "1334", { timeout: 30000 });
+    await expect(map).toHaveAttribute("data-feature-count", "1338", { timeout: 30000 });
     await expect(map).toHaveAttribute("data-geography-type", "census_tract");
 
     await page.getByRole("button", { name: "Municipalities" }).click();
@@ -435,7 +435,7 @@ test.describe("CivicScope dashboard regressions", () => {
 
     await page.getByRole("button", { name: "Census tracts" }).click();
     await expect(map).toHaveAttribute("data-geography-type", "census_tract");
-    await expect(map).toHaveAttribute("data-feature-count", "1334");
+    await expect(map).toHaveAttribute("data-feature-count", "1338");
 
     expect(apiErrors).toEqual([]);
   });
@@ -530,10 +530,12 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(page.getByLabel("Census data year", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("dashboard-toolbar")).toContainText("GTFS snapshot");
     const coverage = page.getByTestId("transit-coverage-notice");
-    await expect(coverage).toContainText("All 5 configured agencies included");
+    await expect(coverage).toContainText("All 7 configured agencies included");
     await expect(coverage).toContainText("TTC");
     await expect(coverage).toContainText("Brampton Transit");
-    await expect(coverage).toContainText("2026-12-07 to 2026-12-13");
+    await expect(coverage).toContainText("UP Express");
+    await expect(coverage).toContainText("Oakville Transit");
+    await expect(coverage).toContainText("2026-12-13 to 2026-12-19");
     await expect(coverage).not.toContainText("Not included");
     await expect(page.getByText(/all GTA transit agencies/i)).toHaveCount(0);
     const comparisonPanel = page.getByTestId("comparison-panel");
@@ -551,11 +553,33 @@ test.describe("CivicScope dashboard regressions", () => {
     const panel = page.getByTestId("detail-panel");
     await expect(panel).toContainText("Brampton census tract");
     await expect(panel.locator('[data-metric="transit_route_count"] .tabular-nums')).toContainText("15");
-    await expect(panel.locator('[data-metric="transit_score"] .tabular-nums')).toContainText("70");
+    await expect(panel.locator('[data-metric="transit_score"] .tabular-nums')).toHaveText(/^69(?:\.0)?(?:derived)?$/);
     const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/transit-routes");
-    await page.getByRole("button", { name: "Transit", exact: true }).click();
+    const transit = page.getByRole("button", { name: "Transit", exact: true });
+    await transit.focus();
+    await transit.press("Enter");
     expect(new URL((await response).url()).searchParams.get("detail")).toBe("display");
     await expect(page.getByRole("checkbox", { name: "Brampton Transit" })).toBeEnabled();
+    await page.keyboard.press("Tab");
+    const clear = page.getByRole("button", { name: "Clear all", exact: true });
+    await expect(clear).toBeFocused();
+    await clear.press("Enter");
+    await expect(page.getByRole("button", { name: "Browse route details (0)" })).toBeDisabled();
+    const oakville = page.getByRole("checkbox", { name: "Oakville Transit" });
+    await oakville.focus();
+    await oakville.press("Space");
+    const browse = page.getByRole("button", { name: "Browse route details (35)" });
+    await browse.press("Enter");
+    const routes = page.getByRole("list", { name: "Visible transit routes" });
+    await expect(routes.getByRole("listitem").first()).toBeInViewport();
+    await page.keyboard.press("Tab");
+    await expect(routes).toBeFocused();
+    await expect(routes.getByRole("listitem")).toHaveCount(35);
+    await expect(routes.getByRole("listitem").filter({ hasText: /^Oakville Transit — / })).toHaveCount(35);
+    await page.keyboard.press("Escape");
+    await expect(transit).toBeFocused();
+    await expect(transit).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("data-transit-visible", "false");
   });
 
   test("transit overlay is lazy, retries failures, and enables only published route categories", async ({ page }, testInfo) => {
@@ -635,6 +659,8 @@ test.describe("CivicScope dashboard regressions", () => {
 
     await page.getByRole("button", { name: "Clear all", exact: true }).click();
     await expect(subway).not.toBeChecked();
+    await expect(page.locator("#transit-route-details")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Browse route details (0)" })).toBeDisabled();
     await expect(page.getByTestId("civic-map")).toHaveAttribute("data-transit-visible", "false");
     await page.getByRole("button", { name: "Select all", exact: true }).click();
     await expect(subway).toBeChecked();
@@ -1211,6 +1237,25 @@ test.describe("CivicScope dashboard regressions", () => {
     }
   });
 
+  test("published completions preserve real zeros and replace older parent estimates", async ({ page }) => {
+    await blockExternalMapAssets(page);
+    await page.goto("/?level=census_tract&metric=housing_completions&geoid=5350017.01&year=2022");
+    const year = page.getByLabel("CMHC data year", { exact: true });
+    const panel = page.getByTestId("detail-panel");
+    const completions = panel.locator('[data-topic="construction"] [data-metric="housing_completions"]');
+    await expect(completions.getByTestId("parent-est-flag")).toBeVisible();
+    for (const [period, value] of [["2023", "0"], ["2024", "770"], ["2025", "206"]]) {
+      await year.selectOption(period);
+      await expect(completions.locator(".tabular-nums")).toHaveText(new RegExp(`^${value}\\s*CMHC tract data$`));
+      await expect(completions.getByTestId("official-flag")).toBeVisible();
+      await expect(completions.getByTestId("parent-est-flag")).toHaveCount(0);
+      await expect(panel.getByTestId("data-quality-badge")).toHaveText("Official CMHC tract values");
+    }
+    await year.selectOption("2022");
+    await expect(completions.getByTestId("parent-est-flag")).toBeVisible();
+    await expect(completions.getByTestId("official-flag")).toHaveCount(0);
+  });
+
   test("a parent-tract-allocated tract is flagged 'est. (CMHC parent tract)'", async ({ page }) => {
     await blockExternalMapAssets(page);
     await page.goto("/");
@@ -1230,6 +1275,34 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(panel).toContainText("CMHC parent tract");
   });
 
+  test("tract rental counts switch between published, estimated and missing without carrying over", async ({ page }) => {
+    await page.goto("/?level=census_tract&metric=average_rent_total&year=2025&geoid=5350017.01");
+    const panel = page.getByTestId("detail-panel");
+    const stock = panel.locator('[data-metric="rental_universe"]');
+    const rent = panel.locator('[data-metric="average_rent_total"]');
+    const year = page.getByLabel("CMHC data year", { exact: true });
+    const missing = panel.getByText("No rental unit count is available for this tract and survey year.");
+    await expect(stock).toContainText("770");
+    await expect(stock).toContainText("Published tract count");
+    await expect(rent).toContainText("Survey zone");
+    await year.selectOption("2022");
+    await expect(stock).toContainText("674");
+    await expect(stock).toContainText("Estimated from municipality");
+    await expect(rent).toContainText("Parent municipality");
+    await year.selectOption("2023");
+    await expect(missing).toBeVisible();
+    await expect(stock).toHaveCount(0);
+    await expect(rent).toContainText("$2,114");
+    await year.selectOption("2025");
+    await page.getByTestId("geography-search").fill("5350200.01");
+    await page.getByRole("option").filter({ hasText: "5350200.01" }).click();
+    await expect(panel.getByTestId("detail-panel-header")).toContainText("5350200.01");
+    await expect(stock).toContainText("1,492");
+    await expect(stock).toContainText("Published tract count");
+    await expect(missing).toHaveCount(0);
+    await expect(rent).toContainText("$1,630");
+  });
+
   test("census tract CMHC rent varies by survey zone, not flat per city", async ({ request }) => {
     const response = await request.get(
       `${API_BASE}/api/map-data?metric=average_rent_total&type=census_tract&detail=display&year=2024`
@@ -1237,15 +1310,15 @@ test.describe("CivicScope dashboard regressions", () => {
     expect(response.ok()).toBeTruthy();
     const payload = (await response.json()) as MapPayload;
 
-    expect(payload.metadata.data_quality.metric_status).toBe("mixed");
-    expect(payload.metadata.data_quality.label).toContain("municipal fallback");
+    expect(payload.metadata.data_quality.metric_status).toBe("zone");
+    expect(payload.metadata.data_quality.label).toBe("CMHC survey-zone values");
 
     const toronto = payload.features.filter((f) => f.properties.name?.includes("Toronto census tract"));
     const values = new Set(toronto.map((f) => (f.properties as Record<string, unknown>).value));
     expect(values.size).toBeGreaterThan(5);
   });
 
-  test("a combined-zone municipality discloses its shared CMHC survey zone", async ({ page }) => {
+  test("Richmond Hill uses its own CMHC municipal figures", async ({ page }) => {
     await blockExternalMapAssets(page);
     await page.goto("/");
     // Municipality mode (default). Select a CMHC metric so rental data loads.
@@ -1254,8 +1327,9 @@ test.describe("CivicScope dashboard regressions", () => {
     await page.getByRole("option").filter({ hasText: "Richmond Hill" }).first().click();
 
     const panel = page.getByTestId("detail-panel");
-    await expect(panel.getByTestId("survey-zone-note")).toBeVisible();
-    await expect(panel.getByTestId("survey-zone-note")).toContainText("Richmond Hill / Vaughan / King");
+    await expect(panel.locator('[data-metric="vacancy_rate"] .tabular-nums')).toContainText("2.4%");
+    await expect(panel.locator('[data-metric="average_rent_total"] .tabular-nums')).toContainText("$1,726");
+    await expect(panel.getByTestId("survey-zone-note")).toHaveCount(0);
   });
 
   test("map legend is titled with the metric and split into quantile classes", async ({ page }) => {
@@ -1522,7 +1596,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await page.goto("/");
     await page.getByLabel("Map metric").selectOption("transit_score");
     await expect(page.getByTestId("transit-coverage-notice")).toContainText(
-      "All 5 configured agencies included"
+      "All 7 configured agencies included"
     );
     await page.getByTestId("geography-search").fill("5350001.00");
     await page.getByRole("option").filter({ hasText: "5350001.00" }).click();

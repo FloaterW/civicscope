@@ -45,7 +45,7 @@ def test_packaged_transit_includes_all_configured_agencies_and_verifiable_artifa
         assert len(bytes.fromhex(agency["feed_sha256"])) == 32
     features = json.loads((directory / "transit_routes.geojson").read_bytes())["features"]
     assert manifest["artifacts"]["transit_routes.geojson"]["feature_count"] == len(features)
-    assert manifest["artifacts"]["transit_scores.csv"]["tract_count"] == 1334
+    assert manifest["artifacts"]["transit_scores.csv"]["tract_count"] == 1338
     for feature in features:
         assert feature["geometry"]["type"] == "LineString"
         assert len(feature["geometry"]["coordinates"]) > 1
@@ -76,7 +76,7 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
     monkeypatch.setattr(load_transit, "MIN_AGENCIES", 1)
     monkeypatch.setattr(load_transit, "download_feed", lambda *args, **kwargs: (feed, True))
     monkeypatch.setattr(load_transit, "compute_scores_postgis", lambda *args: {
-        "tract-a": (0, 0.0), "tract-b": (12, 65.5),
+        "tract-a": (0, 0.0), "tract-b": (1, 100.0),
     })
     monkeypatch.setenv("DATABASE_URL", "sqlite://")
     monkeypatch.setattr(sys, "argv", [
@@ -89,7 +89,7 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
     with (candidate / "transit_scores.csv").open(newline="", encoding="utf-8") as handle:
         assert list(csv.DictReader(handle)) == [
             {"geoid": "tract-a", "transit_route_count": "0", "transit_score": "0.0"},
-            {"geoid": "tract-b", "transit_route_count": "12", "transit_score": "65.5"},
+            {"geoid": "tract-b", "transit_route_count": "1", "transit_score": "100.0"},
         ]
     names = refresh_candidate.ARTIFACTS["transit"]
     evidence = {"sources": {"transit": {
@@ -107,7 +107,7 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
         (folder / "demo_seed.json").write_bytes(json.dumps(seed).encode())
     refresh_candidate.validate_candidate("transit", candidate, checkout)
     manifest = json.loads((checkout / "transit_manifest.json").read_bytes())
-    assert manifest["method_version"] == "routes-within-800m-service-week-v3"
+    assert manifest["method_version"] == "routes-within-800m-service-week-v4"
     assert manifest["normalization"]["universe"] == "all-supported-census-tracts-including-zero-route-tracts"
     assert manifest["service_calendar_policy"] == {
         "method": "active-trips-over-seven-service-dates", "calendar_filtering": True,
@@ -118,3 +118,15 @@ def test_generated_transit_candidate_hashes_survive_lf_checkout(tmp_path, monkey
         assert evidence["sources"]["transit"]["artifacts"][name]["sha256"] == packaged_digest(checkout / name)
     assert manifest["artifacts"]["transit_scores.csv"]["sha256"] == packaged_digest(checkout / "transit_scores.csv")
     assert "transit" in verified_sources(checkout)
+
+    # A bad shape late in the run must leave every existing file unchanged.
+    previous = {name: (candidate / name).read_bytes() for name in names}
+    monkeypatch.setattr(load_transit, "compute_scores_postgis", lambda *_: {"tract-a": (9, 45.0)})
+
+    def broken_shape(*_):
+        raise ValueError("Invalid shape")
+
+    monkeypatch.setattr(transit_routes, "write_routes", broken_shape)
+    with pytest.raises(ValueError, match="Invalid shape"):
+        load_transit.main()
+    assert previous == {name: (candidate / name).read_bytes() for name in names}

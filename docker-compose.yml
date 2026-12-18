@@ -39,10 +39,13 @@ services:
     build:
       context: ./frontend
       target: builder
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://civicscope-gold.vercel.app}
     container_name: civicscope-frontend
     user: "0:0"
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://civicscope-gold.vercel.app}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
     depends_on:

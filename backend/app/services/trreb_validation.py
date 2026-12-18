@@ -29,7 +29,7 @@ def validate_observation(row, pins=None):
     for field in ('median_price', 'sales', 'property_days', 'listing_days'):
         if type(row[field]) is not int or row[field] < 0:
             raise ValueError('Invalid resale headline statistic')
-    if type(row['source_page']) is not int or row['source_page'] < 1:
+    if type(row['source_page']) is not int or row['source_page'] != (5 if family == 'resale_annual' else 3):
         raise ValueError('Invalid source page')
     if not isinstance(row['source_sha256'], str) or not re.fullmatch('[0-9a-f]{64}', row['source_sha256']):
         raise ValueError('Invalid source fingerprint')
@@ -44,6 +44,7 @@ def validate_observation(row, pins=None):
         raise ValueError('Invalid attribution or geography/vintage disclosure')
     if not isinstance(row['warnings'], list):
         raise ValueError('Invalid source warnings')
+    seen = set()
     for warning in row['warnings']:
         if not isinstance(warning, dict) or set(warning) != {'area', 'field', 'reported', 'children_sum', 'difference'}:
             raise ValueError('Invalid source warning')
@@ -51,5 +52,10 @@ def validate_observation(row, pins=None):
             raise ValueError('Invalid source warning context')
         for field in ('reported', 'children_sum', 'difference'):
             value = warning[field]
-            if type(value) not in {int, float} or abs(value) > 10**18 or not math.isfinite(value):
+            if type(value) not in {int, float} or abs(value) > 10**18 or not math.isfinite(value) or value != int(value):
                 raise ValueError('Invalid source warning value')
+        key = (warning['area'], warning['field'])
+        if (key in seen or min(warning['reported'], warning['children_sum']) < 0
+                or not warning['difference'] or warning['reported'] - warning['children_sum'] != warning['difference']):
+            raise ValueError('Inconsistent or duplicate source warning')
+        seen.add(key)

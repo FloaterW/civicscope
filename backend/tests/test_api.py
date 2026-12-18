@@ -4,6 +4,17 @@ def test_health_endpoint(client):
     assert response.json()["status"] == "ok"
 
 
+def test_cors_allows_dashboard_to_observe_backoff_without_broadening_origins(client):
+    from app.core.config import settings
+
+    origin = settings.cors_origins[0]
+    response = client.get("/health", headers={"Origin": origin})
+    assert response.headers["access-control-allow-origin"] == origin
+    assert "retry-after" in response.headers["access-control-expose-headers"].lower().split(", ")
+    other = client.get("/health", headers={"Origin": "https://foreign.invalid"})
+    assert "access-control-allow-origin" not in other.headers
+
+
 def test_health_endpoint_returns_503_when_database_is_unavailable(
     client, db_session, monkeypatch
 ):
@@ -105,6 +116,8 @@ def test_transit_snapshot_discloses_actual_agency_coverage(client):
         "go_transit",
         "durham",
         "brampton",
+        "up_express",
+        "oakville",
     }
     assert manifest["missing_agencies"] == []
     assert manifest["service_calendar_policy"]["calendar_filtering"] is True
@@ -119,6 +132,8 @@ def test_transit_snapshot_discloses_actual_agency_coverage(client):
     assert map_payload["metadata"]["data_quality"]["metric_status"] == "derived"
     assert map_payload["metadata"]["transit_snapshot"] == manifest
     assert "Brampton Transit" in map_payload["metadata"]["data_quality"]["description"]
+    assert "UP Express" in map_payload["metadata"]["data_quality"]["description"]
+    assert "Oakville Transit" in map_payload["metadata"]["data_quality"]["description"]
 
 
 def test_tract_missing_value_is_unavailable_not_fabricated(client):
@@ -252,7 +267,7 @@ def test_recent_starts_match_published_counts_in_each_cma(client):
         ).json()
         assert payload["metadata"]["data_quality"]["metric_status"] == "official"
         rows = {f["properties"]["geoid"]: f["properties"] for f in payload["features"]}
-        assert len(rows) == 1334
+        assert len(rows) == 1338
         for row in rows.values():
             assert row["cmhc_metrics"]["starts_source"] == "official"
             assert row["value"] is not None
@@ -299,11 +314,20 @@ def test_compare_endpoint_preserves_requested_ids(client):
 
 
 def test_summary_endpoint_filters_to_census_tracts(client):
-    response = client.get("/api/summary?type=census_tract")
+    response = client.get("/api/summary?type=census_tract&year=2025")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["region_count"] > 1000
-    assert payload["population"] > 0
+    assert payload["region_count"] == 1338
+    assert payload["population"] == 6677837
+    assert len({g["county"] for g in payload["selected_geographies"]}) == 23
+    assert "Brock and Scugog" in payload["notes"][-1]
+    municipal = client.get("/api/summary?type=municipality&year=2025").json()
+    omitted = client.get("/api/summary?type=municipality&ids=3518039,3518020&year=2025").json()
+    for field in ("population", "housing_starts_total", "housing_completions"):
+        assert payload[field] + omitted[field] == municipal[field]
+    # Two tracts in a municipality still refer to one municipal survey.
+    two = client.get("/api/summary?type=census_tract&ids=5350003.00,5350200.01&year=2025").json()
+    assert two["housing_starts_total"] == 10561
 
 
 def test_invalid_metric_returns_400(client):

@@ -37,6 +37,7 @@ test("real archive works through the dashboard on desktop and narrow mobile", as
   await expect(section).toContainText("$855,000");
   await expect(section).toContainText("23,196");
   await expect(section).toContainText("January–December 2025");
+  await expect(section.getByRole("link", { name: /Market Watch/ })).toHaveAttribute("href", "https://trreb.ca/wp-content/files/market-stats/market-watch/mw2512.pdf#page=5");
   await page.getByLabel("Report year", { exact: true }).selectOption("2026");
   const period = page.getByLabel("Reporting period", { exact: true });
   await expect(period.locator("option")).toHaveCount(11);
@@ -52,7 +53,7 @@ test("real archive works through the dashboard on desktop and narrow mobile", as
   await page.getByLabel("Reporting period", { exact: true }).selectOption("1");
   await expect(section).toContainText("$725,000");
   await expect(section).toContainText("1,603");
-  await expect(section.getByRole("link", { name: /Market Watch/ })).toHaveAttribute("href", "https://trreb.ca/wp-content/files/market-stats/market-watch/mw2001.pdf");
+  await expect(section.getByRole("link", { name: /Market Watch/ })).toHaveAttribute("href", "https://trreb.ca/wp-content/files/market-stats/market-watch/mw2001.pdf#page=3");
   await page.reload();
   await expect(section).toContainText("January 2020");
   await expect(section).toContainText("$725,000");

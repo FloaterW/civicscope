@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { fetchJson } from "@/lib/api";
 import type { ResaleViewState } from "@/lib/dashboard-url";
 import { LATEST_RESALE_MONTH, RESALE_YEARS } from "@/lib/trend-model";
+import { trrebReportHref } from "@/lib/trreb-links";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import { SelectControl } from "./SelectControl";
 import { StatisticCard } from "./StatisticCard";
@@ -40,6 +41,7 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
   }, [expanded, geoid, year, month, key]);
   const current = result?.key === key ? result : null;
   const data = current?.data;
+  const reportHref = data && trrebReportHref(data.source_url, data.source_page);
   // Keep the last loaded footprint during requests/errors, including expanded
   // source notes. This prevents the scroll container clamping its scrollTop.
   // Measure the inner content, not the reserved outer box, to avoid a sizing loop.
@@ -89,7 +91,7 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
           </dl>
           {current?.error && <button type="button" className="inline-flex min-h-11 items-center rounded-md border border-civic-line bg-civic-panel px-3 text-sm font-medium text-civic-ink hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal" onClick={() => setRetry(value => value + 1)}>Retry resale statistics</button>}
           {data && data.warnings.length > 0 && <p role="note" className="text-xs leading-5 text-amber-700 dark:text-amber-400">This report’s regional totals do not fully reconcile with its municipal rows. Published values are preserved; totals have not been redistributed.</p>}
-          <p className="text-xs leading-5 text-civic-muted">Source: Toronto Regional Real Estate Board. {data ? <a className="rounded-xs underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal" href={data.source_url} target="_blank" rel="noreferrer">Market Watch, page {data.source_page}<span className="sr-only"> (opens in a new tab)</span></a> : "Report link available when loaded."}</p>
+          <p className="text-xs leading-5 text-civic-muted">Source: Toronto Regional Real Estate Board. {data && reportHref ? <a className="rounded-xs underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal" href={reportHref} target="_blank" rel="noreferrer">Market Watch, page {data.source_page}<span className="sr-only"> (opens in a new tab)</span></a> : current ? "Report link unavailable." : "Report link available when loaded."}</p>
           <details className="text-xs text-civic-muted"><summary className="cursor-pointer rounded-xs font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">Source and interpretation</summary>
             <div className="mt-2 space-y-2 leading-5">
               {data && <p>{data.geography_note} {data.vintage_note}</p>}

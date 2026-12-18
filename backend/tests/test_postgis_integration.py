@@ -102,15 +102,17 @@ def test_cmhc_history_on_packaged_postgis_data(postgis_engine):
         tracts = client.get("/api/history?type=census_tract&ids=5320001.00,5370201.00,5350017.01")
     assert municipal.status_code == tracts.status_code == 200
     assert municipal.json()["years"] == tracts.json()["years"] == list(range(2018, 2026))
-    toronto, shared_zone = (item["observations"] for item in municipal.json()["items"])
+    toronto, richmond_hill = (item["observations"] for item in municipal.json()["items"])
     assert toronto[-1]["housing_starts_total"] == 10561
-    assert shared_zone[-1]["survey_zone"] == "Richmond Hill / Vaughan / King"
+    assert richmond_hill[-1]["survey_zone"] is None
+    assert richmond_hill[-1]["average_rent_total"] == 1726
+    assert richmond_hill[-1]["average_rent_total_source"] == "municipality"
     oshawa, burlington, central = (item["observations"] for item in tracts.json()["items"])
     assert (oshawa[-1]["housing_starts_total"], oshawa[-1]["average_rent_total"]) == (6, 1743)
     assert (burlington[-1]["housing_starts_total"], burlington[-1]["average_rent_total"]) == (0, 1977)
     assert central[4]["starts_source"] == "estimated_parent"
     assert central[5]["starts_source"] == "official"
-    assert central[-1]["completions_source"] == "estimated"
+    assert (central[-1]["housing_completions"], central[-1]["completions_source"]) == (206, "official")
 
 
 def test_transit_spatial_index_preserves_counts_and_zero_service_tracts(postgis_engine):

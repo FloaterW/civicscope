@@ -8,9 +8,9 @@ import {
   buildChoroplethScale,
   choroplethColorExpression,
   FLAT_COLOR,
-  NULL_COLOR,
-  type ChoroplethClass
+  NULL_COLOR
 } from "@/lib/colors";
+import { formatLegendClass } from "@/lib/legend";
 import { mapAnimationDuration } from "@/lib/map-motion";
 import { fallbackBasemapStyle, normalizeBasemapStyle } from "@/lib/basemap-style";
 import {
@@ -81,21 +81,13 @@ const BASEMAP_STYLES = {
   dark: "https://tiles.openfreemap.org/styles/dark"
 } as const;
 
-const PRECISE_LEGEND_CURRENCY = new Intl.NumberFormat("en-CA", {
-  style: "currency",
-  currency: "CAD",
-  maximumFractionDigits: 2
-});
-const PRECISE_LEGEND_NUMBER = new Intl.NumberFormat("en-CA", {
-  maximumFractionDigits: 3
-});
 
 type ThemeName = keyof typeof BASEMAP_STYLES;
 
 type TransitLoadState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "loaded" }
+  | { status: "loaded"; routes: TransitFeatureCollection }
   | { status: "error"; message: string };
 
 function currentTheme(): ThemeName {
@@ -284,6 +276,9 @@ export function CivicMap({
   const initialViewportAppliedRef = useRef(false);
   const pendingViewportFitRef = useRef(true);
   const [transitOpen, setTransitOpen] = useState(false);
+  const transitToggleRef = useRef<HTMLButtonElement>(null);
+  const transitPanelRef = useRef<HTMLDivElement>(null);
+  const [legendOpen, setLegendOpen] = useState(false);
   const [mapInitializationError, setMapInitializationError] = useState<string | null>(null);
   const [basemapStatus, setBasemapStatus] = useState<"loading" | "ready" | "fallback">("loading");
   const basemapRequestRef = useRef<AbortController | null>(null);
@@ -296,8 +291,12 @@ export function CivicMap({
   const [transitLoadState, setTransitLoadState] = useState<TransitLoadState>({
     status: "idle"
   });
-  const [transitRouteList, setTransitRouteList] = useState<string[]>([]);
-  const [transitFeatureCount, setTransitFeatureCount] = useState(0);
+  const transitRoutes = transitLoadState.status === "loaded" ? transitLoadState.routes : null;
+  const transitFeatureCount = transitRoutes?.features.length ?? 0;
+  const transitRouteList = useMemo(
+    () => transitRoutes ? transitRouteLabels(transitRoutes, transitFilters) : [],
+    [transitRoutes, transitFilters]
+  );
   const [routeDetailsOpen, setRouteDetailsOpen] = useState(false);
   const onSelectRef = useRef(onSelect);
   const popupRef = useRef<Popup | null>(null);
@@ -324,6 +323,19 @@ export function CivicMap({
   );
 
   const anyTransitOn = anyTransitFilterEnabled(transitFilters);
+
+  function closeTransit() {
+    setTransitOpen(false);
+    setTransitFilters({ ...TRANSIT_FILTERS_OFF });
+    setRouteDetailsOpen(false);
+    transitToggleRef.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    // Reveal the route list in compact maps without scrolling the whole page.
+    const panel = transitPanelRef.current;
+    if (routeDetailsOpen && panel) panel.scrollTop = panel.scrollHeight;
+  }, [routeDetailsOpen]);
 
   const loadBasemap = useCallback(async (map: MapLibreMap, theme: ThemeName) => {
     basemapRequestRef.current?.abort();
@@ -369,8 +381,6 @@ export function CivicMap({
       transitRoutesRef.current = geojson;
       setAvailableTransitFilters(transitFiltersForRoutes(geojson));
       setTransitFilters((previous) => transitFiltersForRoutes(geojson, previous));
-      setTransitRouteList(transitRouteLabels(geojson));
-      setTransitFeatureCount(geojson.features.length);
       const map = mapRef.current;
       const source = map?.getSource(transitSourceId);
       if (source && "setData" in source) {
@@ -379,13 +389,11 @@ export function CivicMap({
       if (map && mapReadyRef.current) {
         applyTransitFilterState(map, transitFiltersRef.current, true);
       }
-      setTransitLoadState({ status: "loaded" });
+      setTransitLoadState({ status: "loaded", routes: geojson });
     } catch (transitError) {
       if (requestId !== transitRequestRef.current) return;
       transitRoutesRef.current = null;
       setAvailableTransitFilters({ ...TRANSIT_FILTERS_OFF });
-      setTransitRouteList([]);
-      setTransitFeatureCount(0);
       setRouteDetailsOpen(false);
       const map = mapRef.current;
       if (map && mapReadyRef.current) {
@@ -766,10 +774,22 @@ export function CivicMap({
       {data && legend && (
         <div
           data-testid="map-legend"
+          role="group"
           aria-label={`${getMetricLabel(metric)} map legend`}
-          className="absolute left-3 max-w-[230px] rounded-md border border-civic-line bg-civic-panel px-3 py-2 text-xs shadow-panel backdrop-blur-xs"
+          className={`absolute left-3 max-w-[230px] rounded-md border border-civic-line bg-civic-panel text-xs shadow-panel backdrop-blur-xs ${transitOpen ? "hidden sm:block" : ""}`}
           style={{ bottom: "calc(var(--civic-map-attribution-height, 24px) + 12px)", maxWidth: "min(230px, calc(100% - 120px))" }}
         >
+          <button type="button" className="flex min-h-11 items-center gap-2 rounded-md px-3 font-semibold text-civic-ink focus-visible:outline-civic-teal sm:hidden"
+            aria-controls="map-legend-values" aria-expanded={legendOpen}
+            onKeyDown={event => { if (event.key === "Escape") setLegendOpen(false); }}
+            onClick={() => setLegendOpen(open => !open)}>
+            <span className="flex" aria-hidden="true">
+              {legend.classes.map(band => <span className="h-3 w-1.5" key={band.lower} style={{ background: band.color }} />)}
+            </span>
+            {legendOpen ? "Hide legend" : "Legend"}
+          </button>
+          <div id="map-legend-values"
+            className={`${legendOpen ? "block" : "hidden"} max-h-[200px] overflow-y-auto overscroll-contain px-3 py-2 sm:block sm:max-h-none`}>
           <div className="mb-1.5 font-semibold text-civic-ink">{getMetricLabel(metric)}</div>
           {legend.classes.length === 0 ? (
             <p className="text-civic-muted">No values available</p>
@@ -809,17 +829,78 @@ export function CivicMap({
               No data{legend.noDataCount > 0 ? ` (${legend.noDataCount.toLocaleString("en-CA")})` : ""}
             </span>
           </div>
+          </div>
         </div>
       )}
       {data && (
-        <div className="absolute right-3 top-3 z-10 flex flex-col items-end justify-end gap-1.5 pointer-events-none"
-          style={{ bottom: "calc(var(--civic-map-attribution-height, 24px) + 12px)" }}>
+        <div
+          className="pointer-events-none absolute right-3 top-3 z-10 flex flex-col-reverse items-end gap-1.5"
+          style={{ bottom: "calc(var(--civic-map-attribution-height, 24px) + 12px)" }}
+          onKeyDown={(event) => {
+            if (transitOpen && event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              closeTransit();
+            }
+          }}
+        >
+          <button
+            ref={transitToggleRef}
+            type="button"
+            onClick={() => {
+              if (!transitOpen) {
+                setLegendOpen(false);
+                setTransitOpen(true);
+                if (!anyTransitOn) {
+                  setTransitFilters({
+                    ...(transitLoadState.status === "loaded" ? availableTransitFilters : TRANSIT_FILTERS_ON)
+                  });
+                }
+                if (
+                  transitLoadState.status === "idle" ||
+                  transitLoadState.status === "error"
+                ) {
+                  void loadTransitRoutes();
+                }
+              } else {
+                closeTransit();
+              }
+            }}
+            className={`pointer-events-auto flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-panel focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel ${
+              transitOpen
+                ? "border-civic-teal bg-civic-teal text-white dark:text-slate-950"
+                : "border-civic-line bg-civic-panel text-civic-muted hover:text-civic-ink"
+            }`}
+            aria-controls="transit-layer-panel"
+            aria-expanded={transitOpen}
+            aria-busy={transitLoadState.status === "loading"}
+            title={transitOpen ? "Hide transit lines" : "Show transit lines"}
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-3.5 w-3.5"
+              aria-hidden="true"
+            >
+              <rect x="4" y="3" width="16" height="18" rx="2" />
+              <path d="M12 3v18" />
+              <path d="M4 9h16" />
+              <path d="M4 15h16" />
+            </svg>
+            Transit
+          </button>
           {transitOpen && (
             <div
               id="transit-layer-panel"
-              className="pointer-events-auto min-h-0 min-w-56 max-w-[calc(100vw-3rem)] overflow-y-auto overscroll-contain rounded-md border border-civic-line bg-civic-panel px-3 py-2 text-xs shadow-panel backdrop-blur-xs"
+              ref={transitPanelRef}
+              className="pointer-events-auto min-h-0 w-60 max-w-[calc(100vw-3rem)] overflow-y-auto overscroll-contain rounded-md border border-civic-line bg-civic-panel px-3 py-2 text-xs shadow-panel backdrop-blur-xs"
             >
-              <div className="mb-2 flex items-center justify-between gap-4">
+              <div className="mb-1 flex items-center justify-between gap-4">
                 <span className="font-semibold text-civic-ink">Transit Lines</span>
                 {transitLoadState.status === "loaded" && (
                   <button
@@ -827,6 +908,7 @@ export function CivicMap({
                     className="min-h-8 rounded-sm px-2 py-1 text-[11px] text-civic-ink hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal"
                     onClick={() => {
                       const allOn = allTransitFiltersEnabled(transitFilters, availableTransitFilters);
+                      if (allOn) setRouteDetailsOpen(false);
                       setTransitFilters({
                         ...(allOn ? TRANSIT_FILTERS_OFF : availableTransitFilters)
                       });
@@ -859,7 +941,7 @@ export function CivicMap({
               )}
               {transitLoadState.status === "loaded" && (
                 <div>
-                  <fieldset className="space-y-0.5">
+                  <fieldset>
                     <legend className="sr-only">Transit line filters</legend>
                     <div className="mb-0.5 text-[11px] font-medium uppercase tracking-wider text-civic-muted">TTC</div>
                     {TRANSIT_LAYERS.filter((layer) => layer.key.startsWith("ttc")).map((layer) => (
@@ -897,16 +979,19 @@ export function CivicMap({
                   <button
                     type="button"
                     onClick={() => setRouteDetailsOpen((open) => !open)}
-                    aria-expanded={routeDetailsOpen}
+                    disabled={!transitRouteList.length}
+                    aria-expanded={routeDetailsOpen && transitRouteList.length > 0}
                     aria-controls="transit-route-details"
-                    className="mt-2 w-full rounded-md border border-civic-line px-2 py-1.5 text-left text-[11px] font-medium text-civic-muted hover:bg-civic-subtle hover:text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal"
+                    className="mt-2 w-full rounded-md border border-civic-line px-2 py-1.5 text-left text-[11px] font-medium text-civic-muted enabled:hover:bg-civic-subtle enabled:hover:text-civic-ink disabled:opacity-60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal"
                   >
                     Browse route details ({transitRouteList.length})
                   </button>
-                  {routeDetailsOpen && (
+                  {routeDetailsOpen && transitRouteList.length > 0 && (
                     <ul
                       id="transit-route-details"
-                      className="mt-1.5 max-h-36 space-y-1 overflow-y-auto rounded-md bg-civic-subtle p-2 text-civic-ink"
+                      aria-label="Visible transit routes"
+                      tabIndex={0}
+                      className="mt-1.5 max-h-36 space-y-1 overflow-y-auto rounded-md bg-civic-subtle p-2 text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal"
                     >
                       {transitRouteList.map((routeLabel) => (
                         <li key={routeLabel}>{routeLabel}</li>
@@ -917,56 +1002,6 @@ export function CivicMap({
               )}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              if (!transitOpen) {
-                setTransitOpen(true);
-                if (!anyTransitOn) {
-                  setTransitFilters({
-                    ...(transitLoadState.status === "loaded" ? availableTransitFilters : TRANSIT_FILTERS_ON)
-                  });
-                }
-                if (
-                  transitLoadState.status === "idle" ||
-                  transitLoadState.status === "error"
-                ) {
-                  void loadTransitRoutes();
-                }
-              } else {
-                setTransitOpen(false);
-                setTransitFilters({ ...TRANSIT_FILTERS_OFF });
-                setRouteDetailsOpen(false);
-              }
-            }}
-            className={`pointer-events-auto flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-panel focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel ${
-              transitOpen
-                ? "border-civic-teal bg-civic-teal text-white dark:text-slate-950"
-                : "border-civic-line bg-civic-panel text-civic-muted hover:text-civic-ink"
-            }`}
-            aria-controls="transit-layer-panel"
-            aria-expanded={transitOpen}
-            aria-busy={transitLoadState.status === "loading"}
-            title={transitOpen ? "Hide transit lines" : "Show transit lines"}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-3.5 w-3.5"
-              aria-hidden="true"
-            >
-              <rect x="4" y="3" width="16" height="18" rx="2" />
-              <path d="M12 3v18" />
-              <path d="M4 9h16" />
-              <path d="M4 15h16" />
-            </svg>
-            Transit
-          </button>
         </div>
       )}
     </div>
@@ -1025,28 +1060,6 @@ function TransitFilterOption({
   );
 }
 
-function formatLegendClass(metric: MetricKey, colorClass: ChoroplethClass): string {
-  let lower = formatMetric(metric, colorClass.lower);
-  if (colorClass.upper === null) return `${lower} and above`;
-  let upper = formatMetric(metric, colorClass.upper);
-  if (lower === upper) {
-    lower = formatPreciseLegendBoundary(metric, colorClass.lower);
-    upper = formatPreciseLegendBoundary(metric, colorClass.upper);
-  }
-  return `${lower} to under ${upper}`;
-}
-
-function formatPreciseLegendBoundary(metric: MetricKey, value: number): string {
-  const formatted = formatMetric(metric, value);
-  if (formatted.startsWith("$")) {
-    return PRECISE_LEGEND_CURRENCY.format(value);
-  }
-  if (formatted.endsWith("%")) {
-    const percentage = metric === "rent_to_income_ratio" ? value * 100 : value;
-    return `${PRECISE_LEGEND_NUMBER.format(percentage)}%`;
-  }
-  return PRECISE_LEGEND_NUMBER.format(value);
-}
 
 function getDataBounds(data?: MapData | null): LngLatBoundsLike | null {
   if (!data?.features.length) {

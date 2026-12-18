@@ -1,5 +1,9 @@
 # CMHC bedroom-rent correction — November 4, 2026
 
+The [December 18 CMHC review](cmhc-source-review-2026-12-18.md) supersedes
+this historical approach. The current loader uses published municipal
+bedroom rents directly.
+
 The municipal importer previously weighted each bedroom rent with all-bedroom rental stock. It now uses the unit count for the corresponding bedroom. A missing or suppressed contributing rent or count produces a null aggregate, rather than a partial average presented as complete.
 
 ## Evidence and scope

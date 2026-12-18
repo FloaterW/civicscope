@@ -7,6 +7,21 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "no-store" };
 
+type Warning = { area: string; field: string; reported: number; children_sum: number };
+
+function regionalWarning(warnings: Warning[]) {
+  if (!warnings.length) return;
+  const areas = [...new Set(warnings.map(w => w.area))].join(", ");
+  const details = warnings.map(({ field, reported, children_sum }) => {
+    if (field === "total_listed" || field === "total_leased") {
+      const unit = field === "total_listed" ? "listings" : "leases";
+      return `${reported.toLocaleString("en-CA")} vs ${children_sum.toLocaleString("en-CA")} ${unit}`;
+    }
+    return field === "dollar_volume" ? "sales volume" : field.replaceAll("_", " ");
+  });
+  return `TRREB’s ${areas} totals differ from municipal sums (${details.join(", ")}). Municipal figures are shown as published.`;
+}
+
 function observation(geoid: string, period: string) {
   if (period.includes("-Q")) {
     const row = readQuarterlyLeases(geoid, period);
@@ -19,7 +34,7 @@ function observation(geoid: string, period: string) {
       period, source_area: row.source_area, source_url: row.source_url, source_page: row.source_page,
       leased: row.total_leased, rent_bachelor: rent("bachelor"), rent_one: rent("one"),
       rent_two: rent("two"), rent_three: rent("three"),
-      warning: row.warnings.length ? "TRREB’s published Halton totals differ from the sum of municipal rows. Municipal figures are shown as published." : undefined
+      warning: regionalWarning(row.warnings)
     }];
   }
   const [year, month] = period.split("-");
@@ -28,7 +43,7 @@ function observation(geoid: string, period: string) {
   return [{
     period, source_area: row.source_area, source_url: row.source_url, source_page: row.source_page,
     sales: row.sales, median_price: row.median_price, property_days: row.property_days,
-    warning: row.warnings.length ? "TRREB’s regional totals differ from municipal rows in this report. Municipal figures are shown as published." : undefined
+    warning: regionalWarning(row.warnings)
   }];
 }
 

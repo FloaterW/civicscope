@@ -4,7 +4,10 @@ from collections import defaultdict
 from math import floor
 from typing import Any, Mapping, Sequence
 
+from app.services.cmhc_rentals import TRACT_RENTAL_YEARS, load_tract_rentals
 from app.services.metric_calculations import metric_value
+
+TRACT_RENTALS = load_tract_rentals()
 
 
 CMHC_COUNT_METRICS = frozenset(
@@ -21,9 +24,7 @@ CMHC_COUNT_METRICS = frozenset(
     }
 )
 
-CMHC_REAL_TRACT_METRICS = frozenset(
-    {"housing_starts_total", "housing_completions"}
-)
+CMHC_REAL_TRACT_METRICS = frozenset({"housing_starts_total", "housing_completions", "rental_universe"})
 
 
 def allocate_integer_total(
@@ -69,8 +70,8 @@ def build_tract_count_allocations(
     """Resolve the requested tract CMHC counts once for consistent API serialization.
 
     Published tract starts/completions are fixed first. Any remaining municipal
-    total is allocated among uncovered tracts by renter-household share. Other
-    count metrics allocate the complete municipal total across all child tracts.
+    total is allocated among uncovered tracts by renter-household share.
+    Published RMS stock uses only observed tracts for the reviewed years.
     """
     by_municipality: dict[str, list[tuple[Any, Any]]] = defaultdict(list)
     allocations: dict[str, dict[str, int | None]] = {
@@ -87,6 +88,14 @@ def build_tract_count_allocations(
             continue
 
         for metric_key in metric_keys:
+            if metric_key == "rental_universe" and parent.year in TRACT_RENTAL_YEARS:
+                # The published rows exhaust the municipal stock. Never turn
+                # an omitted tract into a measured or estimated zero.
+                for geography, _ in tract_records:
+                    allocations[geography.geoid][metric_key] = TRACT_RENTALS.get(
+                        (geography.geoid, parent.year)
+                    )
+                continue
             parent_value = metric_value(metric_key, parent)
             fixed: dict[str, int] = {}
             if metric_key in CMHC_REAL_TRACT_METRICS:

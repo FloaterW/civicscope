@@ -17,11 +17,11 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
 // Bump when a packaged data/schema correction must bypass previously cached
 // core payloads. Revalidate too: frontend and API deployments are not atomic.
-export const CORE_DATA_REVISION = "cmhc-transit-20261213";
+export const CORE_DATA_REVISION = "cmhc-transit-20261218";
 const DEFAULT_API_TIMEOUT_MS = 60_000;
 
 export function normalizeApiTimeout(value: number): number {
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_API_TIMEOUT_MS;
+  return Number.isFinite(value) && value >= 1 && value <= 2_147_483_647 ? Math.floor(value) : DEFAULT_API_TIMEOUT_MS;
 }
 
 export const API_TIMEOUT_MS = normalizeApiTimeout(
@@ -114,10 +114,23 @@ export async function fetchJson<T>(
   }, effectiveTimeoutMs);
   let response: Response | undefined;
   try {
-    response = await fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
+    const core = /^\/api\/(?:map-data|summary|compare|history|transit-routes|data-status)(?:\?|$)/.test(path);
+    const read = () => fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
       signal: requestController.signal,
-      cache: /^\/api\/(?:map-data|summary|compare|history|transit-routes)(?:\?|$)/.test(path) ? "no-cache" : "default",
+      cache: core ? "no-cache" : "default",
     });
+    response = await read();
+    // A slow gateway error may be the free backend waking up. Retry a core
+    // read once within the original deadline. Respect explicit backoff and
+    // leave fast failures, rate limits and user cancellations alone.
+    const elapsed = Date.now() - startedAt;
+    if (core && origin === "api" && [502, 503, 504].includes(response.status) &&
+        elapsed >= 5000 && elapsed + 3000 < effectiveTimeoutMs &&
+        !response.headers.has("Retry-After") && !requestController.signal.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      response = undefined;
+      response = await read();
+    }
     if (!response.ok) {
       reportClientError("api_response", apiErrorContext(path, startedAt, "http", response.status));
       const text = await response.text();
@@ -146,9 +159,8 @@ export async function fetchJson<T>(
     if (requestController.signal.aborted) {
       if (timedOut) {
         reportClientError("api_timeout", apiErrorContext(path, startedAt, "timeout"));
-        throw new Error(
-          `The CivicScope API did not respond within ${Math.max(1, Math.ceil(effectiveTimeoutMs / 1000))} seconds. Try again.`
-        );
+        const seconds = Math.ceil(effectiveTimeoutMs / 1000);
+        throw new Error(`The CivicScope API did not respond within ${seconds} second${seconds === 1 ? "" : "s"}. Try again.`);
       }
       throw error;
     }

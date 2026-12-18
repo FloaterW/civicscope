@@ -10,6 +10,18 @@ const resaleEndpoint = archiveResale ? "/api/trreb-archive/resale" : publicResal
 const section = (page: Page) => page.locator('details[data-topic="resale"]');
 
 if (publicResale) {
+  test("browser error reports exclude URL parameters from the referrer and body", async ({ page }) => {
+    await page.route("**/api/map-data?**", route => route.fulfill({ status: 503, body: "Temporary service delay" }));
+    const report = page.waitForResponse(resp => resp.url().endsWith("/api/client-errors") &&
+      resp.request().postDataJSON()?.code === "api_response");
+    await page.goto(selected + "&campaign=private-diagnostic-value");
+    const response = await report;
+    expect(response.status()).toBe(204);
+    const referrer = await response.request().headerValue("referer");
+    if (referrer) expect(referrer).toBe(new URL("/", page.url()).href);
+    expect(response.request().postData()).not.toMatch(/3520005|private-diagnostic-value|Temporary service delay/);
+  });
+
   test("production release identity stays frontend-owned through the TLS proxy", async ({ request }) => {
     const rawCommit = process.env.VERCEL_GIT_COMMIT_SHA ?? process.env.CIVICSCOPE_BUILD_SHA ?? "";
     const expectedCommit = /^[0-9a-fA-F]{40}$/.test(rawCommit) && rawCommit.length === 40 ? rawCommit.toLowerCase() : null;
@@ -98,9 +110,10 @@ test("lazy request, year/month controls and direct attribution", async ({ page }
   await expect(section(page)).toContainText("January 2020");
   await expect(section(page)).toContainText("$654,321");
   expect(requests.at(-1)).toBe(`${resaleEndpoint}/3520005?year=2020&month=1`);
-  await expect(section(page).getByRole("link", { name: "Market Watch, page 3" })).toHaveAttribute("href", "https://trreb.ca/synthetic-test-report.pdf");
+  await expect(section(page).getByRole("link", { name: "Market Watch, page 3" })).toHaveAttribute("href", "https://trreb.ca/synthetic-test-report.pdf#page=3");
   await page.getByLabel("Reporting period", { exact: true }).selectOption("");
   await expect(section(page)).toContainText("January–December 2020");
+  await expect(section(page).getByRole("link", { name: "Market Watch, page 5" })).toHaveAttribute("href", "https://trreb.ca/synthetic-test-report.pdf#page=5");
   await expect(section(page)).toContainText("$123,456");
 });
 

@@ -16,11 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-ARTIFACTS = {
-    "census": ["demo_seed.json", "statcan_ct_metrics.csv"],
-    "cmhc": ["cmhc_seed.json", "cmhc_ct_metrics.csv"],
-    "transit": ["transit_scores.csv", "transit_routes.geojson", "transit_manifest.json"],
-}
+from app.services.refresh_provenance import ARTIFACTS
 
 
 def digest(path):
@@ -30,14 +26,19 @@ def digest(path):
 def cmhc_tract_cells(path):
     """Nonempty supported cells, including genuine zeros, not a year cross-product."""
     cells = set()
+    seen = set()
     with path.open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
+            key = row["geoid"], int(row["year"])
+            if key in seen:
+                raise ValueError(f"Duplicate CMHC tract year {key}")
+            seen.add(key)
             for metric in ("housing_starts_total", "housing_completions"):
                 value = row.get(metric, "").strip()
                 if value:
                     if not value.isdigit():
                         raise ValueError(f"Invalid CMHC tract count: {metric}")
-                    cells.add((row["geoid"], int(row["year"]), metric))
+                    cells.add((*key, metric))
     if not cells or {cell[2] for cell in cells} != {"housing_starts_total", "housing_completions"}:
         raise ValueError("CMHC tract baseline must include both supported metrics")
     return cells
@@ -46,12 +47,25 @@ def cmhc_tract_cells(path):
 def validate_candidate(source, before, after):
     seed = json.loads((after / "demo_seed.json").read_text(encoding="utf-8"))
     baseline = json.loads((before / "demo_seed.json").read_text(encoding="utf-8"))
-    if {g["geoid"] for g in seed["geographies"]} != {g["geoid"] for g in baseline["geographies"]}:
+    geoids = {g["geoid"] for g in seed["geographies"]}
+    if len(geoids) != len(seed["geographies"]):
+        raise ValueError("Candidate contains duplicate geographies")
+    if geoids != {g["geoid"] for g in baseline["geographies"]}:
         raise ValueError("Candidate changed the supported geography set")
     for name in ARTIFACTS[source]:
         if not (after / name).is_file() or (after / name).stat().st_size == 0:
             raise ValueError(f"Missing candidate artifact: {name}")
+    if source == "census":
+        tracts = {g["geoid"] for g in seed["geographies"] if g["type"] == "census_tract"}
+        with (after / "statcan_ct_metrics.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        if len(rows) != len(tracts) or {row["geoid"] for row in rows} != tracts or any(row["year"] != "2021" for row in rows):
+            raise ValueError("Census CSV must cover every supported tract exactly once in 2021")
     if source == "cmhc":
+        from app.services.cmhc_rentals import load_tract_rentals
+        from etl.load_cmhc_tracts import reconcile_municipal_counts
+        from etl.verify_cmhc_zones import validate_rental_files
+
         old = json.loads((before / "cmhc_seed.json").read_text(encoding="utf-8"))
         new = json.loads((after / "cmhc_seed.json").read_text(encoding="utf-8"))
         if not set(old["metadata"]["years"]).issubset(new["metadata"]["years"]):
@@ -61,8 +75,13 @@ def validate_candidate(source, before, after):
         missing = cmhc_tract_cells(before / "cmhc_ct_metrics.csv") - cmhc_tract_cells(after / "cmhc_ct_metrics.csv")
         if missing:
             raise ValueError(f"Candidate removed {len(missing)} supported CMHC tract cells")
+        reconcile_municipal_counts(after / "cmhc_ct_metrics.csv", seed["geographies"], new["metrics"])
+        rentals = validate_rental_files(after, seed["geographies"], new["metrics"])
+        lost = load_tract_rentals(before / "cmhc_tract_rms.csv").keys() - rentals.keys()
+        if lost:
+            raise ValueError(f"Candidate removed {len(lost)} published CMHC tract rental observations")
     if source == "transit":
-        from etl.load_transit import GTFS_FEEDS, METHOD_VERSION
+        from etl.load_transit import GTFS_FEEDS, METHOD_VERSION, normalize_route_counts
         from etl.transit_calendar import service_calendar_policy
 
         manifest = json.loads((after / "transit_manifest.json").read_text(encoding="utf-8"))
@@ -77,14 +96,26 @@ def validate_candidate(source, before, after):
         if manifest.get("method_version") != METHOD_VERSION or policy != service_calendar_policy(start):
             raise ValueError("Incorrect transit service week or scoring method")
         with (after / "transit_scores.csv").open(encoding="utf-8", newline="") as handle:
-            score_ids = [row["geoid"] for row in csv.DictReader(handle)]
+            rows = list(csv.DictReader(handle))
         tracts = {g["geoid"] for g in seed["geographies"] if g["type"] == "census_tract"}
-        if set(score_ids) != tracts or len(score_ids) != len(tracts):
+        if {row["geoid"] for row in rows} != tracts or len(rows) != len(tracts):
             raise ValueError("Transit refresh must cover every supported tract exactly once")
         routes = json.loads((after / "transit_routes.geojson").read_text(encoding="utf-8"))
         agencies = {f["properties"]["agency_id"] for f in routes["features"]}
         if agencies != set(included):
             raise ValueError("Transit scores and overlay have different agency coverage")
+        artifacts = manifest["artifacts"]
+        if (artifacts["transit_scores.csv"].get("tract_count") != len(rows)
+                or artifacts["transit_routes.geojson"].get("feature_count") != len(routes["features"])):
+            raise ValueError("Transit manifest does not match its tract or route counts")
+        try:
+            pairs = {row["geoid"]: (int(row["transit_route_count"]), float(row["transit_score"])) for row in rows}
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("Transit refresh requires a count and score for each tract") from error
+        counts = {geoid: pair[0] for geoid, pair in pairs.items()}
+        if (any(count < 0 or count > len(routes["features"]) for count in counts.values())
+                or pairs != normalize_route_counts(counts)):
+            raise ValueError("Transit route counts or normalized scores are inconsistent")
         for name in ("transit_scores.csv", "transit_routes.geojson"):
             if manifest["artifacts"][name]["sha256"] != digest(after / name):
                 raise ValueError(f"Manifest hash mismatch: {name}")
@@ -191,6 +222,7 @@ def refresh(source, output, diagnostics=None):
                 years = sorted(set(starts + completions))
                 run("etl/load_cmhc_tracts.py", "--generate-csv", "--years", *years,
                     "--starts-years", *starts, "--completions-years", *completions)
+                run("-m", "etl.verify_cmhc_zones", "--generate-csv")
             else:
                 run("-m", "alembic", "upgrade", "head", transit=True)
                 run("etl/seed_demo_data.py", transit=True)

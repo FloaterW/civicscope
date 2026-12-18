@@ -26,6 +26,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from etl.cmhc_geography import CMA_PREFIX as CMAS, check_cma_directory
+from etl.load_cmhc import validate_rms_source
 
 ENDPOINT = "https://www03.cmhc-schl.gc.ca/hmip-pimh/en/TableMapChart/ExportTable"
 TABLE = "2.1.26.6"
@@ -44,29 +45,36 @@ def count_cell(raw: str) -> dict:
 
 
 def parse_universe(text: str, year: int) -> dict:
-    rows = list(csv.reader(io.StringIO(text)))
-    if len(rows) < 3 or not rows[0] or "Universe by Bedroom Type by Census Tract" not in rows[0][0]:
+    rows = list(csv.reader(io.StringIO(text), strict=True))
+    if len(rows) < 3 or not rows[0] or not rows[0][0].endswith("Universe by Bedroom Type by Census Tract"):
         raise ValueError("Response is not the expected tract-universe CSV")
     if rows[1] != [f"October {year} Row / Apartment"]:
         raise ValueError("Response period or dwelling universe differs from request")
+    validate_rms_source(text.splitlines(), year, f"tract rental universe {year}")
     header = [cell.strip() for cell in rows[2]]
-    if header[:6] != ["", *COLUMNS]:
+    if header != ["", *COLUMNS, ""]:
         raise ValueError("Unexpected universe columns")
     tracts, total = {}, None
     seen_summary = False
     for row in rows[3:]:
+        if row == ["Notes"]:
+            break
         if not row:
             continue
         geoid = row[0].strip()
         is_tract = bool(re.fullmatch(r"\d{4}\.\d{2}", geoid))
         if not is_tract and geoid:
-            continue
-        if len(row) < 6:
-            if is_tract:
-                raise ValueError("Truncated tract row")
-            continue
+            raise ValueError("Unexpected tract identifier")
+        if len(row) != len(header) or row[-1]:
+            raise ValueError("Unexpected tract rental-universe columns")
         values = {name: count_cell(row[index + 1]) for index, name in enumerate(COLUMNS)}
+        bedrooms = [values[name]["value"] for name in COLUMNS[:-1]]
+        count = values["Total"]["value"]
+        if count is not None and None not in bedrooms and sum(bedrooms) != count:
+            raise ValueError(f"Rental bedroom counts disagree with the published total for {geoid or 'CMA'}")
         if is_tract:
+            if seen_summary:
+                raise ValueError("Tract row follows published summary")
             if geoid in tracts:
                 raise ValueError(f"Duplicate tract {geoid}")
             tracts[geoid] = values

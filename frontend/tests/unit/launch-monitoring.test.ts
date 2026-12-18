@@ -9,6 +9,15 @@ describe("privacy-preserving client error endpoint", () => {
   beforeEach(() => { vi.resetModules(); });
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
+  it("accepts the JSON media type with optional charset and rejects prefix matches", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { POST } = await import("@/app/api/client-errors/route");
+    const report = '{"code":"pdf_export"}';
+    expect((await POST(request(report, { "content-type": "application/jsonp" }))).status).toBe(415);
+    expect(log).not.toHaveBeenCalled();
+    expect((await POST(request(report, { "content-type": "application/json; charset=utf-8" }))).status).toBe(204);
+  });
+
   it("rejects cross-origin reports before logging", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const { POST } = await import("@/app/api/client-errors/route");

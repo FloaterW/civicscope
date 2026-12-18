@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from datetime import UTC, datetime
 from importlib.resources import files
 from typing import Any
@@ -29,7 +30,8 @@ def _value_differs(seed_value: Any, db_value: Any) -> bool:
         return False
     if seed_value is None or db_value is None:
         return True
-    return abs(float(seed_value) - float(db_value)) > 0.5
+    # A 0.1 percentage point vacancy-rate correction is a published change.
+    return not math.isclose(float(seed_value), float(db_value), rel_tol=0, abs_tol=1e-6)
 
 
 def _demo_seed_content_changed(db: Session, seed: dict[str, Any]) -> bool:
@@ -58,10 +60,7 @@ def _demo_seed_content_changed(db: Session, seed: dict[str, Any]) -> bool:
             for field in compared_fields:
                 expected = seed_metric.get(field)
                 actual = getattr(db_row, field, None)
-                if expected is None or actual is None:
-                    if expected != actual:
-                        return True
-                elif abs(float(expected) - float(actual)) > 1e-6:
+                if _value_differs(expected, actual):
                     return True
     return False
 
@@ -77,6 +76,9 @@ def seed_demo_data(db: Session, force: bool = False) -> int:
             raise RuntimeError("Production Census data differs from the packaged seed. Apply an audited data migration; automatic destructive reseeding is disabled.")
 
     if existing:
+        # SQLite does not enable ON DELETE CASCADE by default. Clear dependent
+        # tract rows explicitly when replacing an entire development fixture.
+        db.query(CmhcTractMetric).delete()
         db.query(CmhcMetric).delete()
         db.query(Metric).delete()
         db.query(Geography).delete()
@@ -354,10 +356,12 @@ def seed_transit_scores(db: Session, force: bool = False) -> int:
         return 0
 
     seeded = {row["geoid"]: row for row in seed_rows}
+    if len(seeded) != len(seed_rows):
+        raise ValueError("Duplicate transit scores for a census tract")
     tract_metrics = (
         db.query(Metric)
         .join(Geography, Geography.geoid == Metric.geoid)
-        .filter(Geography.type == "census_tract")
+        .filter(Geography.type == "census_tract", Metric.year == 2021)
         .all()
     )
 
@@ -367,12 +371,20 @@ def seed_transit_scores(db: Session, force: bool = False) -> int:
             return 0, 0.0
         return int(row["transit_route_count"] or 0), float(row["transit_score"] or 0.0)
 
-    if not force and all(
-        metric.transit_route_count == expected(metric)[0]
-        and metric.transit_score == expected(metric)[1]
-        for metric in tract_metrics
-    ):
-        return 0
+    if not force:
+        changed = [
+            metric for metric in tract_metrics
+            if (metric.transit_route_count, metric.transit_score) != expected(metric)
+        ]
+        if not changed:
+            return 0
+        if settings.app_env == "production" and any(
+            metric.geoid not in seeded or metric.transit_route_count is not None or metric.transit_score is not None
+            for metric in changed
+        ):
+            raise RuntimeError(
+                "Production transit scores differ from the packaged snapshot. Apply an audited data migration."
+            )
 
     count = 0
     for metric in tract_metrics:

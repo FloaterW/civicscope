@@ -1,6 +1,6 @@
 # CMHC history and coverage review
 
-Reviewed December 13, 2026.
+Reviewed December 18, 2026.
 
 ## Reading a trend
 
@@ -31,7 +31,8 @@ source. Each field can have a different method in the same year.
 
 For example, Toronto tract `5350017.01` has 179 estimated starts in 2022,
 2,304 published starts in 2023 and zero published starts in 2025. Its
-2025 completions are allocated. Changes in method can affect the trend.
+published completion counts were zero in 2023, 770 in 2024 and 206 in
+2025. Changes in method can affect the trend.
 Census housing costs and TRREB lease transactions stay separate from CMHC
 Rental Market Survey observations.
 
@@ -41,14 +42,10 @@ The [Housing Market Information Portal](https://www03.cmhc-schl.gc.ca/hmip-pimh/
 was checked using the [validated metro identifiers](official-data-2026-12-13.md)
 for Toronto (`2270`), Oshawa (`1250`) and Hamilton (`0610`).
 
-**Tract completions.** All nine annual exports from table `1.1.2.11` for
-2023–25 returned archive notices. Both the December 2025 monthly and
-year-to-date exports for Toronto returned the same notice. The
-[CMHC construction workbook](https://www.cmhc-schl.gc.ca/professionals/housing-markets-data-and-research/housing-data/data-tables/housing-market-data/starts-completions-units-under-construction-geography)
-and [Statistics Canada table 34-10-0154-01](https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=3410015401)
-cover larger areas. Neither provides the missing tract observations. Keep the
-estimates visibly labeled until tract totals can be reconciled with independent
-metro totals and the tract boundaries verified.
+**Tract completions.** All nine 2023–25 annual exports from table
+`1.1.2.11` returned archive notices. The [December 18 review](cmhc-source-review-2026-12-18.md)
+documents the monthly replacement series, the independent checks and the
+limits on earlier years.
 
 **October 2026 rentals.** CMHC [released the rental report on December 8](https://www.cmhc-schl.gc.ca/professionals/housing-markets-data-and-research/news-releases-reports-calendar).
 The full 2026 construction year is still in progress. The dashboard keeps the
@@ -58,27 +55,21 @@ requested survey-zone summary from `2.1.31.3`.
 
 | Metro | Zones reconciled | Full metro rental units | Tract IDs matching CivicScope |
 | --- | ---: | ---: | ---: |
-| Toronto | 31 | 348,368 | 647 |
+| Toronto | 31 | 348,368 | 648 |
 | Oshawa | 4 | 13,798 | 55 |
 | Hamilton | 9 | 48,729 | 24 |
 
-Every zone total reconciled. These totals include places outside CivicScope.
-The 726 matching IDs alone cannot establish that CMHC used the same tract
-boundaries as CivicScope's 2021 Census polygons. CMHC's export note specifies
-the census geography for metropolitan areas, agglomerations and subdivisions
-but leaves tracts unspecified. Keep missing tracts distinct from zero. Verify
-the boundary vintage and omitted records before publishing tract rental-unit
-counts. The [current](https://geospatial.cmhc-schl.gc.ca/server/rest/services/CMHC_APPS/HMIP_CURRENT_CAWD/FeatureServer/0)
-and [historical](https://geospatial.cmhc-schl.gc.ca/server/rest/services/CMHC_APPS/HMIP_HISTORIC_CAWD/FeatureServer/0)
-layers supply geography checks.
+All 44 survey zones reconciled. These totals include areas outside CivicScope.
+The 727 matching IDs include one shoreline tract omitted in the earlier
+review. October 2026 remains a pilot until the full construction year is
+available and the municipal data can be checked together.
 
-**Next municipal coverage opportunity.** The current municipal loader reads
-Toronto's rental survey zones. The Oshawa and Hamilton exports have 40
-additional zone-year rows across 2018–25 covering Whitby, Clarington,
-Burlington and two Oshawa zones. Clarington's 2024 vacancy is suppressed.
-Verify the annual zone-to-municipality definitions and bedroom-specific
-weights before extending the loader, seed and database together. Preserve
-suppression and apply the same changes to the map, comparison and history.
+**Municipal rental coverage.** The [December 18 review](cmhc-source-review-2026-12-18.md)
+checked all 40 additional zone-year observations for Whitby, Clarington,
+Burlington and the two Oshawa zones. The municipal loader uses CMHC's
+published subdivision totals and rents by bedroom. Clarington's 2024
+vacancy rate remains suppressed even though its published average rent is
+available.
 
 ## Verification
 
@@ -91,8 +82,8 @@ redistributes their counts. No map geometry is requested.
 
 The [PostGIS integration tests](../backend/tests/test_postgis_integration.py)
 also exercise both levels against a freshly migrated, seeded test database.
-The release check compared all 43,488 value and source pairs with the map
-across 25 municipalities, 1,334 tracts, eight years and four fields.
+The full release check compares 43,616 value and source pairs with the map
+across 25 municipalities, 1,338 tracts, eight years and four fields.
 The read-only [rental pilot](../backend/etl/pilot_cmhc_rms_tracts.py) and
 [zone reconciliation](../backend/etl/verify_cmhc_zones.py) contain the
 parsers and reconciliation rules used for the coverage checks.

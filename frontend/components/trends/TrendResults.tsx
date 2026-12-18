@@ -2,6 +2,7 @@ import { CalendarRange, ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 
 import { TREND_METRICS, type TrendPoint, type TrendSeries, type TrendView } from "@/lib/trend-model";
+import { trrebReportHref } from "@/lib/trreb-links";
 import { SelectControl } from "../SelectControl";
 import { changeLabel, periodLabel, trendRows, valueLabel } from "./presentation";
 import { SeriesKey, TrendPlot } from "./TrendPlot";
@@ -33,10 +34,12 @@ function sourceNote({ metric, frequency }: TrendView) {
 function SourceLinks({ points }: { points: (TrendPoint | undefined)[] }) {
   const reports = new Map<string, TrendPoint>();
   for (const point of points) {
-    if (point?.sourceUrl) reports.set(`${point.sourceUrl}#${point.page}`, point);
+    if (!point?.sourceUrl) continue;
+    const href = trrebReportHref(point.sourceUrl, point.page);
+    if (href) reports.set(href, point);
   }
-  return [...reports].map(([id, point]) => (
-    <a key={id} href={point.sourceUrl} target="_blank" rel="noreferrer"
+  return [...reports].map(([href, point]) => (
+    <a key={href} href={href} target="_blank" rel="noreferrer"
       className="ml-1 inline-block rounded-xs font-medium text-civic-blue underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
       {periodLabel(point.period)} report{point.page ? `, p. ${point.page}` : ""}
       <span className="sr-only"> (opens in a new tab)</span>
