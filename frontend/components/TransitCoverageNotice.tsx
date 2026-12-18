@@ -8,7 +8,18 @@ import {
 } from "@/lib/transit";
 import type { TransitSnapshot } from "@/types";
 
-export function TransitCoverageNotice({ snapshot }: { snapshot?: TransitSnapshot }) {
+export function TransitCoverageNotice({ snapshot, loading = false }: { snapshot?: TransitSnapshot; loading?: boolean }) {
+  if (loading) {
+    return (
+      <div role="status" className="mt-2 max-w-3xl rounded-md border border-civic-line px-3 py-2 text-xs leading-5 text-civic-muted">
+        Checking transit coverage and service dates…
+        <div className="flex h-16 flex-col justify-evenly sm:h-10" aria-hidden="true">
+          <div className="skeleton h-2 w-4/5" />
+          <div className="skeleton h-2 w-1/2" />
+        </div>
+      </div>
+    );
+  }
   const status = snapshot?.coverage_status ?? "unknown";
   const period = transitServicePeriod(snapshot);
   const Icon =

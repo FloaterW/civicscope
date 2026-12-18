@@ -83,6 +83,26 @@ html.theme-changing *::after {
   transition: none !important;
 }
 
+/* Shared links use the same static HTML as the regional overview. Reserve
+   the requested panels before the first paint. After startup React owns
+   the layout, including changes through history, search and clear. */
+html[data-opening-area] [data-url-state-ready="false"] .dashboard-overview,
+html:not([data-opening-copy]) [data-url-state-ready="false"] .dashboard-copy,
+html:not([data-opening-area]) [data-url-state-ready="false"] .area-loading {
+  display: none;
+}
+
+html[data-opening-area] [data-url-state-ready="false"] #selected-geography-details {
+  display: block;
+}
+
+@media (min-width: 80rem) {
+  html[data-opening-area] [data-url-state-ready="false"] #selected-geography-details {
+    grid-row: 1 / span 2;
+    height: var(--workspace-panel-height);
+  }
+}
+
 .maplibregl-ctrl-attrib {
   background-color: var(--civic-panel);
   color: var(--civic-muted);

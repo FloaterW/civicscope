@@ -41,9 +41,20 @@ export default function RootLayout({
         {process.env.NEXT_PUBLIC_API_URL && (
           <link rel="preconnect" href={process.env.NEXT_PUBLIC_API_URL} crossOrigin="anonymous" />
         )}
+        {/* Only choose the initial layout here. The dashboard validates the
+            link before it uses a selection or requests any data. */}
         <script
+          id="civicscope-initial-view"
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("civicscope-theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.classList.add("dark")}catch(e){}})()`,
+            __html: `(function(){
+              var root=document.documentElement, params=new URLSearchParams(location.search);
+              if(params.get("geoid")?.trim()) root.dataset.openingArea="";
+              if(params.get("data")==="copy") root.dataset.openingCopy="";
+              try{
+                var t=localStorage.getItem("civicscope-theme");
+                if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches)) root.classList.add("dark");
+              }catch(e){}
+            })()`,
           }}
         />
       </head>
