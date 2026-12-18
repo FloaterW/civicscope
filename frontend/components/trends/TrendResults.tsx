@@ -90,7 +90,7 @@ export function TrendResults({ view, data, onSelect }: Props) {
             </button>
             <div className="min-w-0 flex-1">
               <SelectControl label="Trend period" value={selected.period} onChange={onSelect}
-                icon={<CalendarRange className="ml-2 hidden h-4 w-4 shrink-0 text-civic-muted min-[380px]:block" aria-hidden="true" />}>
+                icon={CalendarRange} compactIcon>
                 {rows.map(({ period }) => <option key={period} value={period}>{periodLabel(period)}</option>)}
               </SelectControl>
             </div>

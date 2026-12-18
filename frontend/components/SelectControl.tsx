@@ -1,22 +1,31 @@
+import { ChevronDown, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-/** The same 44px control and focus treatment in the toolbar and detail panel. */
-export function SelectControl({ id, label, value, onChange, disabled, icon, children }: {
+/** Keep the native picker and give its full visible area to the select. */
+export function SelectControl({ id, label, value, onChange, disabled, icon: Icon, compactIcon, children }: {
   id?: string;
   label: string;
   value: string | number;
   onChange: (value: string) => void;
   disabled?: boolean;
-  icon: ReactNode;
+  icon: LucideIcon;
+  compactIcon?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className={`flex h-11 min-w-0 items-center gap-2 rounded-md border border-civic-line p-1 transition focus-within:border-civic-teal ${disabled ? "bg-civic-surface" : "bg-civic-panel shadow-panel"}`}>
-      {icon}
-      <select id={id} value={value} onChange={event => onChange(event.target.value)} disabled={disabled} aria-label={label}
-        className="h-full min-w-0 flex-1 rounded-sm border-0 bg-civic-panel px-1 text-sm font-medium text-civic-ink focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel disabled:cursor-default disabled:appearance-none disabled:bg-transparent disabled:text-civic-muted disabled:opacity-100">
+    <div className="relative min-w-0">
+      <select
+        id={id}
+        aria-label={label}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        disabled={disabled}
+        className={`block h-11 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-civic-line bg-civic-panel pr-8 text-sm font-medium text-civic-ink shadow-panel transition focus:border-civic-teal focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel disabled:cursor-default disabled:bg-civic-surface disabled:text-civic-muted disabled:opacity-100 disabled:shadow-none forced-colors:appearance-auto forced-colors:pr-1 ${compactIcon ? "pl-2 min-[380px]:pl-10" : "pl-10"}`}
+      >
         {children}
       </select>
+      <Icon aria-hidden="true" className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-civic-muted ${compactIcon ? "hidden min-[380px]:block" : ""}`} />
+      {!disabled && <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-civic-muted forced-colors:hidden" />}
     </div>
   );
 }

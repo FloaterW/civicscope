@@ -20,6 +20,10 @@ browser may see only a connection error because a gateway response can omit
 cross-origin headers. The dashboard offers a [dated copy](https://civicscope-gold.vercel.app/?data=copy)
 after a core failure or ten seconds of waiting. It never switches automatically.
 The health and deployment checks continue to require a working API.
+Release verification also opens the dated copy directly, loads a municipality,
+a tract and transit, and checks a survey warning. The browser must retrieve the
+three assets from the website without contacting the live API during those
+visits. A failure of either data path fails verification.
 
 The website serves the public municipality, tract and transit files separately.
 No file is requested on a normal live visit. The browser checks the decoded

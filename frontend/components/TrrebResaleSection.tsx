@@ -73,7 +73,7 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
         <div className="min-w-0">
           <label htmlFor={`${id}-period`} className="mb-1 block text-xs text-civic-muted">Reporting period</label>
           <SelectControl id={`${id}-period`} label="Reporting period" value={month ?? ""} onChange={value => onViewChange({ ...view, month: value ? Number(value) : undefined })}
-            icon={<CalendarRange className="ml-2 h-4 w-4 shrink-0 text-civic-muted" aria-hidden="true" />}>
+            icon={CalendarRange}>
             {year !== 2026 && <option value="">Full year</option>}
             {MONTHS.slice(0, year === 2026 ? LATEST_RESALE_MONTH : 12).map((name,index) => <option key={name} value={index+1}>{name}</option>)}
           </SelectControl>

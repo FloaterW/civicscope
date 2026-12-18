@@ -35,7 +35,6 @@ const TrendResults = dynamic(() => import("./trends/TrendResults").then(module =
 });
 
 const metrics = Object.keys(TREND_METRICS) as TrendMetric[];
-const icon = "ml-2 h-4 w-4 shrink-0 text-civic-muted";
 const action = "inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-civic-line px-3 text-sm font-medium text-civic-ink enabled:hover:bg-civic-subtle disabled:cursor-not-allowed disabled:text-civic-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal";
 
 export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, data, loading, error, onRetry }: Props) {
@@ -99,7 +98,7 @@ export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, d
               {showMarkets && <div className="min-w-0 sm:basis-48">
                 <label htmlFor={`${id}-source`} className="mb-1 block text-xs text-civic-muted">Trend source</label>
                 <SelectControl id={`${id}-source`} label="Trend source" value={source} onChange={selectSource}
-                  icon={<Database className={icon} aria-hidden="true" />}>
+                  icon={Database}>
                   {Object.entries(TREND_SOURCES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </SelectControl>
               </div>}
@@ -107,7 +106,7 @@ export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, d
                 <label htmlFor={`${id}-metric`} className="mb-1 block text-xs text-civic-muted">Trend metric</label>
                 <SelectControl id={`${id}-metric`} label="Trend metric" value={view.metric}
                   onChange={value => onChange({ ...view, metric: value as TrendMetric })}
-                  icon={<SlidersHorizontal className={icon} aria-hidden="true" />}>
+                  icon={SlidersHorizontal}>
                   {metrics.filter(key => TREND_METRICS[key].source === source).map(key =>
                     <option key={key} value={key}>{TREND_METRICS[key].label}</option>)}
                 </SelectControl>
@@ -116,7 +115,7 @@ export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, d
                 <label htmlFor={`${id}-frequency`} className="mb-1 block text-xs text-civic-muted">Trend frequency</label>
                 <SelectControl id={`${id}-frequency`} label="Trend frequency" value={view.frequency}
                   onChange={value => onChange({ open: true, metric: view.metric, frequency: value as TrendFrequency })}
-                  icon={<CalendarRange className={icon} aria-hidden="true" />}>
+                  icon={CalendarRange}>
                   {frequencies.map(key => <option key={key} value={key}>{key === "annual" ? "Annual" : "Monthly"}</option>)}
                 </SelectControl>
               </div>}

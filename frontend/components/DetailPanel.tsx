@@ -390,7 +390,7 @@ function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetr
         }
       </p>
       {marketFields.length > 0 || hasUniverse ? (
-        <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+        <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-2">
           {marketFields.map((m) => (
             <MetricLine key={m.key} label={m.label} value={cmhcMetrics[m.key] == null ? "Not published" : formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} metricKey={m.metricKey}
               sourceLabel={rentalSource(m.metricKey)} />
@@ -408,7 +408,7 @@ function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetr
         <p className="text-xs text-civic-muted">{cmhcMetrics.rms_surveyed ? "Rental figures are suppressed or not published for this area and year." : "CMHC has no published municipal rental figures for this area and year."}</p>
       )}
       {unitFields.length > 0 && (
-        <div className="mt-2 grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+        <div className="mt-2 grid auto-rows-fr grid-cols-2 gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-2">
           {unitFields.map((m) => (
             <MetricLine key={m.key} label={m.label} value={formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} sourceLabel={rentalSource(m.metricKey)} />
           ))}

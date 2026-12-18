@@ -5,6 +5,39 @@ test.describe("critical cross-browser journeys", () => {
     await blockExternalMapAssets(page);
   });
 
+  test("the whole dropdown is clickable and a wrapped warning keeps rental figures aligned", async ({ page }) => {
+    await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
+    const rental = page.locator('[data-topic="rental"]');
+    const vacancy = rental.locator('[data-metric="vacancy_rate"]');
+    await expect(vacancy).toContainText("CMHC grade D");
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const label of ["Map metric", "CMHC data year"]) {
+        const control = page.getByLabel(label, { exact: true });
+        const target = await control.evaluate(node => {
+          node.scrollIntoView({ block: "center", behavior: "instant" });
+          const box = node.parentElement!.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return {
+            height: node.getBoundingClientRect().height,
+            appearance: style.appearance,
+            edges: [box.left + 12, box.right - 12].map(x =>
+              document.elementFromPoint(x, box.top + box.height / 2) === node)
+          };
+        });
+        expect.soft(target, label + " at " + width).toEqual({ height: 44, appearance: "none", edges: [true, true] });
+      }
+      const amounts = rental.locator('[data-metric="vacancy_rate"] .tabular-nums, [data-metric="average_rent_total"] .tabular-nums');
+      await expect(amounts).toHaveCount(2);
+      const [first, second] = await amounts.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+      expect.soft(Math.abs(first - second), "Value alignment at " + width).toBeLessThan(1);
+      const units = rental.locator('[data-metric="rental_universe"]');
+      expect.soft(await units.evaluate(node => node.clientWidth / node.parentElement!.clientWidth),
+        "Last unpaired card fills the row at " + width).toBeGreaterThan(0.98);
+    }
+  });
+
   test("loads the live data dashboard and changes geography level", async ({ page }) => {
     await page.goto("/");
 

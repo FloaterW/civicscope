@@ -691,6 +691,43 @@ async function main() {
     }
     return { origin: api.origin, endpoints };
   });
+  await checkpoint('The dated copy serves both map levels and transit independently', async () => {
+    // Exercise the files as served by this deployment. Earlier checkpoints
+    // must still receive successful responses from the live API.
+    const files = new Set();
+    const record = response => {
+      const { origin, pathname } = new URL(response.url());
+      if (origin === base.origin && response.ok() && pathname.startsWith('/published/')) files.add(pathname);
+    };
+    const before = documentId;
+    page.on('response', record);
+    try {
+      markSuperseded('navigation:published-municipalities');
+      await page.goto(`${base.origin}/?data=copy&level=municipality&metric=vacancy_rate&year=2025&geoid=3524001`, { waitUntil: 'domcontentloaded' });
+      const notice = page.getByTestId('data-copy');
+      await expect(notice).toContainText('Live update checks are off');
+      await mapReady('vacancy_rate', 2025, 'CMHC Rental Market Survey', 'municipality');
+      const vacancy = page.getByTestId('detail-panel').locator('[data-metric="vacancy_rate"]');
+      await expect(vacancy).toContainText('3.3%');
+      await expect(vacancy).toContainText('CMHC grade D');
+      markSuperseded('navigation:published-tracts');
+      await page.goto(`${base.origin}/?data=copy&level=census_tract&metric=housing_starts_total&year=2025&geoid=5350400.16`, { waitUntil: 'domcontentloaded' });
+      await expect(notice).toContainText('Live update checks are off');
+      await mapReady('housing_starts_total', 2025, 'Official CMHC tract values');
+      await page.getByRole('button', { name: 'Transit', exact: true }).click();
+      await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-status', 'loaded');
+      await expect(page.getByRole('checkbox', { name: 'Subway', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Reconnect to data service' })).toBeVisible();
+      for (const name of ['municipality', 'census_tract', 'transit']) {
+        assert(files.has(`/published/${name}.json.gz`), `No verified response for the ${name} copy`);
+      }
+      assert(!results.browserRequests.some(item => item.documentId > before && new URL(item.url).origin === api.origin),
+        'The copy reached the live API');
+      return { files: [...files], notice: await notice.innerText() };
+    } finally {
+      page.off('response', record);
+    }
+  });
   await checkpoint('Release identity remains unchanged after browser checks', () => verifyRelease(0));
 }
 main().catch(async error => {
