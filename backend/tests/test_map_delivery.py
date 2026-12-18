@@ -50,6 +50,35 @@ def test_preserve_holes_and_very_small_regions_without_mutating_source():
         map_boundary(geometry["geometries"][0], "display", "census_tract")
 
 
+def test_old_dashboard_tabs_receive_only_supported_transit_categories(client):
+    path = "/api/transit-routes?detail=display"
+    old_path = path + "&data_revision=cmhc-transit-20261213"
+    latest = client.get(path)
+    legacy = client.get(old_path, headers={"If-None-Match": latest.headers["etag"]})
+    assert legacy.status_code == 200
+    assert legacy.headers["etag"] != latest.headers["etag"]
+    assert client.get(old_path, headers={"If-None-Match": legacy.headers["etag"]}).status_code == 304
+
+    accepted = {"ttc_subway", "ttc_other", "go_transit", "miway", "brampton", "durham_rt"}
+    previous = legacy.json()
+    current = latest.json()
+    assert previous["features"] == [
+        feature for feature in current["features"] if feature["properties"]["transit_category"] in accepted
+    ]
+    assert {f["properties"]["transit_category"] for f in previous["features"]} == accepted
+    assert previous["metadata"]["coverage_status"] == "partial"
+    assert previous["metadata"]["feature_count"] == len(previous["features"])
+    assert {a["name"] for a in previous["metadata"]["included_agencies"]} == {
+        f["properties"]["agency"] for f in previous["features"]
+    }
+    assert {"oakville", "up_express"} <= set(previous["metadata"]["excluded_agencies"])
+    assert "artifacts" not in previous["metadata"]
+    for revision in ("cmhc-transit-20261218", "newer", ""):
+        assert client.get(path + "&data_revision=" + revision).content == latest.content
+    assert current["metadata"]["coverage_status"] == "complete"
+    assert client.get("/api/transit-routes?data_revision=cmhc-transit-20261213").json()["metadata"] == current["metadata"]
+
+
 def test_display_overlay_retains_all_route_ids_properties_and_endpoints(client):
     raw = client.get("/api/transit-routes")
     compact = client.get("/api/transit-routes?detail=display")

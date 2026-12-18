@@ -81,8 +81,39 @@ def _route_bytes(detail: str) -> bytes:
     return JSONResponse(payload).body
 
 
+@lru_cache(maxsize=1)
+def _previous_transit_display() -> bytes:
+    # The December 13 client rejects the entire collection on one unknown
+    # category. Project the display only, leaving the shared files untouched.
+    accepted = {"ttc_subway", "ttc_other", "go_transit", "miway", "brampton", "durham_rt"}
+    payload = json.loads(_route_bytes("display"))
+    features = [
+        feature for feature in payload["features"]
+        if feature["properties"]["transit_category"] in accepted
+    ]
+    names = {feature["properties"]["agency"] for feature in features}
+    source = payload["metadata"]
+    agencies = source["included_agencies"]
+    payload["features"] = features
+    payload["metadata"] = {
+        "coverage_status": "partial",
+        "packaged_at": source.get("packaged_at"),
+        "service_calendar_policy": source.get("service_calendar_policy"),
+        "included_agencies": [agency for agency in agencies if agency["name"] in names],
+        "excluded_agencies": [agency["id"] for agency in agencies if agency["name"] not in names],
+        "feature_count": len(features),
+        "notes": [
+            "This display covers the operators supported by the December 13 dashboard. "
+            "Reload the dashboard for all operators. Tract scores use the full service snapshot."
+        ],
+    }
+    return JSONResponse(payload).body
+
+
 @router.get("/transit-routes")
 def get_transit_routes(request: Request, detail: Literal["full", "display"] = "full") -> Response:
+    if detail == "display" and request.query_params.get("data_revision") == "cmhc-transit-20261213":
+        return _geojson_response(request, _previous_transit_display())
     return _geojson_response(request, _route_bytes(detail))
 
 # Survey-zone rates apply only to tracts. Municipal figures come directly from

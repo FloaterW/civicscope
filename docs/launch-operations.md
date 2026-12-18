@@ -45,6 +45,15 @@ to serve TRREB separately. No search, selection, saved view or database
 credential is used to generate the copy. Live source checks are unavailable
 in this mode. The copy date records when the public files were prepared.
 
+## Transit during a release
+
+Open tabs running the December 13 dashboard reject the entire route layer
+if it contains an unfamiliar operator. Only their display requests with
+`data_revision=cmhc-transit-20261213` receive the compatible five-operator
+subset with a separate cache validator and a partial coverage label in the
+response. Reload the dashboard to see Oakville Transit and UP Express.
+Tract scores, the full route download and current displays use all seven.
+
 ## Data refresh
 
 The weekly Validate data refresh workflow fetches Census, CMHC and transit into isolated temporary directories. Transit uses a disposable local PostGIS database, never the production database. Failed or partial candidates are rejected and raise a source-specific GitHub issue. Validated candidate artifacts are retained for 30 days. Production data is not automatically replaced.
