@@ -25,7 +25,7 @@ from app.services.cmhc_rentals import (
 )
 from app.services.cmhc_reliability import caution_fields
 from app.services.geojson import compact_geometry
-from app.services.map_boundaries import map_boundary
+from app.services.map_boundaries import area_signature, map_boundary, matching_display
 from app.services.metric_calculations import (
     CMHC_METRICS,
     TRANSIT_METRICS,
@@ -234,7 +234,7 @@ def serialize_geography(
         "geometry_source": geography.geometry_source,
     }
     if include_geometry:
-        payload["geometry"] = map_boundary(geography.geometry, "full", geography.type)
+        payload["geometry"] = map_boundary(geography.geometry)
     if metric is not None:
         payload["metrics"] = serialize_metric(metric)
     return payload
@@ -668,7 +668,7 @@ def get_map_data(
     geography_type: str | None = Query(default=DEFAULT_GEOGRAPHY_TYPE, alias="type"),
     detail: Literal["full", "display"] = Query(
         default="full",
-        description="Use display for simplified map boundaries or full for the repaired polygon at full resolution.",
+        description="Display uses a shared simplified layer when available. Full returns current repaired boundaries.",
     ),
     year: int | None = Query(default=None, ge=1900, le=2100),
     db: Session = Depends(get_db),
@@ -684,15 +684,22 @@ def get_map_data(
     # non-2021 year previously emptied the map). The `year` param applies only to
     # CMHC data, resolved separately via resolve_cmhc_year below.
     metric_year = resolve_year(db, None)
-    postgis_geometries = load_postgis_map_geometries(
+    geometries = load_postgis_map_geometries(
         db, year=metric_year, detail=detail, geography_type=normalized_type,
     )
     records = joined_records(
         db,
         metric_year,
         geography_type=normalized_type,
-        include_geometry=not postgis_geometries,
+        include_geometry=not geometries,
     )
+    if detail == "display" and not geometries:
+        # SQLite (and databases without the spatial column) use the same
+        # published layer as PostGIS, verified against the actual polygons.
+        geometries = matching_display(normalized_type, {
+            geography.geoid: area_signature(json.dumps(geography.geometry, separators=(",", ":")))
+            for geography, _ in records
+        })
 
     # Always load CMHC data so the detail panel can display it regardless
     # of which metric the map is colored by.  When viewing a CMHC metric the
@@ -792,9 +799,9 @@ def get_map_data(
         ):
             values.append(value)
         props["cmhc_year"] = cmhc_year
-        geometry = postgis_geometries.get(geography.geoid)
+        geometry = geometries.get(geography.geoid)
         if geometry is None:
-            geometry = map_boundary(geography.geometry, detail, normalized_type)
+            geometry = map_boundary(geography.geometry)
 
         features.append(
             {

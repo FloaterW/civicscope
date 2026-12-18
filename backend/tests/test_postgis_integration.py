@@ -60,13 +60,37 @@ def test_seeded_geographies_have_valid_postgis_geometry(postgis_engine):
 def test_all_postgis_export_boundaries_are_valid_after_simplification_and_rounding(postgis_engine):
     from sqlalchemy.orm import Session
     from app.services.postgis import load_postgis_map_geometries
-    from test_map_delivery import assert_area_shapes
+    from test_map_delivery import assert_area_shapes, assert_shared_edges
 
     with Session(postgis_engine) as session:
         for level, count in (("municipality", 25), ("census_tract", 1338)):
+            layers = {}
             for detail in ("display", "full"):
                 shapes = load_postgis_map_geometries(session, geography_type=level, detail=detail, year=2021)
                 assert_area_shapes(shapes, count)
+                layers[detail] = shapes
+            assert_shared_edges(layers["full"], layers["display"], level)
+
+
+def test_postgis_changed_geometry_cannot_reuse_packaged_neighbours(postgis_engine):
+    from sqlalchemy.orm import Session
+    from app.services.postgis import load_postgis_map_geometries
+
+    with Session(postgis_engine) as session:
+        def read(detail):
+            return load_postgis_map_geometries(
+                session, geography_type="municipality", detail=detail, year=2021,
+            )
+
+        before = read("display")
+        session.execute(text(
+            "UPDATE geographies SET geom = ST_Translate(geom, 0.001, 0) WHERE geoid = '3520005'"
+        ))
+        after = read("display")
+        assert after == read("full")
+        assert after["3524002"] != before["3524002"]
+        session.rollback()
+        assert read("display") == before
 
 
 def test_full_packaged_seed_populates_application_datasets(postgis_engine):

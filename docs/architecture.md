@@ -26,7 +26,7 @@ The Docker Compose stack starts:
 
 The MVP keeps source GeoJSON in `geographies.geometry` and backfills native PostGIS geometry in `geographies.geom`. `backend/etl/load_geo.py` can refresh GTA CSD boundaries from the Statistics Canada ArcGIS service, while `backend/etl/load_tracts.py` can load or refresh census tract boundaries. The seed/ETL path syncs `geom` after geography updates.
 
-Map endpoints keep two geometry delivery modes: `detail=full` returns the stored boundary and `detail=display` uses `ST_SimplifyPreserveTopology` through PostGIS when available. They also accept `type=municipality` or `type=census_tract` so the same API contract supports regional and tract-scale map views. SQLite and other non-PostGIS environments fall back to Python GeoJSON compaction.
+The map supports `type=municipality` and `type=census_tract`. With `detail=full` it returns each repaired polygon at source resolution. With `detail=display` it uses a [precomputed layer](etl.md) in which adjacent areas share identical edges. SQLite and PostGIS check the IDs and normalized polygon signatures against that layer. If any boundary changes or the file is unavailable, the whole layer falls back to the current full polygons.
 
 ## Deployment boundary
 

@@ -39,6 +39,7 @@ type Props = {
   onRetry?: () => void;
 };
 
+const loadMapLibre = () => import("maplibre-gl");
 const sourceId = "civic-geographies";
 const placesSourceId = "gta-reference-places";
 const fillLayerId = "civic-geographies-fill";
@@ -144,7 +145,9 @@ function addCivicLayers(
   transitRoutes: unknown
 ) {
   if (!map.getSource(sourceId)) {
-    map.addSource(sourceId, { type: "geojson", data: mapSource(data) as never });
+    // The server simplified shared Census edges together. A second pass on
+    // individual features can open seams between neighbouring areas.
+    map.addSource(sourceId, { type: "geojson", data: mapSource(data) as never, tolerance: 0 });
   }
   if (!map.getSource(placesSourceId)) {
     map.addSource(placesSourceId, { type: "geojson", data: referencePlaces as never });
@@ -430,6 +433,12 @@ export function CivicMap({
   }, [metric]);
 
   useEffect(() => {
+    // Fetch the renderer during the first data request. The module loader
+    // shares this import with initializeMap, which handles a failed load.
+    if (loading && !isReady) void loadMapLibre().catch(() => undefined);
+  }, [loading, isReady]);
+
+  useEffect(() => {
     if (!containerRef.current || mapRef.current || !data) {
       return;
     }
@@ -439,7 +448,7 @@ export function CivicMap({
     const initialData = data;
 
     async function initializeMap() {
-      const maplibregl = await import("maplibre-gl");
+      const maplibregl = await loadMapLibre();
       maplibregl.setWorkerUrl(`/maplibre/${maplibregl.getVersion()}/maplibre-gl-worker.mjs`);
       if (cancelled || !containerRef.current) {
         return;

@@ -11,7 +11,7 @@
 | `county` | Region-like display field. Municipality rows store upper-tier region names; census tract rows store the assigned parent municipality. This column is retained from the original schema and should be renamed to `region` or split into parent fields in a future migration. |
 | `state` | Province/region code, currently `ON`. |
 | `geometry` | Stored GeoJSON geometry retained for provenance, portability, and seed loading. |
-| `geom` | Native PostGIS geometry in EPSG:4326, backfilled from `geometry` and indexed with GiST for spatial operations and map simplification. |
+| `geom` | Native PostGIS geometry in EPSG:4326, backfilled from `geometry` and indexed with GiST. Its polygon signature identifies the matching display layer. |
 | `bbox` | Bounding box used by the frontend when selecting a geography. |
 | `geometry_source` | Human-readable provenance note. |
 

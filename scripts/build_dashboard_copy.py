@@ -56,7 +56,7 @@ def build_layer(get, level, count):
     return {"base": base, "years": annual, "defaults": defaults}
 
 
-def build(db: Path):
+def build(db: Path, *, write: bool = False):
     # Set these before loading application settings. Never open a configured
     # database or connect to a running API, including when run in CI.
     os.environ.update(APP_ENV="test", DATABASE_URL=f"sqlite:///{db.as_posix()}",
@@ -66,11 +66,13 @@ def build(db: Path):
 
     from app.db.session import engine
     from app.main import create_app
+    from etl.display_boundaries import check_display_boundaries
 
     if engine.url.get_backend_name() != "sqlite" or Path(engine.url.database).resolve() != db.resolve():
         raise RuntimeError("A fresh isolated SQLite database is required")
 
     try:
+        check_display_boundaries(write=write)
         with TestClient(create_app(), follow_redirects=False) as client:
             def get(endpoint, **params):
                 response = client.get(f"/api/{endpoint}", params=params)
@@ -98,7 +100,7 @@ def main():
     parser.add_argument("--write", action="store_true", help="replace the checked-in copy")
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        files, sources = build(Path(tmp) / "published.db")
+        files, sources = build(Path(tmp) / "published.db", write=args.write)
 
     today = datetime.now(UTC).date()
     if args.write:

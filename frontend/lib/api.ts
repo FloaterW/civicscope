@@ -18,7 +18,7 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
 // Bump when a packaged data/schema correction must bypass previously cached
 // core payloads. Revalidate too: frontend and API deployments are not atomic.
-export const CORE_DATA_REVISION = "cmhc-transit-20261218";
+export const CORE_DATA_REVISION = "shared-boundaries-20261218";
 const DEFAULT_API_TIMEOUT_MS = 60_000;
 
 export function normalizeApiTimeout(value: number): number {

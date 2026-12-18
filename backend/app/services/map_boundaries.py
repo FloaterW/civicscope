@@ -1,9 +1,13 @@
-"""Return usable area boundaries without changing stored Census coordinates."""
+"""Serve one matched Census layer or the current full-resolution polygons."""
 from functools import lru_cache
+import gzip
+import hashlib
 import json
+import logging
+from pathlib import Path
+import zlib
 
-from app.services.geojson import round_geometry
-from app.services.postgis import display_tolerance
+DISPLAY_DIR = Path(__file__).resolve().parents[1] / "data" / "display"
 
 
 def _polygons(geometry):
@@ -15,8 +19,7 @@ def _polygons(geometry):
             yield from _polygons(part)
 
 
-@lru_cache(maxsize=2800)
-def _area(source: str, tolerance: float) -> dict:
+def polygonal_area(source: str):
     # PostgreSQL serves maps natively. Avoid loading the fallback geometry
     # library until a SQLite map or an individual boundary is requested.
     import shapely
@@ -30,17 +33,52 @@ def _area(source: str, tolerance: float) -> dict:
         geometry = shapely.MultiPolygon(list(_polygons(geometry)))
     if geometry.is_empty or not geometry.is_valid or geometry.area <= 0:
         raise ValueError("Census boundary has no valid polygonal area")
-
-    if tolerance:
-        simplified = shapely.simplify(geometry, tolerance, preserve_topology=True)
-        reduced = shapely.set_precision(simplified, grid_size=0.00001)
-        if not reduced.is_empty:
-            area = shapely.orient_polygons(reduced)
-            return round_geometry(json.loads(shapely.to_geojson(area)), precision=5)
-    return json.loads(shapely.to_geojson(shapely.orient_polygons(geometry)))
+    return geometry
 
 
-def map_boundary(geometry: dict, detail: str, geography_type: str | None) -> dict:
-    tolerance = display_tolerance(geography_type) if detail == "display" else 0.0
-    # Key on the input, so an updated polygon never reuses a stale map.
-    return _area(json.dumps(geometry, separators=(",", ":")), tolerance)
+def map_boundary(geometry: dict) -> dict:
+    """An individual area never has enough context to simplify a shared edge."""
+    import shapely
+
+    area = polygonal_area(json.dumps(geometry, separators=(",", ":")))
+    return json.loads(shapely.to_geojson(shapely.orient_polygons(area)))
+
+
+@lru_cache(maxsize=1500)
+def area_signature(source: str) -> str:
+    # Match ST_Normalize + little-endian 2D WKB in PostgreSQL. Cache by
+    # content, not ID, so a revised boundary invalidates the whole layer.
+    import shapely
+
+    area = shapely.normalize(polygonal_area(source))
+    return hashlib.sha256(shapely.to_wkb(area, byte_order=1)).hexdigest()
+
+
+def layer_signature(signatures: dict[str, str]) -> str:
+    return hashlib.sha256(json.dumps(signatures, sort_keys=True).encode()).hexdigest()
+
+
+@lru_cache(maxsize=2)
+def _read_layer(level: str) -> dict:
+    if level not in {"municipality", "census_tract"}:
+        return {}
+    try:
+        with gzip.open(DISPLAY_DIR / f"{level}.json.gz", "rt", encoding="utf-8") as source:
+            layer = json.load(source)
+        if isinstance(layer, dict) and isinstance(layer.get("areas"), dict):
+            return layer
+    except (OSError, EOFError, ValueError, zlib.error):
+        pass
+    logging.getLogger(__name__).warning("Cannot read %s display layer. Using full boundaries.", level)
+    return {}
+
+
+def matching_display(level: str | None, signatures: dict[str, str]) -> dict[str, dict]:
+    """Never mix an old simplified edge with a new full-resolution neighbour."""
+    if not level or not signatures:
+        return {}
+    layer = _read_layer(level)
+    areas = layer.get("areas", {})
+    if areas.keys() == signatures.keys() and layer.get("source") == layer_signature(signatures):
+        return areas
+    return {}

@@ -6,19 +6,14 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.services.map_boundaries import matching_display
 
 SUPPORTED_GEOGRAPHY_TYPES = {"municipality", "census_tract"}
 
-# ST_MakeValid can preserve zero-area line fragments in a collection. Those
-# are not part of the Census area. Reduce precision topologically before
-# encoding because simply rounding the output can introduce self-intersections.
+# A repaired Census ring can also contain a collapsed, zero-area line.
 _POLYGONS = "ST_CollectionExtract(g.geom, 3)"
-_SIMPLIFIED = f"ST_SimplifyPreserveTopology({_POLYGONS}, :tolerance)"
-_DISPLAY = f"ST_ReducePrecision({_SIMPLIFIED}, 0.00001)"
-_GEOMETRY_EXPRS = {
-    "display": f"ST_AsGeoJSON(ST_ForcePolygonCCW({_DISPLAY}), 5)",
-    "full": f"ST_AsGeoJSON(ST_ForcePolygonCCW({_POLYGONS}), 15)",
-}
+_SIGNATURE = f"encode(sha256(ST_AsBinary(ST_Normalize({_POLYGONS}), 'NDR')), 'hex')"
+_FULL = f"ST_AsGeoJSON(ST_ForcePolygonCCW({_POLYGONS}), 15)"
 
 
 def supports_postgis(db: Session) -> bool:
@@ -74,43 +69,37 @@ def load_postgis_map_geometries(
     if geography_type is not None and geography_type not in SUPPORTED_GEOGRAPHY_TYPES:
         raise ValueError(f"Invalid geography_type: {geography_type!r}")
 
-    geometry_sql = _GEOMETRY_EXPRS.get(detail)
-    if geometry_sql is None:
+    if detail not in {"display", "full"}:
         raise ValueError(f"Invalid detail level: {detail!r}")
 
     geography_filter = "AND g.type = :geography_type" if geography_type else ""
 
-    rows = db.execute(
-        text(
-            f"""
-            SELECT g.geoid, {geometry_sql} AS geometry
-            FROM geographies g
-            JOIN metrics m ON m.geoid = g.geoid
-            WHERE m.year = :year
-              {geography_filter}
-              AND g.geom IS NOT NULL
-            """
-        ),
-        {
-            "year": year,
-            "tolerance": display_tolerance(geography_type),
-            "geography_type": geography_type,
-        },
-    ).mappings()
+    def fetch(expression: str):
+        return db.execute(
+            text(
+                f"""
+                SELECT g.geoid, {expression}
+                FROM geographies g
+                JOIN metrics m ON m.geoid = g.geoid
+                WHERE m.year = :year
+                  {geography_filter}
+                """
+            ),
+            {"year": year, "geography_type": geography_type},
+        )
+
+    if detail == "display" and geography_type:
+        # Compare in the database to avoid sending megabytes of coordinates
+        # on every view. A null geometry must also invalidate the layer.
+        display = matching_display(geography_type, dict(fetch(_SIGNATURE).all()))
+        if display:
+            return display
 
     geometries = {}
-    for row in rows:
-        if row["geometry"] is None:
+    for geoid, raw in fetch(_FULL):
+        if raw is None:
             continue
-        geometry = json.loads(str(row["geometry"]))
-        # A polygon smaller than the display grid can collapse. Leaving
-        # that ID absent lets the map route fall back to its original area.
+        geometry = json.loads(raw)
         if geometry.get("coordinates") and geometry["type"] in {"Polygon", "MultiPolygon"}:
-            geometries[str(row["geoid"])] = geometry
+            geometries[geoid] = geometry
     return geometries
-
-
-def display_tolerance(geography_type: str | None) -> float:
-    if geography_type == "census_tract":
-        return 0.00035
-    return 0.00008

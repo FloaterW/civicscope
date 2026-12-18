@@ -19,7 +19,7 @@ CivicScope is designed for a policy analyst, housing researcher, municipal plann
 ## Technical Decisions
 
 - FastAPI owns API validation, metric formulas, data shaping, and GeoJSON delivery.
-- PostgreSQL/PostGIS stores native geometries for map simplification and future spatial analysis.
+- PostgreSQL/PostGIS stores full boundaries. Both database engines verify the same compact display layer before using it.
 - The frontend caches one payload per geography/data-family/year and uses the API's metric metadata catalog to repaint values, legends, sources, and quality labels locally.
 - Packaged seed data keeps the demo reliable without API keys or live downloads.
 - ETL scripts separate official boundary loading, Census Profile metric loading, and tract layer refreshes.
