@@ -4,6 +4,22 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
+
+
+def test_workflow_definitions_parse_and_reference_valid_jobs():
+    directory = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    workflows = [path for path in directory.iterdir() if path.suffix in {".yml", ".yaml"}]
+    assert workflows
+    for path in workflows:
+        definition = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = definition.get("jobs")
+        assert isinstance(jobs, dict) and jobs, path.name
+        for job in jobs.values():
+            needs = job.get("needs", [])
+            if isinstance(needs, str):
+                needs = [needs]
+            assert set(needs) <= jobs.keys(), path.name
 
 
 @pytest.mark.parametrize("login", ["github-actions[bot]", "app/github-actions"])
