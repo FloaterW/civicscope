@@ -18,7 +18,7 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 - **Health check:** https://civicscope.onrender.com/health
 - **API docs:** https://civicscope.onrender.com/docs
 
-> The backend runs on Render's free tier and spins down after inactivity. The first request after idle may take ~30 seconds while the instance wakes up.
+> The free API can take a while to wake up. After a long wait or a failed request, select **Open data copy** to continue with the [dated public data](https://civicscope-gold.vercel.app/?data=copy). The dashboard keeps your selection and labels the copy. **Reconnect to data service** switches back to the API.
 
 ## Overview
 

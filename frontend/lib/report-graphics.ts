@@ -2,6 +2,7 @@ import { formatMetric, getMetricLabel } from "@/lib/api";
 import { buildChoroplethScale, NULL_COLOR } from "@/lib/colors";
 import { formatLegendClass } from "@/lib/legend";
 import { mapPeriod, metricCell, type ReportContext } from "@/lib/reporting";
+import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 import { isTransitMetric, transitAgencyNames, transitCoverageLabel } from "@/lib/transit";
 import { TREND_METRICS, type TrendSeries, type TrendView } from "@/lib/trend-model";
 import { periodLabel, trendRows, valueLabel } from "@/components/trends/presentation";
@@ -42,7 +43,8 @@ function sheet(title: string, subtitle: string, kind: string) {
   pen.fillStyle = teal;
   pen.fillRect(0, 0, 1200, 9);
   label(pen, "CivicScope", 44, 55, 24, 220, teal, 800);
-  label(pen, kind.toUpperCase(), 1156, 55, 17, 650, muted, 650, "right");
+  const edition = usingDataCopy() ? `   /   DATA COPY ${dataCopyDate.toUpperCase()}` : "";
+  label(pen, kind.toUpperCase() + edition, 1156, 55, 17, 650, muted, 650, "right");
   label(pen, title, 44, 108, 39, 1112, ink, 720);
   label(pen, subtitle, 44, 145, 21, 1112, muted);
   line(pen, 44, 168, 1156, 168);

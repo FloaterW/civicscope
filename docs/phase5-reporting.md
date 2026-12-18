@@ -22,6 +22,22 @@ tables and CSV provide text alternatives to the chart images. On the regional
 map, a circle helps you find a small selected area. The dark outline inside
 the circle marks the actual boundary.
 
+## If the data service is unavailable
+
+After ten seconds or a failed map, summary or comparison request, the dashboard
+offers **Open data copy**. Check the date on the button. The copy includes
+both geography levels, CMHC history and the optional transit layer. TRREB
+still comes from its separate website archive. The site and street tiles
+require a connection.
+
+Switching keeps the selected area, metric, year, pinned comparisons and trend
+period in the link. The page reloads, so the map may recenter. While using
+the copy you can search, compare and download reports. The PDF and PNG
+headers identify the copy date. The observation dates still refer to each
+source. Use **Reconnect to data service** to see the latest update checks.
+Saved views store the research settings. They open in whichever mode you are
+using at the time.
+
 ## Interpret the dates
 
 - The Census profile is fixed to 2021. Growth covers 2016–2021 and household

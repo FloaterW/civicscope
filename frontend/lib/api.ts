@@ -8,6 +8,7 @@ import type {
 } from "@/types";
 import { reportClientError } from "@/lib/error-reporting";
 import { apiErrorContext } from "@/lib/error-context";
+import { usingDataCopy } from "@/lib/data-copy";
 import {
   isTransitFeatureCollection,
   type TransitFeatureCollection
@@ -113,7 +114,12 @@ export async function fetchJson<T>(
     requestController.abort();
   }, effectiveTimeoutMs);
   let response: Response | undefined;
+  const copy = origin === "api" && usingDataCopy();
   try {
+    if (copy) {
+      const { readPublished } = await import("@/lib/published-data");
+      return await readPublished(path, requestController.signal) as T;
+    }
     const core = /^\/api\/(?:map-data|summary|compare|history|transit-routes|data-status)(?:\?|$)/.test(path);
     const read = () => fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
       signal: requestController.signal,
@@ -156,6 +162,11 @@ export async function fetchJson<T>(
       throw error;
     }
   } catch (error) {
+    if (copy) {
+      if (!timedOut && requestController.signal.aborted) throw error;
+      reportClientError("copy_unavailable");
+      throw new Error("The data copy could not be loaded or verified. Retry or reconnect to the data service.");
+    }
     if (requestController.signal.aborted) {
       if (timedOut) {
         reportClientError("api_timeout", apiErrorContext(path, startedAt, "timeout"));
@@ -254,4 +265,40 @@ export function formatMetric(metric: MetricKey, value: number | null | undefined
 
 export function getMetricLabel(metric: MetricKey): string {
   return metricOptions.find((option) => option.key === metric)?.label ?? metric;
+}
+
+export function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData | null {
+  if (!data) {
+    return null;
+  }
+
+  const cmhc = isCmhcMetric(metric);
+  let min = Infinity;
+  let max = -Infinity;
+  const features = data.features.map(feature => {
+    const { metrics, cmhc_metrics } = feature.properties;
+    const fields = (cmhc ? cmhc_metrics : metrics) as Partial<Record<MetricKey, unknown>> | null;
+    const raw = fields?.[metric];
+    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+    const lowConfidence = metric === "population_growth_pct" && metrics.data_quality?.population_growth_pct === "low_confidence";
+    if (value !== null && !lowConfidence) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return { ...feature, properties: { ...feature.properties, metric, value } };
+  });
+
+  const catalogEntry = data.metadata.metric_catalog?.[metric];
+  return {
+    ...data,
+    metadata: {
+      ...data.metadata,
+      metric,
+      data_quality: catalogEntry?.data_quality ?? data.metadata.data_quality,
+      source: catalogEntry?.source ?? data.metadata.source,
+      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : data.metadata.year,
+      domain: { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null }
+    },
+    features
+  };
 }

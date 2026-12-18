@@ -1,6 +1,6 @@
 import { sanitizeErrorContext, type ErrorContext } from "@/lib/error-context";
 
-export const errorCodes = ["uncaught", "unhandled_rejection", "render", "api_timeout", "api_network", "api_response", "api_decode", "pdf_export", "graphic_export"] as const;
+export const errorCodes = ["uncaught", "unhandled_rejection", "render", "api_timeout", "api_network", "api_response", "api_decode", "copy_unavailable", "pdf_export", "graphic_export"] as const;
 export type ErrorCode = typeof errorCodes[number];
 
 const reported = new Set<ErrorCode>();

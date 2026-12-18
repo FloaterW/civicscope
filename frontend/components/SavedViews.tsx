@@ -4,6 +4,7 @@ import { BookmarkPlus, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { getMetricLabel } from "@/lib/api";
 import { parseDashboardUrl } from "@/lib/dashboard-url";
+import { dataCopyUrl, usingDataCopy } from "@/lib/data-copy";
 import { MAX_NAME, changeViews, readViews, viewHref, type SavedView } from "@/lib/saved-views";
 import { TREND_METRICS } from "@/lib/trend-model";
 import { TRREB_MODE } from "@/lib/trreb-mode";
@@ -98,7 +99,7 @@ export function SavedViews({ onDismiss }: { onDismiss: () => void }) {
               {views.map(view => (
                 <li className="flex flex-wrap items-center gap-2 py-2" key={view.name}>
                   <a className="min-h-11 min-w-0 flex-1 rounded-xs py-1 [overflow-wrap:anywhere] focus-visible:outline-civic-teal"
-                    href={view.href} onClick={onDismiss}>
+                    href={usingDataCopy() ? dataCopyUrl(view.href, true) : view.href} onClick={onDismiss}>
                     <span className="block font-semibold text-civic-teal underline underline-offset-2">{view.name}</span>
                     <span className="mt-1 block text-xs text-civic-muted">{description(view.href)}</span>
                   </a>

@@ -4,7 +4,7 @@ import publicConfig from "./playwright.trreb-public.config";
 process.env.NEXT_PUBLIC_TRREB_ENABLED = "archive";
 export default defineConfig({
   ...publicConfig,
-  testMatch: ["trreb-preview.spec.ts", "trreb-archive.spec.ts", "trends.spec.ts", "reporting.spec.ts", "saved-views-reporting.spec.ts"],
+  testMatch: ["trreb-preview.spec.ts", "trreb-archive.spec.ts", "trends.spec.ts", "reporting.spec.ts", "saved-views-reporting.spec.ts", "data-copy.spec.ts"],
   webServer: {
     command: "npm run build && node scripts/test-production-server.mjs",
     url: "https://127.0.0.1:3105",

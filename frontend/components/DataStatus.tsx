@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import { fetchJson } from "@/lib/api";
+import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 
 type Source = {
   source: "census" | "cmhc" | "transit";
@@ -42,6 +43,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString("en-CA", {
 
 export function DataStatus() {
   const [open, setOpen] = useState(false);
+  const copy = open && usingDataCopy();
   const [sources, setSources] = useState<Source[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -72,7 +74,7 @@ export function DataStatus() {
               <p>{source.observation_year ? `Latest observation year ${source.observation_year}` :
                 source.source === "transit" ? "Scheduled service" : "Observation year unavailable"}</p>
               {source.last_checked_at && <p>Source checked {date(source.last_checked_at)}</p>}
-              {source.check_status === "unknown" && <p className="font-semibold text-amber-800 dark:text-amber-300">Source check unavailable</p>}
+              {!copy && source.check_status === "unknown" && <p className="font-semibold text-amber-800 dark:text-amber-300">Source check unavailable</p>}
               {source.check_status === "overdue" && <p className="font-semibold text-amber-800 dark:text-amber-300">Check overdue</p>}
               {source.packaged_at && <p>Packaged {date(source.packaged_at)}</p>}
               {source.coverage && <p className="capitalize">{source.coverage} coverage of configured agencies</p>}
@@ -86,7 +88,9 @@ export function DataStatus() {
             onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry update status</button>}
         </div>
       )}
-      <p>Observation years describe the figures. A source check verifies the files. Packaging records when CivicScope prepared a snapshot.</p>
+      {copy
+        ? <p>This copy was prepared on {dataCopyDate}. Observation years describe the figures. Reconnect for current source checks.</p>
+        : <p>Observation years describe the figures. A source check verifies the files. Packaging records when CivicScope prepared a snapshot.</p>}
       <p>CMHC checks cover municipal, tract and survey-zone files. {TRREB_MODE === "archive" && "TRREB resale covers 2020–2025 full years and months through November 2026. Apartment leases cover Q1 2020 through Q3 2026, with some local gaps."}</p>
     </details>
   );

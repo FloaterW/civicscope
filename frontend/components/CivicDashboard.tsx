@@ -6,6 +6,7 @@ import attribution from "@/data/transit-attribution.json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  applyMetricToMapData,
   getComparison,
   getMapData,
   getMetricLabel,
@@ -24,6 +25,7 @@ import {
   type ResaleViewState
 } from "@/lib/dashboard-url";
 import { isTransitMetric } from "@/lib/transit";
+import { dataCopyDate, dataCopyEnabled, dataCopyUrl, usingDataCopy } from "@/lib/data-copy";
 import { defaultTrend, TREND_METRICS, type TrendView } from "@/lib/trend-model";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import type {
@@ -60,6 +62,7 @@ const DetailPanel = dynamic(
 
 import { DataQualityBadge } from "./DataQualityBadge";
 import { DataStatus } from "./DataStatus";
+import { primaryAction, secondaryAction } from "./WorkspaceDialog";
 import { GeographyLevelSelector } from "./GeographyLevelSelector";
 import { MetricSelector } from "./MetricSelector";
 import { CivicMap } from "./CivicMap";
@@ -185,6 +188,7 @@ export function CivicDashboard() {
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [slowConnectionKey, setSlowConnectionKey] = useState<string | null>(null);
+  const [delayedRequest, setDelayedRequest] = useState<string | null>(null);
   const [contextAnnouncement, setContextAnnouncement] = useState("");
   const [urlStateReady, setUrlStateReady] = useState(false);
   const [pendingUrlYear, setPendingUrlYear] = useState<number | null>(null);
@@ -244,8 +248,10 @@ export function CivicDashboard() {
   // A failed map must present a retry here as well, not an endless spinner.
   const comparisonBlocked = Boolean(mapError && isCmhc && pendingUrlYear !== null && comparisonLoading);
   const dataLoading = mapLoading || summaryLoading || comparisonLoading;
-  const error = summaryError ?? comparisonError;
-  const slowConnection = slowConnectionKey === dataRequestKey && dataLoading && !error && !mapError;
+  const error = summaryError ?? comparisonError ?? mapError;
+  const copy = urlStateReady && usingDataCopy();
+  const slowConnection = !copy && slowConnectionKey === dataRequestKey && dataLoading && !error;
+  const offerCopy = dataCopyEnabled && !copy && (Boolean(error) || (slowConnection && delayedRequest === dataRequestKey));
   const selectedFeature = selected
     ? mapData?.features.find((feature) => feature.properties.geoid === selected.geoid)
     : undefined;
@@ -354,10 +360,14 @@ export function CivicDashboard() {
   }
 
   useEffect(() => {
-    if (!urlStateReady || !dataLoading) return;
+    if (!urlStateReady || !dataLoading || copy) return;
     const timer = window.setTimeout(() => setSlowConnectionKey(dataRequestKey), 1_500);
-    return () => window.clearTimeout(timer);
-  }, [dataLoading, dataRequestKey, urlStateReady]);
+    const delay = window.setTimeout(() => setDelayedRequest(dataRequestKey), 10_000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(delay);
+    };
+  }, [copy, dataLoading, dataRequestKey, urlStateReady]);
 
   function changeTrend(trend: TrendView) {
     setTrendView(trend);
@@ -1043,39 +1053,46 @@ export function CivicDashboard() {
         {contextAnnouncement}
       </div>
 
-      {slowConnection && !summaryLoading ? (
-        <div
-          data-testid="data-service-status"
-          role="status"
-          className="mx-auto mt-4 max-w-[1552px] rounded-lg border border-civic-line bg-civic-panel px-4 py-3 text-sm text-civic-ink shadow-panel"
-        >
-          <p className="font-semibold">Still connecting to the CivicScope data service…</p>
-          <p className="mt-1 text-xs text-civic-muted">
-            The first visit can take longer while the service starts. Data will appear automatically.
-          </p>
-        </div>
-      ) : null}
-
-      {error && (
-        <div
-          data-testid="api-error"
-          role="alert"
-          className="mx-auto mt-4 flex max-w-[1552px] items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
-        >
-          <div>
-            <div className="flex items-center gap-2 font-semibold">
-              <AlertCircle className="h-4 w-4" aria-hidden="true" />
-              Data could not be loaded
-            </div>
-            <p className="mt-1 text-xs">{error}</p>
-          </div>
-          <button
-            type="button"
-            onClick={retryRequests}
-            className="shrink-0 rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold hover:bg-red-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 focus-visible:ring-offset-red-50 dark:border-red-700 dark:hover:bg-red-900 dark:focus-visible:ring-red-300 dark:focus-visible:ring-offset-red-950"
+      {(copy || error || offerCopy || (slowConnection && !summaryLoading)) && (
+        <div className="mx-auto mt-4 max-w-[1600px] px-4 lg:px-6" data-testid={copy || offerCopy ? "data-copy" : undefined}>
+          <div
+            data-testid={error ? "api-error" : copy ? undefined : "data-service-status"}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-civic-line bg-civic-panel px-4 py-3 text-sm text-civic-ink shadow-panel"
           >
-            Retry
-          </button>
+            <div className="min-w-0" role={error ? "alert" : "status"}>
+              {error ? (
+                <>
+                  <p className="flex items-center gap-2 font-semibold">
+                    <AlertCircle className="size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                    {copy ? "Data copy unavailable" : "Data could not be loaded"}
+                  </p>
+                  <p className="mt-1 text-xs text-civic-muted [overflow-wrap:anywhere]">{error}</p>
+                </>
+              ) : copy ? (
+                <p>Viewing the <strong>{dataCopyDate} data copy</strong>. Live update checks are off.</p>
+              ) : (
+                <>
+                  <p className="font-semibold">Still connecting to the CivicScope data service…</p>
+                  <p className="mt-1 text-xs text-civic-muted">The first visit can take longer while the service starts. Data will appear automatically.</p>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {error && <button type="button" onClick={retryRequests} className={secondaryAction}>Retry</button>}
+              {(copy || offerCopy) && (
+                <button
+                  type="button"
+                  className={copy ? secondaryAction : primaryAction}
+                  onClick={() => {
+                    // A reload keeps live and copied data in separate map caches.
+                    window.location.replace(dataCopyUrl(window.location.href, !copy));
+                  }}
+                >
+                  {copy ? "Reconnect to data service" : `Open data copy · ${dataCopyDate}`}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -1085,7 +1102,7 @@ export function CivicDashboard() {
             summary={summary}
             geographyLevel={geographyLevel}
             loading={summaryLoading && !summary}
-            slowConnection={slowConnection}
+            slowConnection={slowConnection && !offerCopy}
           />
         </div>}
 
@@ -1120,11 +1137,13 @@ export function CivicDashboard() {
                 )}
             </div>
             <div className="flex items-center gap-2">
-              <DataQualityBadge
-                geographyLevel={geographyLevel}
-                dataQualityLabel={visibleMapData?.metadata.data_quality?.label}
-                metricStatus={visibleMapData?.metadata.data_quality?.metric_status}
-              />
+              {visibleMapData && (
+                <DataQualityBadge
+                  geographyLevel={geographyLevel}
+                  dataQualityLabel={visibleMapData.metadata.data_quality?.label}
+                  metricStatus={visibleMapData.metadata.data_quality?.metric_status}
+                />
+              )}
               <div className="rounded-md border border-civic-line px-2 py-1 text-xs text-civic-muted">
                 {isCmhc
                   ? `CMHC ${visibleMapData?.metadata.cmhc_year ?? displayYear}`
@@ -1186,7 +1205,7 @@ export function CivicDashboard() {
             onRetryCmhc={retryRequests}
             cmhcYear={selectedCmhcYear ?? (isCmhc ? displayYear : undefined)}
             dataQualityLabel={visibleMapData?.metadata.data_quality?.label}
-            metricStatus={visibleMapData?.metadata.data_quality?.metric_status}
+            metricStatus={mapError && isCmhc ? "unavailable" : visibleMapData?.metadata.data_quality?.metric_status}
             transitSnapshot={visibleMapData?.metadata.transit_snapshot}
             onClear={() => {
               setSelected(null);
@@ -1296,41 +1315,5 @@ function geographyFromFeature(feature: MapFeature["properties"]): Geography {
     geometry: feature.geometry,
     geometry_source: feature.geometry_source,
     metrics: feature.metrics
-  };
-}
-
-function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData | null {
-  if (!data) {
-    return null;
-  }
-
-  const cmhc = isCmhcMetric(metric);
-  let min = Infinity;
-  let max = -Infinity;
-  const features = data.features.map(feature => {
-    const { metrics, cmhc_metrics } = feature.properties;
-    const fields = (cmhc ? cmhc_metrics : metrics) as Partial<Record<MetricKey, unknown>> | null;
-    const raw = fields?.[metric];
-    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-    const lowConfidence = metric === "population_growth_pct" && metrics.data_quality?.population_growth_pct === "low_confidence";
-    if (value !== null && !lowConfidence) {
-      min = Math.min(min, value);
-      max = Math.max(max, value);
-    }
-    return { ...feature, properties: { ...feature.properties, metric, value } };
-  });
-
-  const catalogEntry = data.metadata.metric_catalog?.[metric];
-  return {
-    ...data,
-    metadata: {
-      ...data.metadata,
-      metric,
-      data_quality: catalogEntry?.data_quality ?? data.metadata.data_quality,
-      source: catalogEntry?.source ?? data.metadata.source,
-      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : data.metadata.year,
-      domain: { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null }
-    },
-    features
   };
 }

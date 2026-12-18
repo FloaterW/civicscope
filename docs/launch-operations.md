@@ -12,6 +12,29 @@ The frontend sends fixed error categories, operation names, timing ranges and co
 
 Production-only Vercel Web Analytics and Speed Insights integrations strip query strings and fragments. Web Analytics on Hobby was enabled on September 12, 2026; the existing Speed Insights dashboard is available and awaits the deployed integration. Stay within free plan limits; do not enable paid add-ons.
 
+## Service interruptions
+
+On December 18, 2026 the [Render incident](https://status.render.com/incidents/lylmjyylqr15)
+caused rapid HTTP 503 responses when a free instance tried to wake up. A
+browser may see only a connection error because a gateway response can omit
+cross-origin headers. The dashboard offers a [dated copy](https://civicscope-gold.vercel.app/?data=copy)
+after a core failure or ten seconds of waiting. It never switches automatically.
+The health and deployment checks continue to require a working API.
+
+The website serves the public municipality, tract and transit files separately.
+No file is requested on a normal live visit. The browser checks the decoded
+byte count and SHA-256 against the deployed manifest before showing a value.
+A failed download can be retried. A persistent mismatch calls for reloading
+the page and verifying that the website files and manifest are from the same
+release. A failure emits only the fixed category `copy_unavailable`.
+
+This mode requires a secure browser context with gzip decompression and
+Web Crypto. It covers the public GTA dataset. Legacy TRREB database modes
+require their own service and omit this option. The website archive continues
+to serve TRREB separately. No search, selection, saved view or database
+credential is used to generate the copy. Live source checks are unavailable
+in this mode. The copy date records when the public files were prepared.
+
 ## Data refresh
 
 The weekly Validate data refresh workflow fetches Census, CMHC and transit into isolated temporary directories. Transit uses a disposable local PostGIS database, never the production database. Failed or partial candidates are rejected and raise a source-specific GitHub issue. Validated candidate artifacts are retained for 30 days. Production data is not automatically replaced.
@@ -20,8 +43,9 @@ To promote a candidate:
 
 1. Review source coverage, observation years, changed values, route geometry and the manifest hashes. A successful download is not proof that upstream values are correct.
 2. Merge only the relevant source artifacts into `backend/app/data`. If promoting multiple candidates, merge their source entries in `refresh_manifest.json`; do not overwrite one source's history with another candidate's manifest.
-3. Run backend tests and browser regressions, review the diff, then commit and deploy the packaged artifacts together.
-4. Confirm `/api/data-status`, representative map values and transit overlays after deployment.
+3. From the root, run `python scripts/build_dashboard_copy.py` with the locked backend development environment. If the approved public data changed, regenerate with `--write` and review the date, coverage and hashes in `frontend/data/published.json`. The script uses an empty temporary SQLite database and reads no external service.
+4. Run the normal CI checks. CI compares the decoded files to a fresh build and compares the browser reader to the local API for both levels and all eight years. Include `frontend/public/published/` and the manifest in the same commit as the sources. Keep the same files together during rollback.
+5. Confirm `/api/data-status`, representative map values and transit overlays after deployment. Open a copy link, check the date and switch back. Confirm the API and copy reproduce the same source figures.
 
 Checks cover the configured release years. The [CMHC review](cmhc-source-review-2026-12-18.md) describes the verified municipal, tract and survey-zone files and the independent controls on historical completions. The [transit review](transit-review-2026-12-18.md) covers all seven configured operators. A service week that moves forward still requires review before publication. Check timetable validity before the next promotion.
 

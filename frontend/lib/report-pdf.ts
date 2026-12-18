@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { getMetricLabel } from "@/lib/api";
 import { siteUrl } from "@/lib/site";
+import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 import { mapArtwork, png, trendArtwork } from "@/lib/report-graphics";
 import { reportData, type ReportOptions } from "@/lib/report-data";
 import { mapPeriod, metricCell, type ReportContext } from "@/lib/reporting";
@@ -64,7 +65,8 @@ export async function createReport(context: ReportContext, options: ReportOption
   const { text, rect, wrap, paragraph } = pageTools(page, regular, bold);
   rect(0, 0, width, 6, teal);
   text("CivicScope", margin, 35, 16, teal, true);
-  text(`${profile ? "AREA PROFILE" : "AREA COMPARISON"}     /     ${date.toUpperCase()}`, right, 35, 9, muted, true, true);
+  const edition = usingDataCopy() ? `     /     DATA COPY ${dataCopyDate.toUpperCase()}` : "";
+  text(`${profile ? "AREA PROFILE" : "AREA COMPARISON"}     /     ${date.toUpperCase()}${edition}`, right, 35, 9, muted, true, true);
   text(title, margin, 65, 24, ink, true);
   text("Greater Toronto Area   /   Housing and affordability   /   Canadian dollars", margin, 83, 10, muted);
   const tableRight = profile ? 412 : right;

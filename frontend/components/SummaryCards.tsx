@@ -23,6 +23,14 @@ function Skeleton({ className }: { className?: string }) {
 }
 
 export function SummaryCards({ summary, geographyLevel, loading, slowConnection }: Props) {
+  if (!summary && !loading) {
+    return (
+      <section data-testid="summary-panel" className="rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel">
+        <h2 className="text-base font-semibold tracking-tight text-civic-ink">Housing snapshot</h2>
+        <p className="mt-1 text-sm text-civic-muted">GTA data unavailable</p>
+      </section>
+    );
+  }
   const regionCount = new Intl.NumberFormat("en-CA").format(summary?.region_count ?? 0);
   // Only the regional overview requests a summary. Match its final label
   // wrapping, number line heights and methodology row during the request.
@@ -77,11 +85,9 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
         <div>
           <h2 className="text-base font-semibold tracking-tight text-civic-ink">Housing snapshot</h2>
           <p className="mt-0.5 text-sm text-civic-muted">
-            {loading && !summary
+            {!summary
               ? "Loading GTA data…"
-              : !summary
-              ? "GTA data unavailable"
-              : summary?.region_count === 1
+              : summary.region_count === 1
               ? summary.selected_geographies[0]?.name
               : `${regionCount} ${summaryNouns[geographyLevel]}`}
           </p>
