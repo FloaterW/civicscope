@@ -49,7 +49,7 @@ def transit_data_source() -> str:
         period = f" from {policy['service_reference_date']} through {policy['service_end_date']} ({policy['timezone']})"
     return (
         f"Derived from GTFS schedules for {agencies}{period}. "
-        "Counts distinct routes with a stop inside or within 800m of a tract."
+        "Counts distinct routes permitting boarding or alighting inside or within 800m of a tract."
     )
 
 
@@ -66,7 +66,8 @@ def transit_data_quality() -> dict[str, str]:
         "label": "Derived GTFS transit accessibility",
         "description": (
             f"Derived from the packaged GTFS snapshot for {agencies}. "
-            "Counts routes with stops inside or within 800m of a tract. Scores range from 0 to 100 "
+            "Counts routes with passenger stops inside or within 800m of a tract, including on-request stops. "
+            "Scores range from 0 to 100 "
             "using the 10th and 90th percentiles across all tracts, including zero-route tracts. "
             "Coverage is limited to the listed agencies."
             + (f" The snapshot does not include {missing}." if missing else "")

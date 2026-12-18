@@ -1,9 +1,12 @@
 "use client";
 
-import { AlertCircle, ChartLine, ChevronDown, Search } from "lucide-react";
+import { AlertCircle, Bookmark, ChartLine, ChevronDown, FileText, Search } from "lucide-react";
+import Link from "next/link";
+import attribution from "@/data/transit-attribution.json";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  applyMetricToMapData,
   getComparison,
   getMapData,
   getMetricLabel,
@@ -22,6 +25,7 @@ import {
   type ResaleViewState
 } from "@/lib/dashboard-url";
 import { isTransitMetric } from "@/lib/transit";
+import { dataCopyDate, dataCopyEnabled, dataCopyUrl, usingDataCopy } from "@/lib/data-copy";
 import { defaultTrend, TREND_METRICS, type TrendView } from "@/lib/trend-model";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import type {
@@ -39,13 +43,17 @@ import dynamic from "next/dynamic";
 
 import { BrandMark } from "./BrandMark";
 
+const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews), { ssr: false });
+const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
+const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-2.5 sm:text-sm";
+
+// Render the initial panels with the page. A zero-height chart until the
+// client bundle arrives moves the footer out from under an early click.
 const ComparisonPanel = dynamic(
-  () => import("./ComparisonPanel").then((m) => m.ComparisonPanel),
-  { ssr: false }
+  () => import("./ComparisonPanel").then((m) => m.ComparisonPanel)
 );
 const TrendPanel = dynamic(
-  () => import("./TrendPanel").then((m) => m.TrendPanel),
-  { ssr: false }
+  () => import("./TrendPanel").then((m) => m.TrendPanel)
 );
 const DetailPanel = dynamic(
   () => import("./DetailPanel").then((m) => m.DetailPanel),
@@ -54,6 +62,7 @@ const DetailPanel = dynamic(
 
 import { DataQualityBadge } from "./DataQualityBadge";
 import { DataStatus } from "./DataStatus";
+import { primaryAction, secondaryAction } from "./WorkspaceDialog";
 import { GeographyLevelSelector } from "./GeographyLevelSelector";
 import { MetricSelector } from "./MetricSelector";
 import { CivicMap } from "./CivicMap";
@@ -137,7 +146,12 @@ function commitDashboardUrl(
 function alignTrendAnchor(target: HTMLElement) {
   const events = new AbortController();
   const observer = new ResizeObserver(() => {
-    if (!events.signal.aborted) target.scrollIntoView({ block: "start" });
+    if (events.signal.aborted) return;
+    // Avoid restarting native scrolling on resizes that did not move the link.
+    const inset = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;
+    const remaining = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+    const offset = target.getBoundingClientRect().top - inset;
+    if (offset < -1 || (offset > 1 && remaining > 1)) target.scrollIntoView({ block: "start" });
   });
   const timer = window.setTimeout(stop, 60_000);
   function stop() {
@@ -153,7 +167,70 @@ function alignTrendAnchor(target: HTMLElement) {
   return stop;
 }
 
+function TractRentalNote({ data }: { data: MapData | null }) {
+  const quality = data?.metadata.data_quality;
+  const inherited = quality?.label?.includes("inherited");
+  if (data && !inherited && !quality?.label?.includes("survey-zone")) return null;
+  const tone = !data ? "text-civic-muted" : inherited
+    ? "text-amber-700 dark:text-amber-400"
+    : "text-teal-700 dark:text-teal-400";
+  return (
+    <p className={`border-t border-civic-line px-4 py-2 text-xs leading-5 ${tone}`}>
+      {!data ? (
+        "CMHC reports rents and vacancy rates by survey zone or municipality. Coverage varies by year."
+      ) : inherited ? (
+        "Tracts use their parent municipality’s published value. Areas without a figure show no data."
+      ) : (
+        <>
+          Tracts in the same CMHC survey zone share its value.{" "}
+          {quality?.metric_status === "mixed"
+            ? "Municipal figures fill gaps where available."
+            : "Areas without a published figure show no data."}
+        </>
+      )}
+    </p>
+  );
+}
+
+function AreaLoading() {
+  return (
+    <div className="area-loading min-h-[26rem] rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel xl:h-full">
+      <p role="status" className="text-sm font-medium text-civic-muted">Loading selected area…</p>
+      <div aria-hidden="true" className="mt-3 space-y-3">
+        <div className="skeleton h-5 w-3/4" />
+        <div className="skeleton h-3 w-1/2" />
+        <div className="grid grid-cols-2 gap-2 pt-5">
+          {[0, 1, 2, 3].map(index => <div key={index} className="skeleton h-24" />)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DataModeButton({ copy }: { copy: boolean }) {
+  return (
+    <button
+      type="button"
+      className={copy ? secondaryAction : primaryAction}
+      onClick={() => {
+        // A reload keeps live and copied data in separate map caches.
+        window.location.replace(dataCopyUrl(window.location.href, !copy));
+      }}
+    >
+      {copy ? "Reconnect to data service" : (
+        <span>
+          Open data copy{" "}
+          <span className="max-[400px]:block max-[400px]:text-xs max-[400px]:font-medium">
+            <span aria-hidden="true" className="max-[400px]:hidden">· </span>{dataCopyDate}
+          </span>
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function CivicDashboard() {
+  const [dialog, setDialog] = useState<"views" | "reports" | null>(null);
   const [metric, setMetric] = useState<MetricKey>(DEFAULT_DASHBOARD_METRIC);
   const [geographyLevel, setGeographyLevel] = useState<GeographyLevel>(
     DEFAULT_DASHBOARD_LEVEL
@@ -178,6 +255,7 @@ export function CivicDashboard() {
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [slowConnectionKey, setSlowConnectionKey] = useState<string | null>(null);
+  const [delayedRequest, setDelayedRequest] = useState<string | null>(null);
   const [contextAnnouncement, setContextAnnouncement] = useState("");
   const [urlStateReady, setUrlStateReady] = useState(false);
   const [pendingUrlYear, setPendingUrlYear] = useState<number | null>(null);
@@ -237,8 +315,12 @@ export function CivicDashboard() {
   // A failed map must present a retry here as well, not an endless spinner.
   const comparisonBlocked = Boolean(mapError && isCmhc && pendingUrlYear !== null && comparisonLoading);
   const dataLoading = mapLoading || summaryLoading || comparisonLoading;
-  const error = summaryError ?? comparisonError;
-  const slowConnection = slowConnectionKey === dataRequestKey && dataLoading && !error && !mapError;
+  const error = summaryError ?? comparisonError ?? mapError;
+  const copy = urlStateReady && usingDataCopy();
+  const showCopyBanner = copy || (!urlStateReady && dataCopyEnabled);
+  const loadingArea = Boolean(pendingUrlGeoid && !mapError);
+  const slowConnection = !copy && slowConnectionKey === dataRequestKey && dataLoading && !error;
+  const offerCopy = dataCopyEnabled && !copy && (Boolean(error) || (slowConnection && delayedRequest === dataRequestKey));
   const selectedFeature = selected
     ? mapData?.features.find((feature) => feature.properties.geoid === selected.geoid)
     : undefined;
@@ -278,7 +360,9 @@ export function CivicDashboard() {
     setSearchError(null);
     setHighlightedId(null);
     setSearchExpanded(false);
-    setDetailsPanelOpen(false);
+    // Reserve the profile from the first render. Respect an early collapse
+    // even when the selected feature arrives several seconds later.
+    setDetailsPanelOpen(Boolean(parsed.geoid));
     setContextAnnouncement(
       parsed.adjustedForTransit
         ? "Transit metrics are available by census tract, so this shared view was opened at the census tract level."
@@ -347,14 +431,25 @@ export function CivicDashboard() {
   }
 
   useEffect(() => {
-    if (!urlStateReady || !dataLoading) return;
+    if (!urlStateReady || !dataLoading || copy) return;
     const timer = window.setTimeout(() => setSlowConnectionKey(dataRequestKey), 1_500);
-    return () => window.clearTimeout(timer);
-  }, [dataLoading, dataRequestKey, urlStateReady]);
+    const delay = window.setTimeout(() => setDelayedRequest(dataRequestKey), 10_000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(delay);
+    };
+  }, [copy, dataLoading, dataRequestKey, urlStateReady]);
 
   function changeTrend(trend: TrendView) {
     setTrendView(trend);
     updateDashboardUrl({ trend });
+  }
+
+  function openWorkspace(trigger: HTMLButtonElement, panel: "views" | "reports") {
+    // WebKit does not always give a clicked button focus. Remember the
+    // opener before the dialog loads so Escape can return to it.
+    trigger.focus({ preventScroll: true });
+    setDialog(panel);
   }
 
   function showTrends() {
@@ -624,7 +719,6 @@ export function CivicDashboard() {
         setSelected(geographyFromFeature(matchingFeature.properties));
         if (!searchEditedRef.current) setSearch(matchingFeature.properties.name);
         setPendingUrlGeoid(null);
-        setDetailsPanelOpen(true);
         setContextAnnouncement((current) =>
           joinAnnouncements(
             current,
@@ -635,6 +729,7 @@ export function CivicDashboard() {
       }
 
       setPendingUrlGeoid(null);
+      setDetailsPanelOpen(false);
       setContextAnnouncement((current) =>
         joinAnnouncements(
           current,
@@ -808,6 +903,18 @@ export function CivicDashboard() {
     }
   }
 
+  // A late banner above a shared chart can interrupt an in-progress scroll.
+  // Keep a pending map or comparison in its existing, fixed-height slot.
+  const waitingNotice = slowConnection && !summaryLoading ? (
+    <div className="grid justify-items-center gap-3 text-center text-sm text-civic-ink" data-testid={offerCopy ? "data-copy" : undefined}>
+      <p role="status" data-testid="data-service-status">
+        Still loading the {mapLoading ? "map" : "comparison"}…
+        <span className="mt-1 block text-xs text-civic-muted">Results will appear automatically.</span>
+      </p>
+      {offerCopy && <DataModeButton copy={false} />}
+    </div>
+  ) : null;
+
   return (
     <main
       data-testid="dashboard-root"
@@ -818,23 +925,29 @@ export function CivicDashboard() {
     >
       <header className="border-b border-civic-line bg-civic-panel">
         <div className="mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-4 lg:px-6">
-          <div className="flex flex-col gap-1">
+          <div className="grid grid-cols-1 gap-y-1 sm:grid-cols-[auto_1fr] sm:items-center">
             <div className="flex items-center gap-2">
               <BrandMark className="h-7 w-7 shrink-0" />
-              <span className="text-xs font-semibold uppercase tracking-wider text-civic-teal">
-                CivicScope
-              </span>
-              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady}
-                className="-my-2 ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
-                <ChartLine aria-hidden="true" className="h-4 w-4" />View trends
-              </button>
+              <span className="text-sm font-bold tracking-tight text-civic-ink">CivicScope</span>
+              <Link href="/methodology" className="ml-auto text-xs font-medium text-civic-teal underline underline-offset-2 sm:hidden">Methodology</Link>
             </div>
-            <h1 className="text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
+            <nav aria-label="Dashboard tools" className="order-last -mb-2 flex flex-wrap items-center justify-between gap-x-1 sm:order-none sm:-my-2 sm:justify-end">
+              <span className="hidden sm:block"><Link href="/methodology" className={navAction}>Methodology</Link></span>
+              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={navAction}>
+                <ChartLine aria-hidden="true" className="size-4" />View trends
+              </button>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "views")}>
+                <Bookmark className="size-4" aria-hidden="true" />Saved views
+              </button>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "reports")}>
+                <FileText className="size-4" aria-hidden="true" />Reports
+              </button>
+            </nav>
+            <h1 className="col-span-full text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
               Greater Toronto Housing Affordability Explorer
             </h1>
-            <p className="text-xs text-civic-muted lg:text-sm">
-              Explore rent burden, income, and CMHC housing data across 25 GTA municipalities and
-              1,334 census tracts.
+            <p className="col-span-full text-xs text-civic-muted lg:text-sm">
+              Explore housing costs, construction and transit across 25 GTA municipalities and 1,338 census tracts.
             </p>
           </div>
           {/* Firefox restores dynamic disabled states on reload unless autocomplete is off.
@@ -1010,53 +1123,59 @@ export function CivicDashboard() {
         </div>
       </header>
 
+      {dialog === "views" && <SavedViews onDismiss={() => setDialog(null)} />}
+      {dialog === "reports" && (
+        <Reports key={dataRequestKey} onDismiss={() => setDialog(null)}
+          map={pendingUrlYear === null ? visibleMapData : null}
+          selectedId={shareableGeoid} comparison={comparison}
+          mapError={Boolean(mapError)} comparisonError={Boolean(comparisonError)}
+          trend={trendView} resale={resaleView} />
+      )}
+
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {contextAnnouncement}
       </div>
 
-      {slowConnection && !summaryLoading ? (
-        <div
-          data-testid="data-service-status"
-          role="status"
-          className="mx-auto mt-4 max-w-[1552px] rounded-lg border border-civic-line bg-civic-panel px-4 py-3 text-sm text-civic-ink shadow-panel"
-        >
-          <p className="font-semibold">Still connecting to the CivicScope data service…</p>
-          <p className="mt-1 text-xs text-civic-muted">
-            The first visit can take longer while the service starts. Data will appear automatically.
-          </p>
-        </div>
-      ) : null}
-
-      {error && (
-        <div
-          data-testid="api-error"
-          role="alert"
-          className="mx-auto mt-4 flex max-w-[1552px] items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
-        >
-          <div>
-            <div className="flex items-center gap-2 font-semibold">
-              <AlertCircle className="h-4 w-4" aria-hidden="true" />
-              Data could not be loaded
-            </div>
-            <p className="mt-1 text-xs">{error}</p>
-          </div>
-          <button
-            type="button"
-            onClick={retryRequests}
-            className="shrink-0 rounded-md border border-red-300 px-3 py-1.5 text-xs font-semibold hover:bg-red-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 focus-visible:ring-offset-red-50 dark:border-red-700 dark:hover:bg-red-900 dark:focus-visible:ring-red-300 dark:focus-visible:ring-offset-red-950"
+      {(showCopyBanner || error || (offerCopy && summaryLoading)) && (
+        <div className="dashboard-copy mx-auto mt-4 max-w-[1600px] px-4 lg:px-6" inert={!urlStateReady}
+          data-testid={copy || offerCopy ? "data-copy" : undefined}>
+          <div
+            data-testid={error ? "api-error" : showCopyBanner ? undefined : "data-service-status"}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-civic-line bg-civic-panel px-4 py-3 text-sm text-civic-ink shadow-panel"
           >
-            Retry
-          </button>
+            <div className="min-w-0" role={error ? "alert" : "status"}>
+              {error ? (
+                <>
+                  <p className="flex items-center gap-2 font-semibold">
+                    <AlertCircle className="size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                    {copy ? "Data copy unavailable" : "Data could not be loaded"}
+                  </p>
+                  <p className="mt-1 text-xs text-civic-muted [overflow-wrap:anywhere]">{error}</p>
+                </>
+              ) : showCopyBanner ? (
+                <p>Viewing the <strong>{dataCopyDate} data copy</strong>. Live update checks are off.</p>
+              ) : (
+                <>
+                  <p className="font-semibold">Still connecting to the CivicScope data service…</p>
+                  <p className="mt-1 text-xs text-civic-muted">The first visit can take longer while the service starts. Data will appear automatically.</p>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {error && <button type="button" onClick={retryRequests} className={secondaryAction}>Retry</button>}
+              {(showCopyBanner || offerCopy) && <DataModeButton copy={showCopyBanner} />}
+            </div>
+          </div>
         </div>
       )}
 
-      <div className="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 [--workspace-panel-height:clamp(560px,72dvh,760px)] xl:grid-cols-[minmax(0,1.45fr)_430px] lg:px-6">
-        {!shareableGeoid && <div className="order-1 xl:col-start-2 xl:row-start-1">
+      <div className="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 [--workspace-panel-height:clamp(608px,72dvh,760px)] xl:grid-cols-[minmax(0,1.45fr)_430px] xl:grid-rows-[max-content_1fr] lg:px-6">
+        {!shareableGeoid && <div className="dashboard-overview order-1 xl:col-start-2 xl:row-start-1">
           <SummaryCards
             summary={summary}
             geographyLevel={geographyLevel}
             loading={summaryLoading && !summary}
-            slowConnection={slowConnection}
+            slowConnection={slowConnection && !offerCopy}
           />
         </div>}
 
@@ -1070,31 +1189,16 @@ export function CivicDashboard() {
               <p className="text-xs text-civic-muted">
                 {getMetricLabel(metric)} by {geographyLabel.singular}
               </p>
-              {isTransit ? (
-                <TransitCoverageNotice snapshot={visibleMapData?.metadata.transit_snapshot} />
-              ) : null}
-              {geographyLevel === "census_tract" &&
-                visibleMapData?.metadata.data_quality?.label?.includes("survey-zone") && (
-                  <p className="mt-1 max-w-prose text-xs leading-5 text-teal-700 dark:text-teal-400">
-                    Matched tracts show their CMHC survey zone&apos;s value. Tracts without a zone
-                    match use the parent municipality and disclose that fallback in exported data.
-                  </p>
-                )}
-              {geographyLevel === "census_tract" &&
-                visibleMapData?.metadata.data_quality?.label?.includes("inherited") && (
-                  <p className="mt-1 max-w-prose text-xs leading-5 text-amber-700 dark:text-amber-400">
-                    Showing each tract&apos;s municipal average. A matching survey-zone value
-                    is not available in this dataset for the selected metric and year.
-                  </p>
-                )}
             </div>
-            <div className="flex items-center gap-2">
-              <DataQualityBadge
-                geographyLevel={geographyLevel}
-                dataQualityLabel={visibleMapData?.metadata.data_quality?.label}
-                metricStatus={visibleMapData?.metadata.data_quality?.metric_status}
-              />
-              <div className="rounded-md border border-civic-line px-2 py-1 text-xs text-civic-muted">
+            <div className="flex items-center justify-between gap-2 max-[400px]:min-h-[2.625rem] sm:justify-end">
+              {visibleMapData && (
+                <DataQualityBadge
+                  geographyLevel={geographyLevel}
+                  dataQualityLabel={visibleMapData.metadata.data_quality?.label}
+                  metricStatus={visibleMapData.metadata.data_quality?.metric_status}
+                />
+              )}
+              <div className="ml-auto rounded-md border border-civic-line px-2 py-1 text-xs text-civic-muted">
                 {isCmhc
                   ? `CMHC ${visibleMapData?.metadata.cmhc_year ?? displayYear}`
                   : isTransit
@@ -1103,7 +1207,7 @@ export function CivicDashboard() {
               </div>
             </div>
           </div>
-          <div className="min-h-[360px] flex-1 xl:min-h-0">
+          <div className="relative min-h-[360px] flex-1 xl:min-h-0">
             <CivicMap
               key={geographyLevel}
               data={visibleMapData}
@@ -1115,12 +1219,26 @@ export function CivicDashboard() {
               error={mapError}
               onRetry={retryRequests}
             />
+            {mapLoading && waitingNotice && (
+              <div className="absolute inset-0 z-10 grid place-items-center bg-civic-panel p-3">{waitingNotice}</div>
+            )}
           </div>
+          {/* Keep the map and its controls above longer source notes. */}
+          {isTransit && !mapError && (
+            <div className="px-4 pb-3">
+              <TransitCoverageNotice loading={!visibleMapData && mapLoading} snapshot={visibleMapData?.metadata.transit_snapshot} />
+            </div>
+          )}
+          {geographyLevel === "census_tract" && !mapError &&
+            (metric === "vacancy_rate" || metric === "average_rent_total") && (
+              <TractRentalNote data={visibleMapData} />
+            )}
         </section>
 
         <button
           type="button"
           data-testid="details-toggle"
+          disabled={!urlStateReady}
           onClick={() => setDetailsPanelOpen(!detailsPanelOpen)}
           className="order-3 flex min-h-11 items-center justify-center gap-2 rounded-lg border border-civic-line bg-civic-panel px-4 py-3 text-sm font-medium text-civic-ink shadow-panel transition hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 xl:hidden"
           aria-expanded={detailsPanelOpen}
@@ -1131,42 +1249,43 @@ export function CivicDashboard() {
             aria-hidden="true"
           />
           {detailsPanelOpen ? "Hide" : "Show"}{" "}
-          {selected ? `details for ${selected.name}` : "map guidance"}
+          {selected ? `details for ${selected.name}` : loadingArea ? "area details" : "map guidance"}
         </button>
 
         <aside
           id="selected-geography-details"
-          aria-label={selected ? `Details for ${selected.name}` : "Map guidance"}
-          className={`${detailsPanelOpen ? "block" : "hidden xl:block"} order-3 min-w-0 xl:col-start-2 ${selected ? "xl:row-span-2 xl:row-start-1 xl:h-[var(--workspace-panel-height)] xl:min-h-0" : "xl:row-start-2"}`}
+          aria-label={selected ? `Details for ${selected.name}` : loadingArea ? "Selected area" : "Map guidance"}
+          className={`${detailsPanelOpen ? "block" : "hidden xl:block"} order-3 min-w-0 xl:col-start-2 ${selected || loadingArea ? "min-h-[26rem] xl:row-span-2 xl:row-start-1 xl:h-[var(--workspace-panel-height)] xl:min-h-0" : "xl:row-start-2"}`}
         >
-          <DetailPanel
-            resaleView={resaleView}
-            onResaleViewChange={(view) => {
-              setResaleView(view);
-              updateDashboardUrl({ resale: view });
-            }}
-            geography={selected}
-            metric={metric}
-            geographyLevel={geographyLevel}
-            cmhcMetrics={selectedCmhcMetrics}
-            cmhcLoading={mapLoading}
-            cmhcError={Boolean(mapError)}
-            onRetryCmhc={retryRequests}
-            cmhcYear={selectedCmhcYear ?? (isCmhc ? displayYear : undefined)}
-            dataQualityLabel={visibleMapData?.metadata.data_quality?.label}
-            metricStatus={visibleMapData?.metadata.data_quality?.metric_status}
-            transitSnapshot={visibleMapData?.metadata.transit_snapshot}
-            onClear={() => {
-              setSelected(null);
-              setContextAnnouncement("Selection cleared. Showing the regional overview.");
-              setPendingUrlGeoid(null);
-              setSearch("");
-              setSearchResults([]);
-              setSearchExpanded(false);
-              setDetailsPanelOpen(false);
-              updateDashboardUrl({ geoid: undefined });
-            }}
-          />
+          {!urlStateReady || loadingArea ? <AreaLoading /> : (
+            <DetailPanel
+              onFindArea={() => searchInputRef.current?.focus()}
+              resaleView={resaleView}
+              onResaleViewChange={(view) => {
+                setResaleView(view);
+                updateDashboardUrl({ resale: view });
+              }}
+              geography={selected}
+              metric={metric}
+              geographyLevel={geographyLevel}
+              cmhcMetrics={selectedCmhcMetrics}
+              cmhcLoading={mapLoading}
+              cmhcError={Boolean(mapError)}
+              onRetryCmhc={retryRequests}
+              cmhcYear={selectedCmhcYear ?? (isCmhc ? displayYear : undefined)}
+              transitSnapshot={visibleMapData?.metadata.transit_snapshot}
+              onClear={() => {
+                setSelected(null);
+                setContextAnnouncement("Selection cleared. Showing the regional overview.");
+                setPendingUrlGeoid(null);
+                setSearch("");
+                setSearchResults([]);
+                setSearchExpanded(false);
+                setDetailsPanelOpen(false);
+                updateDashboardUrl({ geoid: undefined });
+              }}
+            />
+          )}
         </aside>
 
         <section className="order-4 rounded-lg border border-civic-line bg-civic-panel shadow-panel xl:col-span-2 xl:row-start-3">
@@ -1176,6 +1295,8 @@ export function CivicDashboard() {
             metric={metric}
             geographyLevel={geographyLevel}
             loading={comparisonLoading && !comparison}
+            pendingRowCount={comparisonIds.length || 6}
+            loadingNotice={mapLoading ? null : waitingNotice}
             displayYear={isCmhc ? displayYear : undefined}
             isUserSelection={pinnedCompareIds.length > 0}
             hasInspectedSelection={Boolean(selectedGeoid)}
@@ -1220,11 +1341,11 @@ export function CivicDashboard() {
             Tract CMHC values use survey zones and published tract construction counts where
             available; inherited or allocated fallbacks are labeled per value.
           </p>
+          <p>{attribution.metrolinx}</p>
+          <p><ExternalFooterLink href={attribution.oakvilleLicense}>{attribution.oakville}</ExternalFooterLink></p>
           <DataStatus />
           <nav aria-label="Project documentation" className="flex flex-wrap gap-x-4 gap-y-1">
-            <ExternalFooterLink href="https://github.com/FloaterW/civicscope/blob/main/docs/etl.md">
-              Data methodology
-            </ExternalFooterLink>
+            <Link className="font-medium text-civic-teal underline underline-offset-2" href="/methodology">Data methodology</Link>
             <ExternalFooterLink href="https://github.com/FloaterW/civicscope/blob/main/docs/data-dictionary.md">
               Data dictionary
             </ExternalFooterLink>
@@ -1264,41 +1385,5 @@ function geographyFromFeature(feature: MapFeature["properties"]): Geography {
     geometry: feature.geometry,
     geometry_source: feature.geometry_source,
     metrics: feature.metrics
-  };
-}
-
-function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData | null {
-  if (!data) {
-    return null;
-  }
-
-  const cmhc = isCmhcMetric(metric);
-  let min = Infinity;
-  let max = -Infinity;
-  const features = data.features.map(feature => {
-    const { metrics, cmhc_metrics } = feature.properties;
-    const fields = (cmhc ? cmhc_metrics : metrics) as Partial<Record<MetricKey, unknown>> | null;
-    const raw = fields?.[metric];
-    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-    const lowConfidence = metric === "population_growth_pct" && metrics.data_quality?.population_growth_pct === "low_confidence";
-    if (value !== null && !lowConfidence) {
-      min = Math.min(min, value);
-      max = Math.max(max, value);
-    }
-    return { ...feature, properties: { ...feature.properties, metric, value } };
-  });
-
-  const catalogEntry = data.metadata.metric_catalog?.[metric];
-  return {
-    ...data,
-    metadata: {
-      ...data.metadata,
-      metric,
-      data_quality: catalogEntry?.data_quality ?? data.metadata.data_quality,
-      source: catalogEntry?.source ?? data.metadata.source,
-      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : data.metadata.year,
-      domain: { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null }
-    },
-    features
   };
 }

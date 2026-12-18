@@ -1,8 +1,10 @@
 # TRREB reports and municipal history
 
-The December 13, 2026 review compared all 110 selected PDFs against the
-official links and SHA-256 fingerprints. No reports had changed. The public
-inputs contain only the selected municipal aggregates and their provenance.
+The December 18, 2026 review compared all 110 selected PDFs against the
+official links and SHA-256 fingerprints. No new, revised or missing reports
+were found. Rebuilding the 116 tables reproduced all 2,886 published
+observations, including the same gaps and warnings. The original PDFs and
+staging database stay private.
 
 | Source | Reviewed coverage | Report page | Public observations |
 | --- | --- | --- | ---: |
@@ -12,8 +14,11 @@ inputs contain only the selected municipal aggregates and their provenance.
 
 November 2026 was on the current Market Watch page only. December, full-year
 2026 and Q4 2026 are outside this selection. Each observed month retains its
-own vintage. The published annual tables can include revisions. Annual medians
-and days on market come directly from those tables.
+own vintage. For 141 of the 150 municipality-years, published annual sales
+differ from the sum of the monthly reports. The dashboard uses the December
+year-end table for annual sales, medians and days on market. The audit only
+compares totals when all twelve monthly sales figures are present and each
+has a single validated vintage.
 
 The separate quarterly series covers MLS apartment lease transactions.
 Listed and leased counts come from the all-apartment columns. The average
@@ -42,17 +47,27 @@ stay absent. A printed zero remains a zero.
 | Rental quarter | Municipalities without a published row |
 | --- | --- |
 | 2020 Q1–2024 Q4 | None |
-| 2025 Q1 | Brock, Georgina, Scugog, Uxbridge |
-| 2025 Q2 | Brock, Georgina, Scugog |
-| 2025 Q3–2026 Q1 | Brock, Scugog |
-| 2026 Q2 | Brock |
+| [2025 Q1](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q1-2025.pdf#page=2) | Brock, Georgina, Scugog, Uxbridge |
+| [2025 Q2](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q2-2025.pdf#page=2) | Brock, Georgina, Scugog |
+| [2025 Q3](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q3-2025.pdf#page=2), [2025 Q4](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q4-2025.pdf#page=2), [2026 Q1](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q1-2026.pdf#page=2) | Brock, Scugog |
+| [2026 Q2](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q2-2026.pdf#page=2) | Brock |
 | 2026 Q3 | None |
+
+The rendered apartment tables on page 2 confirm all 14 omissions across
+six quarters. In 2025 Q1 the York Region listing count exceeds the sum of
+the published municipal rows by one. Georgina has no row, so the report
+does not establish a value for Georgina. None of the 14 gaps are filled by
+subtraction, townhouse data or CMHC. Separately, 134 municipal rows explicitly
+report zero leases. The importer checks all four bedroom counts and leaves
+the average rent blank where no leases took place.
 
 The [2024 Q4 report, page 2](https://trreb.ca/wp-content/files/market-stats/rental-reports/rental_report_Q4-2024.pdf#page=2)
 prints Halton totals of 1,272 listed and 474 leased. Its four municipal rows
 add to 1,172 and 463 respectively. The discrepancy is visible in the rendered
-page. All four rows retain their printed values and carry both warnings.
-An incomplete set of municipalities cannot establish a regional discrepancy.
+page. The 11-lease difference comprises six one-bedroom, four two-bedroom
+and one three-bedroom leases. The source does not identify which municipal
+figures, if any, to amend. All four rows retain their printed values. The
+trend table and CSV identify the affected region and show both pairs of totals.
 
 ## Verify and reproduce
 
@@ -70,7 +85,8 @@ versions. A revised file is recorded independently. Missing or superseded
 files might require the earlier private cache to reproduce a selected vintage.
 
 For a complete reconstruction, use an isolated environment with the backend
-dependencies and `pdfplumber==0.11.9`. Pick a fresh output directory.
+dependencies and the [locked PDF readers](../backend/etl/trreb-runner-requirements.txt)
+on Linux with Python 3.12. Pick a fresh output directory.
 
 ```sh
 python -m etl.trreb_candidates build --cache ../output/phase4/reports --output ../output/phase4/review

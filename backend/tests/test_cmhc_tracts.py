@@ -149,9 +149,12 @@ def test_cma_reference_rejects_wrong_city_even_when_tract_numbers_overlap():
 
 
 def test_scss_rejects_wrong_period_province_and_duplicate_even_if_totals_match(monkeypatch):
-    title = "Starts by Dwelling Type by {}\n2025 Intended Markets - All\n,All,\n"
-    tract = title.format("Census Tract") + "0001.00,6,\n"
-    province = title.format("Provinces") + "Ontario,6,\n"
+    title = ("Starts by Dwelling Type by {}\n2025 Intended Markets - All\n"
+             ",Single,Semi-Detached,Row,Apartment,All,\n")
+    footer = (',0,0,0,6,6,\n\nNotes\n"CMA, CA and CSD definitions are based on 2021 Census Geography Definitions"\n'
+              'Source,CMHC Starts and Completions Survey\n')
+    tract = title.format("Census Tract") + "0001.00,0,0,0,6,6,\n" + footer
+    province = title.format("Provinces") + "Ontario,0,0,0,6,6,\n" + footer
 
     def read(tract_csv, cma_csv):
         monkeypatch.setattr(loader, "_fetch", lambda table, *_: tract_csv if table.endswith(".11") else cma_csv)
@@ -165,7 +168,13 @@ def test_scss_rejects_wrong_period_province_and_duplicate_even_if_totals_match(m
     with pytest.raises(ValueError, match="Duplicate"):
         read(tract + "0001.00,6,\n", province)
     with pytest.raises(ValueError, match="Negative"):
-        read(tract.replace(",6,", ",-6,"), province)
+        read(tract.replace(",6,6,", ",6,-6,"), province)
+    with pytest.raises(ValueError, match="dwelling counts"):
+        read(tract.replace(",6,6,", ",5,6,"), province)
+    with pytest.raises(ValueError, match="source"):
+        read(tract.replace("CMHC Starts", "Other Starts"), province)
+    with pytest.raises(ValueError, match="published total"):
+        read(tract.replace("\n,0,0,0,6,6,", "\n,0,0,0,5,5,"), province)
 
 
 def test_scss_rejects_one_bad_slice_even_when_another_year_is_complete(monkeypatch, tmp_path):
@@ -188,8 +197,13 @@ def test_zone_check_guards_area_period_and_suppression():
     with pytest.raises(ValueError, match="Inconsistent"):
         zone_assignments("0610", payload)
     universe = {"tracts": {"0001.00": {"Total": {"value": 7}}}, "totals_reconcile": True}
-    summary = ("Rental Market Statistics Summary by Zone\nOctober 2025 Row / Apartment Bedroom Type - Total\n"
-               "South,**,,**,,1750,a,1700,a,**,,7,\n")
+    summary = (
+        "Rental Market Statistics Summary by Zone\nOctober 2025 Row / Apartment Bedroom Type - Total\n"
+        ",Vacancy Rate (%),,Availability Rate (%),,Average Rent ($),,Median Rent ($),,% Change,,Units,\n"
+        "South,**,,**,,1750,a,1700,a,**,,7,\n,**,,**,,1750,a,1700,a,**,,7,\n\nNotes\n"
+        '"CMA, CA and CSD definitions are based on 2021 Census Geography Definitions"\n'
+        "Source,CMHC Rental Market Survey\n"
+    )
     rates = reconcile_zones(2025, assignments, universe, summary)
     assert rates["South"].vacancy_rate is None
     assert rates["South"].average_rent == 1750

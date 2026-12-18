@@ -10,7 +10,7 @@ export async function POST(request: Request) {
   if (request.headers.get("origin") !== new URL(request.url).origin) {
     return new Response(null, { status: 403, headers });
   }
-  if (!request.headers.get("content-type")?.startsWith("application/json")) {
+  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
     return new Response(null, { status: 415, headers });
   }
   const reader = request.body?.getReader();

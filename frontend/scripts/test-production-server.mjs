@@ -86,12 +86,21 @@ try {
     // arbitrary outbound URL. Only the allowlisted loopback service port varies.
     const forwarded = http.request({
       hostname: "127.0.0.1", port: apiRequest ? Number(upstream.port || 80) : frontendPort,
+      // A browser test can pause longer than the API server's keep-alive
+      // window. A pooled loopback socket may close as the next case starts.
+      // Give each API read its own connection without replaying a request.
+      agent: apiRequest ? false : undefined,
       path: `${target.pathname}${target.search}`, method: request.method, headers,
     }, result => {
       response.writeHead(result.statusCode ?? 502, result.headers);
       result.pipe(response);
     });
-    forwarded.on("error", () => { if (!response.headersSent) response.writeHead(502); response.end("Test upstream not ready"); });
+    forwarded.on("error", error => {
+      if (request.aborted || response.destroyed) return;
+      console.error("Test upstream failed", apiRequest ? "api" : "frontend", error.code, { reused: forwarded.reusedSocket });
+      if (response.headersSent) response.destroy();
+      else response.writeHead(502).end("Test upstream not ready");
+    });
     request.on("aborted", () => forwarded.destroy());
     request.pipe(forwarded);
   });

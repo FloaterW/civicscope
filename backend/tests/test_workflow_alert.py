@@ -4,6 +4,22 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
+
+
+def test_workflow_definitions_parse_and_reference_valid_jobs():
+    directory = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    workflows = [path for path in directory.iterdir() if path.suffix in {".yml", ".yaml"}]
+    assert workflows
+    for path in workflows:
+        definition = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = definition.get("jobs")
+        assert isinstance(jobs, dict) and jobs, path.name
+        for job in jobs.values():
+            needs = job.get("needs", [])
+            if isinstance(needs, str):
+                needs = [needs]
+            assert set(needs) <= jobs.keys(), path.name
 
 
 @pytest.mark.parametrize("login", ["github-actions[bot]", "app/github-actions"])
@@ -125,6 +141,31 @@ def test_new_incident_confirmation_does_not_depend_on_search_indexing(source_inc
     monkeypatch.setattr(module, "gh", delayed_search)
     module.source_alerts({"census": "success", "cmhc": "success", "transit": "failure"})
     assert events == [("create", "Source verification - transit"), ("close", module.LEGACY_SOURCE_TITLE)]
+
+
+@pytest.mark.parametrize("title", ["Production monitoring incident", "Data refresh incident - transit", "Source verification - census"])
+def test_incident_does_not_promise_live_service(source_incidents, monkeypatch, title):
+    module, _, _ = source_incidents
+    gh = module.gh
+    messages = []
+
+    def capture(*args):
+        if args[1] == "create":
+            messages.append(Path(args[args.index("--body-file") + 1]).read_text(encoding="utf-8"))
+        return gh(*args)
+
+    monkeypatch.setattr(module, "gh", capture)
+    module.alert(title, True)
+    module.alert(title, True)
+    message, = messages
+    assert "https://github.com/example/civicscope/actions/runs/123" in message
+    assert "remains in service" not in message
+    if title == "Production monitoring incident":
+        assert "may be unavailable" in message
+        assert "launch-operations.md#service-interruptions" in message
+    else:
+        assert "does not replace published data" in message
+        assert "may be unavailable" not in message
 
 
 @pytest.mark.parametrize("change", [{"title": "Wrong incident"}, {"state": "CLOSED"}, {"author": {"login": "resident"}}, {"number": 999}])

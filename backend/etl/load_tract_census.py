@@ -30,8 +30,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from etl.census_flags import observation_value
+from etl.census_flags import add_observation
 from etl.http_retry import read_with_retry
+from etl.load_tracts import GEOMETRY_SOURCE, INTERIOR_GEOMETRY_SOURCE, OFFICIAL_METRICS_SUFFIX
 
 SDMX_BASE_URL = (
     "https://api.statcan.gc.ca/census-recensement/profile/sdmx/rest/data/STC_CP,DF_CT"
@@ -58,7 +59,7 @@ CHARACTERISTIC_IDS = {
 CHARACTERISTIC_TO_FIELD = {v: k for k, v in CHARACTERISTIC_IDS.items()}
 
 BATCH_SIZE = 40  # DGUIDs per API request to avoid URL length limits
-MIN_COVERAGE_PCT = 99.0  # fail-closed: require nearly all requested tracts
+MIN_COVERAGE_PCT = 100.0  # A missing area differs from a suppressed observation.
 FIELD_MIN_COVERAGE_PCT = {
     "population": 99.0,
     "previous_population": 99.0,
@@ -135,9 +136,11 @@ def fetch_batch(dguids: list[str]) -> list[TractMetric]:
         if field is None:
             continue
         dguid = str(row["REF_AREA"]).strip()
+        if dguid not in dguids:
+            raise ValueError("Unexpected Census tract in requested batch")
         ctuid = dguid_to_ctuid(dguid)
         grouped.setdefault(ctuid, {"geoid": ctuid})
-        grouped[ctuid][field] = observation_value(row)
+        add_observation(grouped[ctuid], field, row)
 
     results = []
     for ctuid, data in grouped.items():
@@ -308,18 +311,16 @@ def update_seed_with_official_metrics(
         if item.get("type") != "census_tract":
             continue
         if item["geoid"] in by_geoid:
-            item["geometry_source"] = (
-                "Statistics Canada 2021 cartographic census tract boundary; "
-                "filtered to GTA municipalities by tract centroid. "
-                "Metrics are official 2021 Census Profile values."
-            )
+            source = item.get("geometry_source") or ""
+            boundary = INTERIOR_GEOMETRY_SOURCE if source.startswith(INTERIOR_GEOMETRY_SOURCE) else GEOMETRY_SOURCE
+            item["geometry_source"] = boundary + OFFICIAL_METRICS_SUFFIX
 
     # Update metadata
     seed["metadata"]["notes"] = [
         "Municipal geometries are Statistics Canada 2021 cartographic census subdivision boundaries.",
         "Municipal metrics are loaded from official Statistics Canada 2021 Census Profile characteristics.",
         "Census tract geometries are official Statistics Canada 2021 cartographic tract boundaries "
-        "filtered by centroid to the current GTA municipalities.",
+        "filtered to GTA municipalities by centroid or an interior point for concave boundaries.",
         "Census tract metrics are official Statistics Canada 2021 Census Profile values "
         "fetched via the SDMX DF_CT dataflow.",
     ]
@@ -375,6 +376,8 @@ def apply_csv_metrics_to_seed(seed: dict[str, Any], rows: list[dict[str, Any]]) 
     census tracts updated.
     """
     by_geoid = {str(row["geoid"]).strip(): row for row in rows if row.get("geoid")}
+    if len(by_geoid) != len(rows):
+        raise ValueError("Missing or duplicate Census tract ID in CSV")
     updated = 0
     for item in seed["geographies"]:
         if item.get("type") != "census_tract":
@@ -431,7 +434,7 @@ def sync_seed_from_csv(seed_path: Path, csv_path: Path) -> int:
         "Municipal geometries are Statistics Canada 2021 cartographic census subdivision boundaries.",
         "Municipal metrics are official Statistics Canada 2021 Census Profile values.",
         "Census tract geometries are official Statistics Canada 2021 cartographic tract "
-        "boundaries filtered by centroid to the current GTA municipalities.",
+        "boundaries filtered to GTA municipalities by centroid or an interior point for concave boundaries.",
         "Census tract metrics are official Statistics Canada 2021 Census Profile values "
         "from the SDMX DF_CT dataflow (app/data/statcan_ct_metrics.csv). Suppressed or "
         "unavailable values are stored as null; rent burden is estimated from rent and "

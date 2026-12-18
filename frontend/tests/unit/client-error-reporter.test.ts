@@ -18,6 +18,7 @@ describe("client error reporter", () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe("/api/client-errors");
     expect(options.credentials).toBe("omit");
+    expect(options.referrerPolicy).toBe("origin");
     expect(options.body).not.toContain("secret");
     expect(options.body).not.toContain("must not");
     expect(new TextEncoder().encode(options.body).length).toBeLessThanOrEqual(256);

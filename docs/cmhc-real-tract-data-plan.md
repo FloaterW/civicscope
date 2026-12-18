@@ -1,7 +1,8 @@
 # Phase A: Real CMHC census-tract data — implementation plan
 
-This is the historical implementation plan. The [December 13 source review](official-data-2026-12-13.md)
-supersedes the original geography assumptions. The current commands are in
+This is the historical implementation plan. See the
+[December 18 CMHC review](cmhc-source-review-2026-12-18.md) for the verified
+geography and coverage. The current commands are in
 [the ETL guide](etl.md#cmhc-tract-verification).
 
 ## Goal

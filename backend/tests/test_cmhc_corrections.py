@@ -20,6 +20,11 @@ spec = importlib.util.spec_from_file_location(
 )
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
+municipal_spec = importlib.util.spec_from_file_location(
+    "cmhc_municipal_migration", ROOT / "alembic/versions/0015_cmhc_rental_zones.py",
+)
+municipal = importlib.util.module_from_spec(municipal_spec)
+municipal_spec.loader.exec_module(municipal)
 
 
 def add_geographies(connection):
@@ -186,6 +191,7 @@ def test_custom_newer_unknown_and_null_values_are_preserved(cmhc_db, caplog):
 
 def test_missing_existing_row_is_preserved_without_inserting(cmhc_db):
     connection = cmhc_db.connection()
+    municipal.apply_snapshot(connection, reverse=True)
     connection.execute(text("DELETE FROM cmhc_metrics WHERE geoid = '3520005' AND year = 2018"))
     before = rows_by_key(connection)
     result = migration.apply_cmhc_corrections(connection, migration.load_corrections())
@@ -247,8 +253,10 @@ def test_downgrade_never_restores_incorrect_values(cmhc_db, monkeypatch):
 
 def test_migration_then_production_startup_does_not_reseed(cmhc_db, monkeypatch):
     connection = cmhc_db.connection()
+    municipal.apply_snapshot(connection, reverse=True)
     restore_audited_old_values(connection)
     migration.apply_cmhc_corrections(connection, migration.load_corrections())
+    municipal.apply_snapshot(connection)
     cmhc_db.commit()
     before = rows_by_key(cmhc_db.connection())
     monkeypatch.setattr(seed_service, "settings", SimpleNamespace(app_env="production"))
@@ -284,4 +292,58 @@ def test_explicit_force_contract_is_preserved(cmhc_db, monkeypatch):
     cmhc_db.commit()
     monkeypatch.setattr(seed_service, "settings", SimpleNamespace(app_env="production"))
     assert seed_service.seed_cmhc_data(cmhc_db, force=True) == 200
-    assert rows_by_key(cmhc_db.connection())[("3520005", 2025)]["average_rent_1br"] == 1761
+    assert rows_by_key(cmhc_db.connection())[("3520005", 2025)]["average_rent_1br"] == 1763
+
+
+def check_municipal_roundtrip(connection):
+    current = rows_by_key(connection)
+    assert len(current) == 200
+    municipal.apply_snapshot(connection, reverse=True)
+    previous = rows_by_key(connection)
+    assert len(previous) == 200
+    assert sum(row != current[key] for key, row in previous.items()) == 176
+    changed = [(key, field) for key, row in previous.items() for field, v in row.items()
+               if current[key][field] != v]
+    assert len(changed) == 1084
+    assert {field for _, field in changed} == set(municipal.FIELDS)
+    for correction in migration.load_corrections()["corrections"]:
+        key = correction["geoid"], correction["year"]
+        assert previous[key][correction["field"]] == correction["after"]
+    municipal.apply_snapshot(connection, reverse=True)
+    assert rows_by_key(connection) == previous
+    for _ in range(2):
+        municipal.apply_snapshot(connection)
+        assert rows_by_key(connection) == current
+
+
+def test_all_municipal_cells_round_trip(cmhc_db):
+    check_municipal_roundtrip(cmhc_db.connection())
+
+
+def test_audited_municipal_update_respects_boundaries_and_overrides(cmhc_db):
+    conn = cmhc_db.connection()
+    municipal.apply_snapshot(conn, reverse=True)
+    conn.execute(text("UPDATE cmhc_metrics SET average_rent_total = 991 WHERE geoid = '3518013'"))
+    conn.execute(text("UPDATE geographies SET geometry_source = 'custom' WHERE geoid = '3518017'"))
+    conn.execute(text("UPDATE geographies SET type = 'other' WHERE geoid = '3518009'"))
+    conn.execute(text("DELETE FROM cmhc_metrics WHERE geoid = '3524002' AND year = 2018"))
+    before = rows_by_key(conn)
+    municipal.apply_snapshot(conn)
+    after = rows_by_key(conn)
+    assert before.keys() == after.keys()
+    for key, row in before.items():
+        if key[0] in {"3518013", "3518017", "3518009"}:
+            assert after[key] == row
+    assert after[("3524002", 2025)]["rental_universe"] == 10125
+
+
+def test_municipal_snapshot_is_pinned_even_before_first_seed(empty_cmhc_db, tmp_path, monkeypatch):
+    entry = json.loads((ROOT / "app/data/refresh_manifest.json").read_bytes())["sources"]["cmhc"]
+    assert entry["correction_snapshot"] == {"file": municipal.SNAPSHOT.name, "sha256": municipal.SHA256}
+    municipal.apply_snapshot(empty_cmhc_db.connection())
+    assert rows_by_key(empty_cmhc_db.connection()) == {}
+    broken = tmp_path / "broken.csv"
+    broken.write_bytes(municipal.SNAPSHOT.read_bytes() + b"bad")
+    monkeypatch.setattr(municipal, "SNAPSHOT", broken)
+    with pytest.raises(ValueError, match="audited snapshot"):
+        municipal.apply_snapshot(None)

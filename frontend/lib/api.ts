@@ -8,6 +8,7 @@ import type {
 } from "@/types";
 import { reportClientError } from "@/lib/error-reporting";
 import { apiErrorContext } from "@/lib/error-context";
+import { usingDataCopy } from "@/lib/data-copy";
 import {
   isTransitFeatureCollection,
   type TransitFeatureCollection
@@ -17,11 +18,11 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
 // Bump when a packaged data/schema correction must bypass previously cached
 // core payloads. Revalidate too: frontend and API deployments are not atomic.
-export const CORE_DATA_REVISION = "cmhc-transit-20261213";
+export const CORE_DATA_REVISION = "cmhc-transit-20261218";
 const DEFAULT_API_TIMEOUT_MS = 60_000;
 
 export function normalizeApiTimeout(value: number): number {
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_API_TIMEOUT_MS;
+  return Number.isFinite(value) && value >= 1 && value <= 2_147_483_647 ? Math.floor(value) : DEFAULT_API_TIMEOUT_MS;
 }
 
 export const API_TIMEOUT_MS = normalizeApiTimeout(
@@ -113,11 +114,29 @@ export async function fetchJson<T>(
     requestController.abort();
   }, effectiveTimeoutMs);
   let response: Response | undefined;
+  const copy = origin === "api" && usingDataCopy();
   try {
-    response = await fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
+    if (copy) {
+      const { readPublished } = await import("@/lib/published-data");
+      return await readPublished(path, requestController.signal) as T;
+    }
+    const core = /^\/api\/(?:map-data|summary|compare|history|transit-routes|data-status)(?:\?|$)/.test(path);
+    const read = () => fetch(`${origin === "same-origin" ? "" : API_BASE}${path}`, {
       signal: requestController.signal,
-      cache: /^\/api\/(?:map-data|summary|compare|history|transit-routes)(?:\?|$)/.test(path) ? "no-cache" : "default",
+      cache: core ? "no-cache" : "default",
     });
+    response = await read();
+    // A slow gateway error may be the free backend waking up. Retry a core
+    // read once within the original deadline. Respect explicit backoff and
+    // leave fast failures, rate limits and user cancellations alone.
+    const elapsed = Date.now() - startedAt;
+    if (core && origin === "api" && [502, 503, 504].includes(response.status) &&
+        elapsed >= 5000 && elapsed + 3000 < effectiveTimeoutMs &&
+        !response.headers.has("Retry-After") && !requestController.signal.aborted) {
+      void response.body?.cancel().catch(() => undefined);
+      response = undefined;
+      response = await read();
+    }
     if (!response.ok) {
       reportClientError("api_response", apiErrorContext(path, startedAt, "http", response.status));
       const text = await response.text();
@@ -143,12 +162,16 @@ export async function fetchJson<T>(
       throw error;
     }
   } catch (error) {
+    if (copy) {
+      if (!timedOut && requestController.signal.aborted) throw error;
+      reportClientError("copy_unavailable");
+      throw new Error("The data copy could not be loaded or verified. Retry or reconnect to the data service.");
+    }
     if (requestController.signal.aborted) {
       if (timedOut) {
         reportClientError("api_timeout", apiErrorContext(path, startedAt, "timeout"));
-        throw new Error(
-          `The CivicScope API did not respond within ${Math.max(1, Math.ceil(effectiveTimeoutMs / 1000))} seconds. Try again.`
-        );
+        const seconds = Math.ceil(effectiveTimeoutMs / 1000);
+        throw new Error(`The CivicScope API did not respond within ${seconds} second${seconds === 1 ? "" : "s"}. Try again.`);
       }
       throw error;
     }
@@ -242,4 +265,40 @@ export function formatMetric(metric: MetricKey, value: number | null | undefined
 
 export function getMetricLabel(metric: MetricKey): string {
   return metricOptions.find((option) => option.key === metric)?.label ?? metric;
+}
+
+export function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData | null {
+  if (!data) {
+    return null;
+  }
+
+  const cmhc = isCmhcMetric(metric);
+  let min = Infinity;
+  let max = -Infinity;
+  const features = data.features.map(feature => {
+    const { metrics, cmhc_metrics } = feature.properties;
+    const fields = (cmhc ? cmhc_metrics : metrics) as Partial<Record<MetricKey, unknown>> | null;
+    const raw = fields?.[metric];
+    const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+    const lowConfidence = metric === "population_growth_pct" && metrics.data_quality?.population_growth_pct === "low_confidence";
+    if (value !== null && !lowConfidence) {
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+    return { ...feature, properties: { ...feature.properties, metric, value } };
+  });
+
+  const catalogEntry = data.metadata.metric_catalog?.[metric];
+  return {
+    ...data,
+    metadata: {
+      ...data.metadata,
+      metric,
+      data_quality: catalogEntry?.data_quality ?? data.metadata.data_quality,
+      source: catalogEntry?.source ?? data.metadata.source,
+      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : data.metadata.year,
+      domain: { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null }
+    },
+    features
+  };
 }

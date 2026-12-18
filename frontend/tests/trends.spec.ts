@@ -12,12 +12,18 @@ test.beforeEach(async ({ page }) => {
   } }));
 });
 
-for (const leavePanel of [false, true]) {
-  test(`mobile shared link ${leavePanel ? "respects scrolling away" : "stays on the chart"} while comparison loads`, async ({ page }) => {
+for (const [action, title] of [
+  ["stay", "stays on the chart"],
+  ["wheel", "respects scrolling away"],
+  ["home", "respects Home before the map arrives"]
+] as const) {
+  test(`mobile shared link ${title} while comparison loads`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     let resume!: () => void;
     const delayed = new Promise<void>(resolve => { resume = resolve; });
-    await page.route("**/api/compare?**", async route => {
+    // Hold the comparison until the visitor has had a chance to scroll away.
+    const pattern = action === "home" ? "**/api/{compare,map-data}?**" : "**/api/compare?**";
+    await page.route(pattern, async route => {
       await delayed;
       await route.continue();
     });
@@ -25,19 +31,35 @@ for (const leavePanel of [false, true]) {
     const shortcut = page.getByRole("button", { name: "View trends", exact: true });
     try {
       await page.goto(toronto + "&compare=3520005,3524001&trend=average_rent_total&trend_period=2024#trends");
+      if (action === "wheel") {
+        await expect(page.getByTestId("detail-panel").locator('[data-metric="population"]')).toContainText("2,794,356");
+      }
       await expect(panel.getByText("Loading historical trends…")).toBeInViewport();
-      if (leavePanel) {
+      if (action === "wheel") {
         await page.mouse.move(7, 500);
-        await page.mouse.wheel(0, -5000);
-        await expect(shortcut).toBeInViewport();
+        // Exercise a real sequence of wheel events. One 5,000px delta can
+        // be truncated by WebKit's asynchronous scrolling during layout.
+        for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -700);
+      } else if (action === "home") {
+        await expect(page.getByTestId("detail-panel")).not.toBeVisible();
+        await page.keyboard.press("Home");
+      }
+      if (action !== "stay") await expect(shortcut).toBeInViewport({ ratio: 0.9 });
+      if (action !== "wheel") {
+        // The slow-request notice must stay in the pending panel. A new
+        // banner above the dashboard can interrupt native WebKit scrolling.
+        const pending = page.getByTestId(action === "home" ? "map-panel" : "comparison-panel");
+        await expect(pending.getByTestId("data-service-status")).toBeVisible();
+        await expect(action === "home" ? shortcut : panel.getByText("Loading historical trends…")).toBeInViewport();
       }
     } finally {
       resume();
     }
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("data-selected-geoid", "3520005");
     await expect(panel.locator("tbody tr")).toHaveCount(2);
     await expect(panel.getByLabel("Trend period", { exact: true })).toHaveValue("2024");
     await expect(panel.locator("svg.recharts-surface")).toBeVisible();
-    await expect(leavePanel ? shortcut : panel.getByTestId("trend-plot")).toBeInViewport({ ratio: 0.9 });
+    await expect(action === "stay" ? panel.getByTestId("trend-plot") : shortcut).toBeInViewport({ ratio: 0.9 });
   });
 }
 
@@ -85,10 +107,10 @@ test("CMHC trends share the exact period, keyboard navigation, chart selection a
   const period = panel.getByLabel("Trend period", { exact: true });
   const torontoRow = panel.getByRole("row").filter({ hasText: "Toronto" });
   await expect(period).toHaveValue("2024");
-  await expect(torontoRow).toContainText("$1,852");
+  await expect(torontoRow).toContainText("$1,851");
   const initialRequests = requests.length;
   await panel.getByRole("button", { name: "Next trend period" }).press("Enter");
-  await expect(torontoRow).toContainText("$1,917");
+  await expect(torontoRow).toContainText("$1,916");
   await expect(torontoRow).toContainText("+3.5%");
   await expect(page).toHaveURL(/trend_period=2025/);
   await panel.getByLabel("Trend metric").selectOption("vacancy_rate");
@@ -196,11 +218,11 @@ test("annual resale, monthly resale and quarterly apartment lease reports stay d
   await expect(row).toContainText("15,917");
   await panel.getByLabel("Trend metric").selectOption("rent_two");
   await expect(row).toContainText("$3,198");
-  await expect(panel.getByRole("link", { name: /Q3 2026 report/ }).first()).toHaveAttribute("href", /rental_report_Q3-2026.pdf$/);
+  await expect(panel.getByRole("link", { name: /Q3 2026 report/ }).first()).toHaveAttribute("href", /rental_report_Q3-2026\.pdf#page=2$/);
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await panel.getByLabel("Trend source").selectOption("cmhc");
   await expect(period).toHaveValue("2025");
-  await expect(row).toContainText("$1,917");
+  await expect(row).toContainText("$1,916");
   await expect(panel.getByText(/MLS® apartment leases/)).toHaveCount(0);
 });
 

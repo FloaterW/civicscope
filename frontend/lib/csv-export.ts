@@ -14,6 +14,8 @@ import {
   transitSnapshotDate
 } from "@/lib/transit";
 
+import attribution from "@/data/transit-attribution.json";
+
 export const CSV_HEADERS = ["Metric", "Value", "Period", "Source", "Method", "Status"];
 
 type Row = [string, string, string, string, string, string];
@@ -43,7 +45,8 @@ function censusMethod(key: string, status: MetricFieldStatus | undefined): strin
   return "Published value";
 }
 
-function rmsSourceLabel(source: CmhcRmsSource | undefined, zone?: string | null): string {
+function rmsSourceLabel(source: CmhcRmsSource | null | undefined, zone?: string | null): string {
+  if (source === null) return "CMHC Rental Market Survey";
   if (source === "survey_zone") {
     return `CMHC Rental Market Survey — survey zone${zone ? ` (${zone})` : ""}`;
   }
@@ -53,14 +56,15 @@ function rmsSourceLabel(source: CmhcRmsSource | undefined, zone?: string | null)
   return "CMHC Rental Market Survey — municipality";
 }
 
-function rmsMethod(source: CmhcRmsSource | undefined): string {
+function rmsMethod(source: CmhcRmsSource | null | undefined): string {
+  if (source === null) return "Suppressed or unavailable";
   if (source === "survey_zone") return "Published at survey-zone granularity";
   if (source === "inherited_municipality") return "Inherited from parent municipality";
   return "Published or aggregated at municipality granularity";
 }
 
 function countProvenance(
-  source: CmhcCountSource | undefined,
+  source: CmhcCountSource | null | undefined,
   geographyLevel: GeographyLevel,
   metric: keyof CmhcMetricValues
 ): [string, string, string] {
@@ -103,7 +107,11 @@ export function buildGeographyExportRows(
     source: string,
     method: string,
     status: string
-  ) => rows.push([label, valueText(value), period, source, method, value == null ? "unavailable" : status]);
+  ) => rows.push([
+    label, valueText(value), period, source,
+    value == null ? "Suppressed or unavailable" : method,
+    value == null ? "unavailable" : status
+  ]);
 
   const censusFields: Array<[string, keyof MetricValues]> = [
     ["Median household income", "median_income"],
@@ -149,28 +157,35 @@ export function buildGeographyExportRows(
         cmhcMetrics[key] as number | null,
         `October ${year} survey`,
         rmsSourceLabel(source, cmhcMetrics.survey_zone),
-        rmsMethod(source),
+        rmsMethod(source) + (cmhcMetrics.rms_cautions?.some(field => field === key)
+          ? " · CMHC grade D — use with caution" : ""),
         source === "inherited_municipality" ? "inherited" : "official"
       );
     }
 
-    const universeSource = cmhcMetrics.other_rms_source;
+    const tract = geographyLevel === "census_tract";
+    const direct = cmhcMetrics.rental_universe_source === "official";
+    // Older API deployments allocated all tract stock. Never promote such a
+    // count to official based on the observation year or the rent's source.
+    const allocated = tract && !direct;
+    const unpublished = cmhcMetrics.rental_universe == null;
     add(
       "Rental universe",
       cmhcMetrics.rental_universe,
       `October ${year} survey`,
-      rmsSourceLabel(universeSource, cmhcMetrics.survey_zone),
-      geographyLevel === "census_tract"
+      tract && (direct || unpublished) ? "CMHC Rental Market Survey — census tract"
+        : rmsSourceLabel(allocated ? "inherited_municipality" : "municipality"),
+      unpublished ? "Suppressed or unavailable" : allocated
         ? "Allocated from the parent municipality by renter-household share"
-        : rmsMethod(universeSource),
-      geographyLevel === "census_tract" ? "estimated" : "official"
+        : tract ? "Published tract value" : "Published municipal value",
+      allocated ? "estimated" : "official"
     );
 
     const supplyFields: Array<[
       string,
       keyof CmhcMetricValues,
       "annual" | "december",
-      CmhcCountSource | undefined
+      CmhcCountSource | null | undefined
     ]> = [
       ["Housing starts", "housing_starts_total", "annual", cmhcMetrics.starts_source],
       ["Housing completions", "housing_completions", "annual", cmhcMetrics.completions_source],
@@ -190,6 +205,9 @@ export function buildGeographyExportRows(
     }
   }
 
+  // Transit measures are only calculated for tracts. Do not append unrelated
+  // route information or imply a municipal score was suppressed.
+  if (geographyLevel !== "census_tract") return [CSV_HEADERS, ...rows];
   const transitPeriod = transitServicePeriod(transitSnapshot) ?? "Current packaged GTFS snapshot";
   add(
     "Transit access score",
@@ -217,6 +235,12 @@ export function buildGeographyExportRows(
     transitSnapshot?.coverage_status ?? "unknown"
   ]);
 
+  if (transitSnapshot?.included_agencies.some(a => a.name === "GO Transit" || a.name === "UP Express")) {
+    rows.push(["Transit attribution", "", transitPeriod, "Metrolinx", attribution.metrolinx, ""]);
+  }
+  if (transitSnapshot?.included_agencies.some(a => a.id === "oakville")) {
+    rows.push(["Transit attribution", "", transitPeriod, "Oakville Transit", attribution.oakville, attribution.oakvilleLicense]);
+  }
   return [CSV_HEADERS, ...rows];
 }
 

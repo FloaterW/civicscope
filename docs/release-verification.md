@@ -30,6 +30,20 @@ An additional real-browser pacing regression verifies that cancelled hydration
 requests cannot exhaust the archive's unchanged 15-second application timeout. CI runs
 it in the dashboard browser job and before deployed-release production probes.
 
+## Local data check
+
+CI starts a disposable SQLite service using the packaged data and
+`RATE_LIMIT=10000/minute`. The dashboard job runs
+`python scripts/verify_local_geographies.py` from the repository root.
+Use the locked backend Python environment, which includes Shapely.
+Run the same check on a dedicated development API with `--port 8000` or
+a different loopback port. Keep the production rate limit unchanged.
+
+The check covers 25 municipalities and 1,338 tracts over 2018–25. It checks
+the map against the source files, polygon types and rings, geographic totals,
+sampled comparisons and the observation and source for every historical data point. A mismatch
+stops the check with the relevant field and area. No remote URL is accepted.
+
 ## Run against an exact release
 
 Replace both example SHAs with the full 40-character Git commit expected on each
@@ -75,7 +89,10 @@ service with different or unverifiable code cannot satisfy the check.
 
 The command verifies selected CMHC API provenance/year cases, map/detail badges,
 320px layout, municipality/tract changes, search, comparison/CSV behavior,
-historical URL-state reloads and the TRREB archive. It records browser errors and classifies only
+historical URL-state reloads and the TRREB archive. It also checks the restored
+shoreline tract, local saved views and PDF and map PNG downloads for both
+Toronto and a Markham census tract in a temporary browser session. This
+exercises both map layers against the deployed API. It records browser errors and classifies only
 explicitly justified navigation cancellations and external map limitations.
 Unexplained application/network errors fail the run, including errors observed
 during browser cleanup.

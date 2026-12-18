@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .pilot_trreb import GROUPS, EXPECTED
+from .pilot_trreb import EXPECTED
+from .trreb_history import COMPLETE_MONTHLY_SALES
 from .trreb_parser_version import parser_version
-from .trreb_rental import BEDROOMS, expected_rental_areas
+from .trreb_rental import BEDROOMS, expected_rental_areas, rental_warnings, validate_apartment_row
 
 
 def audit_history(root, *, database_path=None):
@@ -31,6 +32,9 @@ def _audit_database(root, database_path, db):
     errors, coverage, versions = [], {}, defaultdict(list)
     for row in report_rows:
         versions[(row['family'],row['period'])].append(row['sha256'])
+        if row['family'] not in expected or row['period'] not in expected[row['family']]:
+            errors.append(f"Unexpected source: {row['family']}/{row['period']}")
+            continue
         path=(root/row['local_file']).resolve()
         if not path.is_relative_to(root.resolve()) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=row['sha256']:
             errors.append(f"Invalid source hash: {row['family']}/{row['period']}")
@@ -60,36 +64,33 @@ def _audit_database(root, database_path, db):
         errors.append('Unexpected resale row coverage')
     rental_coverage=[]
     rental_issues=[]
-    for report in [r for r in report_rows if r['family']=='rental' and r['status']=='validated']:
+    for report in [r for r in report_rows if r['family']=='rental' and r['status']=='validated'
+                   and r['period'] in expected['rental']]:
         rows={r['source_area']:dict(r) for r in db.execute('SELECT * FROM rental WHERE report_id=?',(report['id'],))}
         if set(rows) != expected_rental_areas(report['period']):
             errors.append(f"Unexpected rental areas: {report['period']}")
-        for area in rows:
-            bedrooms = {r[0] for r in db.execute('SELECT bedroom FROM rental_bedrooms WHERE report_id=? AND source_area=?', (report['id'], area))}
-            if bedrooms != set(BEDROOMS):
+        for area, row in rows.items():
+            bedrooms = {r['bedroom']: r for r in db.execute(
+                'SELECT * FROM rental_bedrooms WHERE report_id=? AND source_area=?', (report['id'], area))}
+            if set(bedrooms) != set(BEDROOMS):
                 errors.append(f"Missing rental bedroom rows: {report['period']}/{area}")
+                continue
+            try:
+                validate_apartment_row(area, row['total_listed'], row['total_leased'], [bedrooms[b] for b in BEDROOMS])
+            except ValueError as exc:
+                errors.append(f"{report['period']}: {exc}")
         rental_coverage.append({'period':report['period'],'areas':len(rows),'not_reported':sorted(EXPECTED-set(rows))})
-        for parent,children in {**GROUPS,'All TRREB Areas':list(GROUPS)}.items():
-            if parent not in rows or not set(children).issubset(rows):
-                continue # Absent source rows are unknown, never assumed zero.
-            for field in ('total_listed','total_leased'):
-                if all(rows[n][field] is not None for n in [parent,*children]):
-                    delta=rows[parent][field]-sum(rows[n][field] for n in children)
-                    if delta:
-                        rental_issues.append({'period':report['period'],'area':parent,'field':field,'difference':delta})
-    for r in db.execute('''SELECT report_id,source_area,sum(leased) as bedrooms FROM rental_bedrooms GROUP BY report_id,source_area'''):
-        total=db.execute('SELECT total_leased FROM rental WHERE report_id=? AND source_area=?',(r['report_id'],r['source_area'])).fetchone()[0]
-        if r['bedrooms']!=total:
-            errors.append('Rental bedroom total mismatch')
-    invalid_rents=db.execute('SELECT count(*) FROM rental_bedrooms WHERE (leased=0 OR leased IS NULL) AND average_rent IS NOT NULL').fetchone()[0]
-    if invalid_rents:
-        errors.append('Rent shown without transactions')
-    revisions=[dict(r) for r in db.execute('''SELECT a.period AS year,s.source_area,s.sales AS december_ytd_sales,
-            (SELECT SUM(m.sales) FROM resale m JOIN reports b ON b.id=m.report_id
-             WHERE b.family='resale' AND substr(b.period,1,4)=a.period AND m.source_area=s.source_area) AS archived_monthly_sales
-            FROM resale s JOIN reports a ON a.id=s.report_id WHERE a.family='resale_annual' ORDER BY a.period,s.source_area''')]
-    revision_differences=[dict(r,difference=r['december_ytd_sales']-r['archived_monthly_sales']) for r in revisions
-                          if r['december_ytd_sales'] is not None and r['archived_monthly_sales'] is not None and r['december_ytd_sales']!=r['archived_monthly_sales']]
+        for warnings in rental_warnings(rows).values():
+            rental_issues.extend(dict(warning, period=report['period']) for warning in warnings)
+    revision_differences = [dict(r) for r in db.execute(f'''
+        WITH monthly AS ({COMPLETE_MONTHLY_SALES})
+        SELECT a.period AS year, s.source_area, s.sales AS december_ytd_sales,
+               m.sales AS archived_monthly_sales, s.sales - m.sales AS difference
+        FROM resale s JOIN reports a ON a.id=s.report_id
+        JOIN monthly m ON m.year=a.period AND m.source_area=s.source_area
+        WHERE a.family='resale_annual' AND a.status='validated' AND s.sales != m.sales
+        ORDER BY a.period, s.source_area
+    ''')]
     source_issues=[dict(r) for r in db.execute('SELECT r.family,r.period,q.* FROM quality_issues q JOIN reports r ON r.id=q.report_id ORDER BY r.period')]
     result={'status':'blocked' if errors else 'extraction_complete_with_source_warnings',
             'integrity':integrity,'errors':errors,'coverage':coverage,'ambiguous_vintages':ambiguous,

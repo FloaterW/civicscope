@@ -59,6 +59,9 @@ jobs:
         working-directory: backend
         run: python -m etl.trreb_candidates verify --data ../frontend/data
 
+      - name: Rebuild and compare the dashboard data copy using a fresh local database
+        run: python scripts/build_dashboard_copy.py
+
       - name: Run backend tests
         working-directory: backend
         run: pytest
@@ -114,7 +117,11 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm ci
+        run: npm ci --strict-peer-deps
+
+      - name: Verify installed frontend dependencies
+        working-directory: frontend
+        run: npm ls --all > /dev/null
 
       - name: Typecheck frontend
         working-directory: frontend
@@ -214,6 +221,17 @@ jobs:
                   time.sleep(1)
           raise SystemExit("Backend did not become healthy")
           PY
+
+      - name: Reconcile all local geographies and years across maps, sources and history
+        if: matrix.suite == 'dashboard'
+        run: python scripts/verify_local_geographies.py
+
+      - name: Compare the published copy with the local API across both levels and all years
+        if: matrix.suite == 'dashboard'
+        working-directory: frontend
+        env:
+          CIVICSCOPE_CHECK_LOCAL_COPY: "1"
+        run: npm run test:unit -- tests/unit/data-copy.test.ts
 
       # Public and archive modes have different build-time flags. Their own
       # Playwright configurations build isolated production bundles in each job.

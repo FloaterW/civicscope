@@ -113,7 +113,7 @@ def build_candidate(csd_zip: Path, ct_zip: Path, output: Path):
         refreshed = json.loads((stage / "demo_seed.json").read_text(encoding="utf-8"))
         refreshed["metadata"]["source"] = "statistics_canada_2021_census_profile_bulk_csv_and_boundaries"
         refreshed["metadata"]["notes"] = [
-            "Municipal and tract boundaries are Statistics Canada 2021 cartographic boundaries; GTA tracts are filtered by centroid.",
+            "Municipal and tract boundaries are Statistics Canada 2021 cartographic boundaries; GTA tracts use the centroid or a verified interior point for concave boundaries.",
             "Metrics are official 2021 Census Profile bulk CSV total-count observations (Ontario CSD and national CMA/CA/CT archives).",
             "Total-count suppression symbols are preserved as null. Unflagged genuine zeros are retained.",
             "Owner and renter tenure use the same private-household universe (25% sample); tenant shelter-cost households remain separate.",

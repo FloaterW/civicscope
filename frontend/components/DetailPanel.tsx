@@ -6,6 +6,7 @@ import { Children, createContext, isValidElement, useCallback, useContext, type 
 import { formatMetric, getMetricLabel, isCmhcMetric } from "@/lib/api";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
 import type { ResaleViewState } from "@/lib/dashboard-url";
+import { selectionQuality } from "@/lib/selection-quality";
 import {
   transitAgencyNames,
   transitCoverageLabel,
@@ -17,7 +18,6 @@ import type {
   CmhcMetricValues,
   Geography,
   GeographyLevel,
-  MapMetricStatus,
   MetricFieldStatus,
   MetricKey,
   MetricValues,
@@ -40,15 +40,14 @@ type Props = {
   cmhcError?: boolean;
   onRetryCmhc?: () => void;
   cmhcYear?: number;
-  dataQualityLabel?: string;
-  metricStatus?: MapMetricStatus;
   transitSnapshot?: TransitSnapshot;
+  onFindArea: () => void;
   onClear: () => void;
 };
 
 const emptyCopy: Record<GeographyLevel, string> = {
-  municipality: "Select a municipality on the map or with search",
-  census_tract: "Select a census tract on the map or with search"
+  municipality: "Find a municipality",
+  census_tract: "Find a census tract"
 };
 
 const censusCopy: Record<GeographyLevel, string> = {
@@ -62,7 +61,7 @@ const cmhcCopy: Record<GeographyLevel, string> = {
   municipality:
     "Explore CMHC rental-market and construction data. Each topic shows its own reference period.",
   census_tract:
-    "The map shows CMHC survey-zone values, published tract construction counts, and clearly labeled fallbacks. Select a tract to inspect the source of each value."
+    "Check whether each figure covers this tract, a survey zone or its parent municipality."
 };
 
 const transitCopy: Record<GeographyLevel, string> = {
@@ -89,6 +88,20 @@ function TopicSections({ children }: { children: ReactNode }) {
   return <div className="mt-4 space-y-3">{Children.toArray(children).sort((a, b) => priority(a) - priority(b))}</div>;
 }
 
+function ConstructionEstimates({ values }: { values: CmhcMetricValues }) {
+  const sources = [values.starts_source, values.completions_source];
+  const parentTract = sources.includes("estimated_parent");
+  const municipality = sources.includes("estimated") || values.units_under_construction != null
+    || values.unabsorbed_units != null;
+  if (!parentTract && !municipality) return null;
+  return (
+    <p className="mt-2 text-xs leading-5 text-civic-muted">
+      {parentTract && "Parent-tract estimates split a published count across tracts created in 2021. "}
+      {municipality && "Estimates from municipal totals use each tract’s share of renter households."}
+    </p>
+  );
+}
+
 function TopicSection({ topic, title, period, children }: { topic: string; title: string; period?: string; children: ReactNode }) {
   const active = metricTopic(useContext(SelectedMetric)) === topic;
   return (
@@ -102,9 +115,12 @@ function TopicSection({ topic, title, period, children }: { topic: string; title
   );
 }
 
-export function DetailPanel({ resaleView, onResaleViewChange, geography, metric, geographyLevel, cmhcMetrics, cmhcLoading = false, cmhcError = false, onRetryCmhc, cmhcYear, dataQualityLabel, metricStatus, transitSnapshot, onClear }: Props) {
+export function DetailPanel({ resaleView, onResaleViewChange, geography, metric, geographyLevel, cmhcMetrics, cmhcLoading = false, cmhcError = false, onRetryCmhc, cmhcYear, transitSnapshot, onFindArea, onClear }: Props) {
   const metrics = geography?.metrics;
   const quality = metrics?.data_quality;
+  const selectedQuality = cmhcLoading && isCmhcMetric(metric)
+    ? null
+    : selectionQuality(metric, geographyLevel, metrics, cmhcError ? null : cmhcMetrics);
   const exportUnavailable = cmhcLoading || cmhcError || !metrics;
 
   const handleExportCsv = useCallback(() => {
@@ -122,29 +138,45 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 100);
   }, [geography, geographyLevel, metrics, cmhcMetrics, cmhcYear, transitSnapshot, exportUnavailable]);
+  if (!geography) {
+    const description = TRANSIT_METRIC_KEYS.has(metric) ? transitCopy[geographyLevel]
+      : isCmhcMetric(metric) ? cmhcCopy[geographyLevel] : censusCopy[geographyLevel];
+    return (
+      <section data-testid="detail-panel" className="flex items-center gap-3 rounded-lg border border-civic-line bg-civic-panel px-4 py-3 shadow-panel xl:h-full">
+        <div className="hidden size-10 shrink-0 place-items-center rounded-full bg-civic-surface text-civic-teal sm:grid">
+          <MousePointerClick className="size-5" aria-hidden="true" />
+        </div>
+        <div>
+          <h2 className="text-sm font-medium text-civic-ink">
+            <button type="button" onClick={onFindArea} className="rounded-xs py-1 font-semibold text-civic-teal underline underline-offset-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
+              {emptyCopy[geographyLevel]}
+            </button>{!cmhcError && " or select one on the map."}
+          </h2>
+          <p className="mt-1 text-xs leading-5 text-civic-muted">{description}</p>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <SelectedMetric.Provider value={metric}>
-    <section
-      data-testid="detail-panel"
-      className={`rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel ${geography ? "xl:flex xl:h-full xl:min-h-0 xl:flex-col xl:overflow-hidden" : ""}`}
-    >
-      <div data-testid="detail-panel-header" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 sm:flex sm:items-start sm:justify-between sm:gap-3">
-        <div className="contents sm:block sm:min-w-0">
-          <div className="flex items-center gap-1 text-xs font-semibold uppercase text-civic-teal min-[380px]:gap-2 min-[380px]:tracking-wide">
-            <MapPin className="h-4 w-4" aria-hidden="true" />
-            {geography ? "Selected Geography" : "Explore the map"}
+      <section
+        data-testid="detail-panel"
+        className="rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel xl:flex xl:h-full xl:min-h-0 xl:flex-col xl:overflow-hidden"
+      >
+        <div data-testid="detail-panel-header" className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 sm:items-start sm:gap-x-3">
+          <div className="contents sm:block sm:min-w-0">
+            <div className="flex items-center gap-1 text-xs font-semibold uppercase text-civic-teal min-[380px]:gap-2 min-[380px]:tracking-wide">
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+              Selected Geography
+            </div>
+            <h2 className="col-span-2 mt-1 text-lg font-semibold text-civic-ink">
+              {geography.name}
+            </h2>
+            <p className="col-span-2 text-xs text-civic-muted">
+              {`${geography.type === "census_tract" ? "Census tract" : "Municipality"} - ${geography.geoid}`}
+            </p>
           </div>
-          <h2 className="col-span-2 mt-1 text-lg font-semibold text-civic-ink">
-            {geography?.name ?? "GTA overview"}
-          </h2>
-          {geography && <p className="col-span-2 text-xs text-civic-muted">
-            {`${geography.type === "census_tract" ? "Census tract" : "Municipality"} - ${geography.geoid}`}
-          </p>}
-          {geography && <div className="col-span-2 mt-2">
-            <DataQualityBadge geographyLevel={geographyLevel} dataQualityLabel={dataQualityLabel} metricStatus={metricStatus} />
-          </div>}
-        </div>
-        {geography && (
           <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-1.5">
             <button
               type="button"
@@ -167,22 +199,25 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        )}
-      </div>
-      {geography && (cmhcLoading || cmhcError) && (
-        <div className="mt-2 shrink-0 text-xs leading-5 text-civic-muted">
-          <p id="geography-export-status" role="status">
-            {cmhcLoading ? "CSV export will be available when the selected year's data finishes loading." : "CSV export is unavailable because rental and construction data could not be loaded."}
-          </p>
-          {cmhcError && !cmhcLoading && onRetryCmhc && (
-            <button type="button" onClick={onRetryCmhc} className="mt-1 min-h-9 rounded-md border border-civic-line px-2.5 font-semibold text-civic-ink hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
-              Retry rental and construction data
-            </button>
+          {selectedQuality && (
+            <div className="col-span-2 mt-2 min-w-0">
+              <DataQualityBadge geographyLevel={geographyLevel} {...selectedQuality} />
+            </div>
           )}
         </div>
-      )}
+        {(cmhcLoading || cmhcError) && (
+          <div className="mt-2 shrink-0 text-xs leading-5 text-civic-muted">
+            <p id="geography-export-status" role="status">
+              {cmhcLoading ? "CSV export will be available when the selected year's data finishes loading." : "CSV export is unavailable because rental and construction data could not be loaded."}
+            </p>
+            {cmhcError && !cmhcLoading && onRetryCmhc && (
+              <button type="button" onClick={onRetryCmhc} className="mt-1 min-h-9 rounded-md border border-civic-line px-2.5 font-semibold text-civic-ink hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal">
+                Retry rental and construction data
+              </button>
+            )}
+          </div>
+        )}
 
-      {geography ? (
         <div
           key={`${geography.geoid}:${metric}`}
           data-testid="detail-panel-scroll"
@@ -263,14 +298,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
                     <MetricLine label="Unabsorbed" value={formatMetric("unabsorbed_units", cmhcMetrics.unabsorbed_units)} cmhcSource={geographyLevel === "census_tract" && cmhcMetrics.unabsorbed_units != null ? "estimated" : undefined} metricKey="unabsorbed_units" />
                   </div>
                   <p className="mt-2 text-xs leading-5 text-civic-muted">Starts and completions are calendar-year totals. Under construction and unabsorbed are December snapshots.</p>
-                  {geographyLevel === "census_tract" && (
-                    <p className="mt-2 text-xs leading-5 text-civic-muted">
-                      &quot;CMHC tract data&quot; = real published census-tract values. &quot;est. (CMHC parent
-                      tract)&quot; = allocated from CMHC&apos;s real parent tract (a 2016 tract that split in
-                      2021). &quot;est.&quot; = allocated from the parent municipality where CMHC has no tract
-                      figure.
-                    </p>
-                  )}
+                  {geographyLevel === "census_tract" && <ConstructionEstimates values={cmhcMetrics} />}
                 </div>
               ) : metricTopic(metric) === "construction" ? (
                 <MetricLine label={getMetricLabel(metric)} value="Not available" metricKey={metric} sourceLabel="No construction value for this area/year" />
@@ -315,24 +343,11 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
 
           <TopicSection topic="sources" title="Boundary & source details">
             <p className="text-xs leading-5 text-civic-muted">{geography.geometry_source}</p>
-            <p className="mt-2 text-xs leading-5 text-civic-muted">Census and CMHC measure different periods and housing samples. Expand a topic to see its own reference period. CSV exports include the core Census, rental, construction and transit metrics, including collapsed topics; dwelling-type and tenure breakdowns are not included.</p>
+            <p className="mt-2 text-xs leading-5 text-civic-muted">Census and CMHC cover different periods and housing samples. Each topic shows its reference period. CSV exports include the core Census, rental and construction figures{geographyLevel === "census_tract" ? " and transit metrics" : ""} even when a topic is closed. Dwelling types and tenure are excluded.</p>
           </TopicSection>
         </TopicSections>
         </div>
-      ) : (
-        <div className="mt-6 flex flex-col items-center gap-3 py-4 text-center">
-          <div className="grid h-12 w-12 place-items-center rounded-full bg-civic-surface text-civic-muted">
-            <MousePointerClick className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <div>
-            <p className="text-sm font-medium text-civic-ink">{emptyCopy[geographyLevel]}</p>
-            <p className="mt-1 max-w-xs text-xs leading-5 text-civic-muted">
-              {TRANSIT_METRIC_KEYS.has(metric) ? transitCopy[geographyLevel] : isCmhcMetric(metric) ? cmhcCopy[geographyLevel] : censusCopy[geographyLevel]}
-            </p>
-          </div>
-        </div>
-      )}
-    </section>
+      </section>
     </SelectedMetric.Provider>
   );
 }
@@ -356,43 +371,56 @@ function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetr
   const marketFields = rentalMarketMetrics.filter((m) => cmhcMetrics[m.key] != null || m.metricKey === selectedMetric);
   const unitFields = rentByUnitMetrics.filter((m) => cmhcMetrics[m.key] != null);
   const hasUniverse = cmhcMetrics.rental_universe != null;
+  const hasRatesOrRents = unitFields.length > 0 || marketFields.some(m => cmhcMetrics[m.key] != null);
+  const tract = geographyLevel === "census_tract";
+  const zoneRate = cmhcMetrics.vacancy_rate_source === "survey_zone" || cmhcMetrics.average_rent_total_source === "survey_zone";
+  function rentalSource(field: MetricKey) {
+    if (cmhcMetrics[field as keyof CmhcMetricValues] == null) return "Unavailable for this area/year";
+    const source = field === "vacancy_rate" ? cmhcMetrics.vacancy_rate_source
+      : field === "average_rent_total" ? cmhcMetrics.average_rent_total_source
+      : cmhcMetrics.other_rms_source;
+    const scope = tract ? (source === "survey_zone" ? "Survey zone" : "Parent municipality") : "";
+    const caution = cmhcMetrics.rms_cautions?.includes(field) ? "CMHC grade D · use with caution" : "";
+    return [scope, caution].filter(Boolean).join(" · ") || undefined;
+  }
 
   return (
     <div className="mt-4">
-      <p className="mb-2 text-xs leading-5 text-civic-muted">Historical survey rents, not current listing prices. CMHC covers purpose-built rentals, including existing tenants; it does not represent every home available to rent.</p>
+      <p className="mb-2 text-xs leading-5 text-civic-muted">CMHC surveys purpose-built rentals, including existing tenants. Rents and vacancy rates are historical survey estimates. Small samples can reduce accuracy.</p>
       <p className="mb-2 text-xs leading-5 text-civic-muted">
         {cmhcYear ? `October ${cmhcYear} Rental Market Survey. ` : "Rental Market Survey. "}
         {
-          geographyLevel === "census_tract"
-            ? cmhcMetrics.vacancy_rate_source === "survey_zone" || cmhcMetrics.average_rent_total_source === "survey_zone"
-              ? "survey-zone vacancy and average rent; other fields use parent municipality"
-              : "parent-municipality values"
+          !hasRatesOrRents && (hasUniverse || marketFields.length > 0)
+            ? "No published rate or rent for this area and year."
+            : tract
+            ? zoneRate ? "See the source beside each rate and rent." : "Rates and rents cover the parent municipality."
             : cmhcMetrics.survey_zone
               ? "shared survey-zone values"
               : undefined
         }
       </p>
       {marketFields.length > 0 || hasUniverse ? (
-        <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+        <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-2">
           {marketFields.map((m) => (
             <MetricLine key={m.key} label={m.label} value={cmhcMetrics[m.key] == null ? "Not published" : formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} metricKey={m.metricKey}
-              sourceLabel={cmhcMetrics[m.key] == null ? "Unavailable for this area/year" : geographyLevel === "census_tract" ? ((m.key === "vacancy_rate" ? cmhcMetrics.vacancy_rate_source : m.key === "average_rent_total" ? cmhcMetrics.average_rent_total_source : cmhcMetrics.other_rms_source) === "survey_zone" ? "Survey zone" : "Parent municipality") : undefined} />
+              sourceLabel={rentalSource(m.metricKey)} />
           ))}
           {hasUniverse && (
             <MetricLine
-              label={cmhcMetrics.allocated ? "Rental universe (est.)" : "Rental universe"}
+              label="Rental universe"
               value={formatMetric("rental_universe", cmhcMetrics.rental_universe)}
               metricKey="rental_universe"
+              sourceLabel={tract ? cmhcMetrics.rental_universe_source === "official" ? "Published tract count" : "Estimated from municipality" : undefined}
             />
           )}
         </div>
       ) : (
-        <p className="text-xs text-civic-muted">{cmhcMetrics.rms_surveyed ? "Rental figures are suppressed or not published for this area and year." : "Not surveyed by CMHC Rental Market Survey."}</p>
+        <p className="text-xs text-civic-muted">{cmhcMetrics.rms_surveyed ? "Rental figures are suppressed or not published for this area and year." : "CMHC has no published municipal rental figures for this area and year."}</p>
       )}
       {unitFields.length > 0 && (
-        <div className="mt-2 grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+        <div className="mt-2 grid auto-rows-fr grid-cols-2 gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-2">
           {unitFields.map((m) => (
-            <MetricLine key={m.key} label={m.label} value={formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} sourceLabel={geographyLevel === "census_tract" ? "Parent municipality" : undefined} />
+            <MetricLine key={m.key} label={m.label} value={formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} sourceLabel={rentalSource(m.metricKey)} />
           ))}
         </div>
       )}
@@ -403,12 +431,14 @@ function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetr
           (CMHC&apos;s survey granularity, not duplicated data).
         </p>
       )}
-      {geographyLevel === "census_tract" && cmhcMetrics.survey_zone && marketFields.length > 0 && (
+      {tract && zoneRate && cmhcMetrics.survey_zone && hasRatesOrRents && (
         <p data-testid="survey-zone-note" className="mt-2 text-xs leading-5 text-civic-muted">
-          CMHC survey zone: <strong>{cmhcMetrics.survey_zone}</strong>.
-          Zone values are used only when published for the selected year. Other rental
-          values use the labeled parent-municipality fallback; counts may be allocated estimates.
+          The <strong>{cmhcMetrics.survey_zone}</strong> CMHC survey zone covers several tracts.
+          Bedroom rents refer to the parent municipality when available.
         </p>
+      )}
+      {tract && !hasUniverse && hasRatesOrRents && (
+        <p className="mt-2 text-xs leading-5 text-civic-muted">No rental unit count is available for this tract and survey year.</p>
       )}
     </div>
   );
@@ -459,6 +489,27 @@ function HousingStockSection({ metrics }: { metrics: MetricValues }) {
   );
 }
 
+const cautionStyle = "font-medium text-amber-800 dark:text-amber-400";
+
+function observationNote(status?: MetricFieldStatus, source?: CmhcCountSource) {
+  switch (source) {
+    case "official":
+      return <span data-testid="official-flag" className="font-medium text-emerald-800 dark:text-emerald-400">CMHC tract data</span>;
+    case "estimated_parent":
+      return <span data-testid="parent-est-flag" className={cautionStyle}>Parent tract estimate</span>;
+    case "estimated":
+      return <span data-testid="cmhc-estimated-flag" className={cautionStyle}>Est. from municipality</span>;
+  }
+  switch (status) {
+    case "estimated":
+      return <span data-testid="estimated-flag" className={cautionStyle}>Estimated</span>;
+    case "derived":
+      return <span data-testid="derived-flag" className="font-medium text-indigo-700 dark:text-indigo-300">Derived</span>;
+    case "low_confidence":
+      return <span data-testid="low-confidence-flag" className={cautionStyle}>Low confidence</span>;
+  }
+}
+
 function MetricLine({
   label,
   value,
@@ -476,69 +527,19 @@ function MetricLine({
 }) {
   const selected = useContext(SelectedMetric) === metricKey;
   return (
-    <StatisticCard label={label} metricKey={metricKey} selected={selected} sourceLabel={sourceLabel} value={<>
-        {value}
-        {status === "estimated" && (
-          <span
-            data-testid="estimated-flag"
-            className="ml-1 align-middle text-xs font-medium text-amber-700 dark:text-amber-400"
-            title="Estimated fallback; Statistics Canada value suppressed."
-          >
-            est.
-          </span>
-        )}
-        {status === "derived" && (
-          <span
-            data-testid="derived-flag"
-            className="ml-1 align-middle text-xs font-medium text-indigo-600 dark:text-indigo-300"
-            title="Calculated from published source values; not separately published by the source agency."
-          >
-            derived
-          </span>
-        )}
-        {status === "low_confidence" && (
-          <span
-            data-testid="low-confidence-flag"
-            className="ml-1 align-middle text-xs font-medium text-amber-700 dark:text-amber-400"
-            title="Derived off a very small base population; low confidence."
-          >
-            &#x26A0;
-          </span>
-        )}
-        {cmhcSource === "official" && (
-          <span
-            data-testid="official-flag"
-            className="ml-1 align-middle text-xs font-medium text-emerald-600 dark:text-emerald-400"
-            title="Real CMHC census-tract value (Starts & Completions Survey)."
-          >
-            CMHC tract data
-          </span>
-        )}
-        {cmhcSource === "estimated_parent" && (
-          <span
-            data-testid="parent-est-flag"
-            className="ml-1 align-middle text-xs font-medium text-amber-700 dark:text-amber-400"
-            title="Allocated from CMHC's real parent tract (a 2016 tract that split in 2021); a closer estimate than the municipal allocation, but still an estimate."
-          >
-            est. (CMHC parent tract)
-          </span>
-        )}
-        {cmhcSource === "estimated" && (
-          <span
-            data-testid="cmhc-estimated-flag"
-            className="ml-1 align-middle text-xs font-medium text-amber-700 dark:text-amber-400"
-            title="Estimated by allocating the parent municipality's total by renter-household share."
-          >
-            est.
-          </span>
-        )}
-    </>} />
+    <StatisticCard
+      label={label}
+      metricKey={metricKey}
+      selected={selected}
+      sourceLabel={sourceLabel ?? observationNote(status, cmhcSource)}
+      value={value}
+    />
   );
 }
 
 function cmhcSourceFor(
-  source: CmhcCountSource | undefined,
+  source: CmhcCountSource | null | undefined,
   geographyLevel: GeographyLevel
 ): CmhcCountSource | undefined {
-  return geographyLevel === "census_tract" ? source : undefined;
+  return geographyLevel === "census_tract" ? source ?? undefined : undefined;
 }

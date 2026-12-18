@@ -1,22 +1,17 @@
 import type { FilterSpecification } from "maplibre-gl";
 
-export type TransitFilters = {
-  ttc_subway: boolean;
-  ttc_other: boolean;
-  go_transit: boolean;
-  miway: boolean;
-  durham_rt: boolean;
-  brampton: boolean;
-};
-
 export const TRANSIT_LAYERS = [
   { key: "ttc_subway" as const, label: "TTC Subway", color: "#C23030" },
   { key: "ttc_other" as const, label: "TTC Bus / Streetcar", color: "#888888" },
   { key: "go_transit" as const, label: "GO Transit", color: "#5C8A4D" },
+  { key: "up_express" as const, label: "UP Express", color: "#006B73" },
+  { key: "oakville" as const, label: "Oakville Transit", color: "#30589C" },
   { key: "miway" as const, label: "MiWay", color: "#8C7356" },
   { key: "durham_rt" as const, label: "Durham RT", color: "#7A6B8C" },
   { key: "brampton" as const, label: "Brampton Transit", color: "#A36343" }
 ] as const;
+
+export type TransitFilters = Record<(typeof TRANSIT_LAYERS)[number]["key"], boolean>;
 
 const TRANSIT_CATEGORIES = new Set(TRANSIT_LAYERS.map((layer) => layer.key));
 
@@ -45,6 +40,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function isLine(value: unknown): boolean {
+  return Array.isArray(value) && value.length >= 2 && value.every((point) =>
+    Array.isArray(point) && point.length >= 2 &&
+    Number.isFinite(point[0]) && Math.abs(point[0]) <= 180 &&
+    Number.isFinite(point[1]) && Math.abs(point[1]) <= 90
+  );
+}
+
 export function isTransitFeatureCollection(value: unknown): value is TransitFeatureCollection {
   if (!isRecord(value) || value.type !== "FeatureCollection" || !Array.isArray(value.features)) {
     return false;
@@ -60,6 +63,7 @@ export function isTransitFeatureCollection(value: unknown): value is TransitFeat
       (geometry.type !== "LineString" && geometry.type !== "MultiLineString") ||
       !Array.isArray(geometry.coordinates) ||
       geometry.coordinates.length === 0 ||
+      !(geometry.type === "LineString" ? isLine(geometry.coordinates) : geometry.coordinates.every(isLine)) ||
       !isRecord(properties)
     ) {
       return false;
@@ -67,14 +71,23 @@ export function isTransitFeatureCollection(value: unknown): value is TransitFeat
     return (
       typeof properties.agency === "string" &&
       properties.agency.trim().length > 0 &&
+      (properties.route_name === undefined || typeof properties.route_name === "string") &&
+      (properties.route_long_name === undefined || typeof properties.route_long_name === "string") &&
+      (properties.route_type === undefined || typeof properties.route_type === "string") &&
       typeof properties.color === "string" &&
-      TRANSIT_CATEGORIES.has(String(properties.transit_category) as TransitRouteFeature["properties"]["transit_category"])
+      /^#[0-9a-f]{6}$/i.test(properties.color) &&
+      typeof properties.transit_category === "string" &&
+      TRANSIT_CATEGORIES.has(properties.transit_category as TransitRouteFeature["properties"]["transit_category"])
     );
   });
 }
 
-export function transitRouteLabels(routes: TransitFeatureCollection): string[] {
-  const labels = routes.features.map(({ properties }) => {
+export function transitRouteLabels(
+  routes: TransitFeatureCollection,
+  filters: TransitFilters = TRANSIT_FILTERS_ON
+): string[] {
+  const visible = routes.features.filter(({ properties }) => filters[properties.transit_category]);
+  const labels = visible.map(({ properties }) => {
     const routeNumber = properties.route_name?.trim();
     const routeName = properties.route_long_name?.trim();
     const route = [routeNumber ? `Route ${routeNumber}` : "", routeName ?? ""]
@@ -89,6 +102,8 @@ export const TRANSIT_FILTERS_OFF: TransitFilters = {
   ttc_subway: false,
   ttc_other: false,
   go_transit: false,
+  up_express: false,
+  oakville: false,
   miway: false,
   durham_rt: false,
   brampton: false
@@ -98,6 +113,8 @@ export const TRANSIT_FILTERS_ON: TransitFilters = {
   ttc_subway: true,
   ttc_other: true,
   go_transit: true,
+  up_express: true,
+  oakville: true,
   miway: true,
   durham_rt: true,
   brampton: true

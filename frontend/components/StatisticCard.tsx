@@ -7,7 +7,7 @@ export function StatisticCard({ label, value, metricKey, selected = false, sourc
   value: ReactNode;
   metricKey?: string;
   selected?: boolean;
-  sourceLabel?: string;
+  sourceLabel?: ReactNode;
   definition?: boolean;
   className?: string;
 }) {
@@ -22,7 +22,7 @@ export function StatisticCard({ label, value, metricKey, selected = false, sourc
         {metricKey && <MetricTooltip metricKey={metricKey} />}
         {selected && <span className="sr-only">Selected map metric</span>}
       </Label>
-      <Value className="mt-auto">
+      <Value>
         <span className="block pt-2 text-lg font-semibold tabular-nums text-civic-ink">{value}</span>
         <span aria-hidden={sourceLabel ? undefined : true} className="block min-h-4 text-[11px] leading-4 text-civic-muted">{sourceLabel}</span>
       </Value>

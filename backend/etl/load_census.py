@@ -20,7 +20,7 @@ from app.db.session import SessionLocal
 from app.models import ETLRun, Geography, Metric
 from app.services.metric_calculations import calculate_affordability_index
 from etl.load_geo import GTA_MUNICIPALITIES
-from etl.census_flags import observation_value
+from etl.census_flags import add_observation
 from etl.http_retry import read_with_retry
 
 PROFILE_BASE_URL = "https://api.statcan.gc.ca/census-recensement/profile/sdmx/rest/data/STC_CP,DF_CSD"
@@ -178,7 +178,7 @@ def parse_profile_csv_text(text: str, default_year: int = 2021, *, require_flags
 
         geoid = dguid_to_csduid(str(row["REF_AREA"]).strip())
         grouped.setdefault(geoid, {"geoid": geoid, "year": row.get("TIME_PERIOD") or default_year})
-        grouped[geoid][field] = observation_value(row)
+        add_observation(grouped[geoid], field, row, require_flags=require_flags)
 
     return [parse_metric_row(row, default_year) for row in grouped.values()]
 

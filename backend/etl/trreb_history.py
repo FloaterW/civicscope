@@ -14,6 +14,16 @@ ALIASES = {'TREB Total': 'All TRREB Areas', 'TRREB Total': 'All TRREB Areas',
            'Whitchurch-Stouffville': 'Stouffville', 'Bradford West Gwillimbury': 'Bradford',
            'E. Gwillimbury': 'East Gwillimbury'}
 
+# SUM alone skips NULL sales. Compare with a December table only when all
+# twelve monthly sales figures exist and each comes from a single vintage.
+COMPLETE_MONTHLY_SALES = '''
+    SELECT substr(r.period,1,4) AS year, s.source_area, SUM(s.sales) AS sales, COUNT(*) AS months
+    FROM resale s JOIN reports r ON r.id=s.report_id
+    WHERE r.family='resale' AND r.status='validated'
+    GROUP BY substr(r.period,1,4), s.source_area
+    HAVING COUNT(*)=12 AND COUNT(s.sales)=12 AND COUNT(DISTINCT r.period)=12
+'''
+
 
 def resale_page(page, period):
     if period == '2022-05' and abs(page.width - 792) <= 1:
@@ -131,7 +141,7 @@ def import_report(db, root, entry, *, reprocess=False):
         rows, page = parse_resale(path, entry['period'])
         issues = validate(rows, collect_total_issues=True)
     except Exception as exc:
-        error = str(exc)
+        error = str(exc) or type(exc).__name__
     status = 'failed' if error else 'validated'
     with db:
         db.execute('''INSERT INTO reports(family,period,sha256,source_url,local_file,retrieved_at,parsed_at,source_page,status,error,parser_version)
@@ -163,10 +173,7 @@ def audit(db):
                   FROM quality_issues q JOIN reports r ON r.id=q.report_id WHERE r.family='resale' ORDER BY r.period,q.area,q.field''').fetchall(),
               'coverage': db.execute('''SELECT substr(period,1,4),COUNT(DISTINCT period) FROM reports
                                         WHERE status='validated' AND family='resale' GROUP BY substr(period,1,4)''').fetchall(),
-              'annual_sales_as_published': db.execute('''SELECT substr(r.period,1,4),s.source_area,SUM(s.sales),COUNT(DISTINCT r.period)
-                  FROM resale s JOIN reports r ON r.id=s.report_id
-                  WHERE r.family='resale' AND NOT EXISTS(SELECT 1 FROM reports x WHERE x.family=r.family AND x.period=r.period AND x.id!=r.id AND x.status='validated')
-                  GROUP BY substr(r.period,1,4),s.source_area HAVING COUNT(DISTINCT r.period)=12 ORDER BY 1,2''').fetchall()}
+              'annual_sales_as_published': db.execute(COMPLETE_MONTHLY_SALES + ' ORDER BY 1,2').fetchall()}
     return result
 
 

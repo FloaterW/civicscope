@@ -9,6 +9,12 @@ from pathlib import Path
 
 from etl.load_transit import AGENCY_NAMES, GTFS_CACHE_DIR
 
+ROUTE_COLORS = {
+    "ttc_subway": "#C23030", "ttc_other": "#888888", "go_transit": "#5C8A4D",
+    "miway": "#8C7356", "durham_rt": "#7A6B8C", "brampton": "#A36343", "up_express": "#006B73",
+    "oakville": "#30589C",
+}
+
 
 def route_features(agency: str, path: Path, active_services: set[str] | None = None) -> list[dict]:
     with zipfile.ZipFile(path) as archive:
@@ -47,12 +53,11 @@ def route_features(agency: str, path: Path, active_services: set[str] | None = N
             category = {"durham": "durham_rt"}.get(agency, agency)
             if agency == "ttc":
                 category = "ttc_subway" if route["route_type"] == "1" else "ttc_other"
-            colors = {"ttc_subway": "#C23030", "ttc_other": "#888888", "go_transit": "#5C8A4D", "miway": "#8C7356", "durham_rt": "#7A6B8C", "brampton": "#A36343"}
             features.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": coords}, "properties": {
                 "agency": AGENCY_NAMES[agency], "agency_id": agency,
                 "route_name": route.get("route_short_name", ""), "route_long_name": route.get("route_long_name", ""),
                 "route_type": {"0": "Streetcar", "1": "Subway", "2": "Train", "3": "Bus"}.get(route["route_type"], "Transit"),
-                "color": colors[category], "transit_category": category,
+                "color": ROUTE_COLORS[category], "transit_category": category,
             }})
         if not features:
             raise ValueError(f"{agency}: no route shapes")

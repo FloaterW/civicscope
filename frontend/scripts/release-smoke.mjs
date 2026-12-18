@@ -19,7 +19,7 @@ if (config.mode === 'help') {
   npm run smoke:release -- --check
 Optional: --output=DIR --wait-for-release-seconds=1200
 Public traffic is paced at least 3500ms apart. --pace-ms=0 is local-only.
-No synthetic data, mutation requests, dependency installs, or browser downloads.
+Uses the installed browser. Only read requests and local file exports are allowed.
 Use a new output directory per run. See docs/release-verification.md.`);
   process.exit(0);
 }
@@ -98,8 +98,10 @@ function validateConstruction(payload, metric, year, status) {
   assert.match(payload.metadata.source, /Starts & Completions Survey/);
   const sourceField = metric === 'housing_starts_total' ? 'starts_source' : 'completions_source';
   const sources = {};
-  assert.equal(payload.features.length, 1334);
-  for (const { properties } of payload.features) {
+  assert.equal(payload.features.length, 1338);
+  for (const { properties, geometry } of payload.features) {
+    assert(['Polygon', 'MultiPolygon'].includes(geometry?.type) && geometry.coordinates?.length,
+      `Missing polygonal map boundary for ${properties.geoid}`);
     const cmhc = properties.cmhc_metrics;
     assert.equal(properties.value, cmhc?.[metric] ?? null);
     if (cmhc?.[metric] != null) {
@@ -112,24 +114,56 @@ function validateConstruction(payload, metric, year, status) {
     assert.equal(sources.official, payload.features.length);
     const rows = new Map(payload.features.map(({ properties }) => [properties.geoid, properties]));
     assert.equal(rows.get('5320001.00').value, 6);
-    assert.equal(rows.get('5350017.01').value, 0);
+    const starts = metric === 'housing_starts_total';
+    assert.equal(rows.get('5350017.01').value, starts ? 0 : 206);
     assert.equal(rows.get('5370201.00').value, 0);
     assert.equal(rows.get('5320001.00').cmhc_metrics.average_rent_total, 1743);
     assert.equal(rows.get('5370201.00').cmhc_metrics.average_rent_total, 1977);
+    const shoreline = rows.get('5350200.01');
+    assert.equal(shoreline.metrics.population, 5594);
+    assert.equal(shoreline.metrics.transit_route_count, 7);
+    assert.equal(shoreline.metrics.transit_score, 29.6);
+    assert.equal(shoreline.cmhc_metrics.rental_universe, 1492);
+    assert.equal(shoreline.cmhc_metrics.rental_universe_source, 'official');
+    assert.equal(shoreline.cmhc_metrics.average_rent_total_source, 'survey_zone');
+    assert.equal(rows.get('5350017.01').cmhc_metrics.rental_universe, 770);
+    assert.equal(rows.get('5350400.16').cmhc_metrics.rental_universe, null);
     assert.equal(rows.get('5350528.31').metrics.transit_route_count, 15);
-    assert.equal(rows.get('5350528.31').metrics.transit_score, 70);
+    assert.equal(rows.get('5350528.31').metrics.transit_score, 69.0);
+    assert.equal(rows.get('5350612.05').metrics.transit_route_count, 24);
     const snapshot = payload.metadata.transit_snapshot;
     assert.equal(snapshot.coverage_status, 'complete');
-    assert.equal(snapshot.method_version, 'routes-within-800m-service-week-v3');
-    assert.equal(snapshot.service_calendar_policy.service_reference_date, '2026-12-07');
-    assert.equal(snapshot.service_calendar_policy.service_end_date, '2026-12-13');
-  } else if (status === 'estimated') {
-    assert(sources.estimated > 0, 'Expected municipality allocation fallback');
-    assert.equal(sources.official || 0, 0);
+    assert.equal(snapshot.method_version, 'routes-within-800m-service-week-v4');
+    assert.equal(snapshot.service_calendar_policy.service_reference_date, '2026-12-13');
+    assert.equal(snapshot.service_calendar_policy.service_end_date, '2026-12-19');
   } else {
+    assert.equal(status, 'mixed');
     assert(sources.official > 0 && sources.estimated_parent > 0, 'Expected published and parent-allocated counts');
+    assert(sources.estimated > 0, 'Expected municipality allocation fallback');
   }
   return { metric, year, status, sources, label: payload.metadata.data_quality.label };
+}
+async function verifyReportFiles(dialog, stem, expectedTitle) {
+  const files = [];
+  for (const [button, extension] of [['Download PDF', 'pdf'], ['Map PNG', 'png']]) {
+    const event = page.waitForEvent('download', { timeout: 90000 });
+    await dialog.getByRole('button', { name: button, exact: true }).click();
+    const download = await event;
+    const target = path.join(output, `${stem}.${extension}`);
+    await download.saveAs(target);
+    const bytes = await fs.readFile(target);
+    assert(download.suggestedFilename().endsWith(`.${extension}`));
+    if (extension === 'pdf') {
+      const report = await requireProject('pdf-lib').PDFDocument.load(bytes);
+      assert.equal(report.getPageCount(), 3);
+      assert.match(report.getTitle(), expectedTitle);
+    } else {
+      assert.equal(bytes.toString('ascii', 1, 4), 'PNG');
+      assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [2400, 1520]);
+    }
+    files.push({ extension, bytes: bytes.length });
+  }
+  return files;
 }
 async function capture(name) {
   await page.evaluate(() => document.fonts.ready);
@@ -140,16 +174,16 @@ async function capture(name) {
   await fs.writeFile(path.join(output, `${name}.yml`), await page.locator('body').ariaSnapshot());
   results.screenshots.push(`${name}-viewport.png`, `${name}-map.png`);
 }
-async function mapReady(metric, year, label, geography = 'census_tract') {
+async function mapReady(metric, year, label, selectedLabel, geography = 'census_tract') {
   const map = page.getByTestId('civic-map');
   await expect(map).toHaveAttribute('data-metric', metric, { timeout: 90000 });
   await expect(map).toHaveAttribute('data-geography-type', geography);
-  await expect(map).toHaveAttribute('data-feature-count', geography === 'census_tract' ? '1334' : '25');
+  await expect(map).toHaveAttribute('data-feature-count', geography === 'census_tract' ? '1338' : '25');
   await expect(map).toHaveAttribute('aria-busy', 'false', { timeout: 90000 });
   await expect(page.getByLabel('CMHC data year', { exact: true })).toHaveValue(String(year));
   await expect(page.getByTestId('map-panel')).toContainText(`CMHC ${year}`, { timeout: 90000 });
   await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge')).toHaveText(label, { timeout: 90000 });
-  await expect(page.getByTestId('detail-panel').getByTestId('data-quality-badge')).toHaveText(label);
+  await expect(page.getByTestId('detail-panel').getByTestId('data-quality-badge')).toHaveText(selectedLabel);
   await page.evaluate(() => document.fonts.ready);
 }
 async function compactLayout(name) {
@@ -287,7 +321,7 @@ async function main() {
   for (const [metric, year, status] of [
     ['housing_starts_total', 2025, 'official'],
     ['housing_starts_total', 2022, 'mixed'],
-    ['housing_completions', 2025, 'estimated']
+    ['housing_completions', 2025, 'official']
   ]) await checkpoint(`API tract ${metric} ${year} ${status}`, async () =>
     validateConstruction(await apiGet({ metric, year: String(year), type: 'census_tract' }), metric, year, status));
   for (const [metric, year, survey] of [
@@ -310,35 +344,45 @@ async function main() {
   page = await context.newPage();
   page.setDefaultTimeout(90000);
   await instrument();
-  const estimated = 'CMHC (estimated tract allocation)';
   const mixed = 'CMHC tract values (official + estimated)';
   await checkpoint('UI tract starts 2025 published', async () => {
     await page.goto(`${base.origin}/?level=census_tract&metric=housing_starts_total&year=2025&geoid=5350400.16`, { waitUntil: 'domcontentloaded' });
-    await mapReady('housing_starts_total', 2025, 'Official CMHC tract values');
+    await mapReady('housing_starts_total', 2025, 'Official CMHC tract values', 'Housing starts · CMHC tract count');
     await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-badge-check/);
     await capture('tract-starts-2025-published');
   });
   await checkpoint('UI tract starts 2022 mixed and 320px layout', async () => {
     markDataSuperseded('data-year:2022');
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2022');
-    await mapReady('housing_starts_total', 2022, mixed);
+    await mapReady('housing_starts_total', 2022, mixed, 'Housing starts · CMHC tract count');
     await expect(page.getByTestId('map-panel').getByTestId('data-quality-badge').locator('svg')).toHaveClass(/lucide-triangle-alert/);
     return compactLayout('tract-starts-2022-mixed-320');
   });
-  await checkpoint('UI tract completions 2025 estimated', async () => {
+  await checkpoint('UI tract completions 2025 published', async () => {
     markDataSuperseded('metric:housing-completions');
     await page.getByLabel('Map metric', { exact: true }).selectOption('housing_completions');
     markDataSuperseded('data-year:2025');
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2025');
-    await mapReady('housing_completions', 2025, estimated);
-    return compactLayout('tract-completions-2025-estimated-320');
+    await mapReady('housing_completions', 2025, 'Official CMHC tract values', 'Housing completions · CMHC tract count');
+    return compactLayout('tract-completions-2025-published-320');
+  });
+  await checkpoint('Tract reports include every regional boundary in PDF and PNG exports', async () => {
+    await selectedReady('5350400.16', '2025');
+    const trigger = page.getByRole('button', { name: 'Reports', exact: true });
+    await trigger.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('radio', { name: /Area profile.*Markham/ })).toBeChecked();
+    const files = await verifyReportFiles(dialog, 'markham-tract-completions', /Markham/);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    return files;
   });
   await checkpoint('UI municipal 2018 completions SCSS badge', async () => {
     await selectedReady('5350400.16', '2025');
     await page.setViewportSize({ width: 390, height: 844 });
     markSuperseded('navigation:municipality-completions-2018');
     await page.goto(`${base.origin}/?level=municipality&metric=housing_completions&year=2018&geoid=3520005`, { waitUntil: 'domcontentloaded' });
-    await mapReady('housing_completions', 2018, 'CMHC Starts & Completions Survey', 'municipality');
+    await mapReady('housing_completions', 2018, 'CMHC Starts & Completions Survey', 'Housing completions · CMHC municipal count', 'municipality');
     await capture('municipality-completions-2018-scss');
   });
   await checkpoint('UI real transit availability and Select/Clear all', async () => {
@@ -349,13 +393,14 @@ async function main() {
     const routes = await response.json();
     const present = [...new Set(routes.features.map(feature => feature.properties.transit_category))];
     assert.equal(new URL(response.url()).searchParams.get('detail'), 'display');
-    assert.equal(routes.features.length, 449);
+    assert.equal(routes.features.length, 485);
+    assert(present.includes('up_express') && present.includes('oakville'));
     assert(present.includes('brampton'));
     results.transitDisplayBytes = (await response.body()).length;
     assert(results.transitDisplayBytes < 1000000, 'Transit display exceeded 1 MB before compression');
     results.transitCategories = present;
     await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-status', 'loaded');
-    const labels = { ttc_subway: 'Subway', ttc_other: 'Bus / Streetcar', go_transit: 'GO Transit', miway: 'MiWay', durham_rt: 'Durham RT', brampton: 'Brampton Transit' };
+    const labels = { ttc_subway: 'Subway', ttc_other: 'Bus / Streetcar', go_transit: 'GO Transit', miway: 'MiWay', durham_rt: 'Durham RT', brampton: 'Brampton Transit', up_express: 'UP Express', oakville: 'Oakville Transit' };
     for (const [key, label] of Object.entries(labels)) {
       const available = present.includes(key);
       const checkbox = page.getByRole('checkbox', { name: available ? label : `${label} Not in snapshot`, exact: true });
@@ -382,7 +427,7 @@ async function main() {
     await expect(page.getByTestId('map-canvas-host')).toHaveAttribute('data-map-theme', 'dark');
     markDataSuperseded('data-year:2025');
     await page.getByLabel('CMHC data year', { exact: true }).selectOption('2025');
-    await mapReady('housing_completions', 2025, 'CMHC Starts & Completions Survey', 'municipality');
+    await mapReady('housing_completions', 2025, 'CMHC Starts & Completions Survey', 'Housing completions · CMHC municipal count', 'municipality');
     const after = await page.locator('#transit-layer-panel input[type="checkbox"]').evaluateAll(inputs => inputs.map(input => ({ label: input.parentElement.textContent.trim(), checked: input.checked, disabled: input.disabled })));
     assert.deepEqual(after, results.transitPreferenceBefore);
     const layout = await compactLayout('municipality-scss-transit-dark-320');
@@ -559,7 +604,7 @@ async function main() {
     await expect(section.locator('dl')).toHaveAttribute('aria-busy', 'false', { timeout: 90000 });
     await expect(section).toContainText('$725,000');
     await expect(section).toContainText('1,603');
-    await expect(section.getByRole('link', { name: /Market Watch/ })).toHaveAttribute('href', 'https://trreb.ca/wp-content/files/market-stats/market-watch/mw2001.pdf');
+    await expect(section.getByRole('link', { name: /Market Watch/ })).toHaveAttribute('href', 'https://trreb.ca/wp-content/files/market-stats/market-watch/mw2001.pdf#page=3');
     await selectedReady('3520005', null);
     markSuperseded('navigation:trreb-reload');
     await page.reload({ waitUntil: 'domcontentloaded' });
@@ -599,14 +644,33 @@ async function main() {
     await expect(city).toContainText('15,917');
     await panel.getByLabel('Trend metric').selectOption('rent_one');
     await expect(city).toContainText('$2,382');
-    await expect(panel.getByRole('link', { name: /Q3 2026 report/ }).first()).toHaveAttribute('href', /rental_report_Q3-2026\.pdf$/);
+    await expect(panel.getByRole('link', { name: /Q3 2026 report/ }).first()).toHaveAttribute('href', /rental_report_Q3-2026\.pdf#page=2$/);
     await panel.getByLabel('Trend source').selectOption('cmhc');
     await expect(period).toHaveValue('2025', { timeout: 90000 });
-    await expect(city).toContainText('$1,917');
+    await expect(city).toContainText('$1,916');
     await expect(panel).not.toContainText('MLS® apartment leases');
     await panel.getByRole('button', { name: /Historical trends/ }).click();
     await page.setViewportSize({ width: 320, height: 900 });
-    return { november2026Median: 812500, q3OneBedroom: 2382, cmhcOctober2025: 1917 };
+    return { november2026Median: 812500, q3OneBedroom: 2382, cmhcOctober2025: 1916 };
+  });
+  await checkpoint('Toronto report, downloadable map and private saved views work on mobile', async () => {
+    const trigger = page.getByRole('button', { name: 'Reports', exact: true });
+    await trigger.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('radio', { name: /Area profile.*Toronto/ })).toBeChecked();
+    const files = await verifyReportFiles(dialog, 'toronto-population', /Toronto/);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await page.getByRole('button', { name: 'Saved views', exact: true }).click();
+    await dialog.getByLabel('View name').fill('Toronto release check');
+    await dialog.getByRole('button', { name: 'Save view', exact: true }).click();
+    const view = dialog.getByRole('link', { name: /Toronto release check/ });
+    await expect(view).toHaveAttribute('href', /geoid=3520005/);
+    await dialog.getByRole('button', { name: 'Remove Toronto release check' }).click();
+    await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(view).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    return files;
   });
   await checkpoint('The overview loads only after the selected geography is cleared', async () => {
     const isOverview = raw => new URL(raw).pathname === '/api/summary';
@@ -626,6 +690,43 @@ async function main() {
         new URL(item.url).origin === api.origin && new URL(item.url).pathname === endpoint), `No verified browser response for ${endpoint}`);
     }
     return { origin: api.origin, endpoints };
+  });
+  await checkpoint('The dated copy serves both map levels and transit independently', async () => {
+    // Exercise the files as served by this deployment. Earlier checkpoints
+    // must still receive successful responses from the live API.
+    const files = new Set();
+    const record = response => {
+      const { origin, pathname } = new URL(response.url());
+      if (origin === base.origin && response.ok() && pathname.startsWith('/published/')) files.add(pathname);
+    };
+    const before = documentId;
+    page.on('response', record);
+    try {
+      markSuperseded('navigation:published-municipalities');
+      await page.goto(`${base.origin}/?data=copy&level=municipality&metric=vacancy_rate&year=2025&geoid=3524001`, { waitUntil: 'domcontentloaded' });
+      const notice = page.getByTestId('data-copy');
+      await expect(notice).toContainText('Live update checks are off');
+      await mapReady('vacancy_rate', 2025, 'CMHC Rental Market Survey', 'Vacancy rate · CMHC grade D', 'municipality');
+      const vacancy = page.getByTestId('detail-panel').locator('[data-metric="vacancy_rate"]');
+      await expect(vacancy).toContainText('3.3%');
+      await expect(vacancy).toContainText('CMHC grade D');
+      markSuperseded('navigation:published-tracts');
+      await page.goto(`${base.origin}/?data=copy&level=census_tract&metric=housing_starts_total&year=2025&geoid=5350400.16`, { waitUntil: 'domcontentloaded' });
+      await expect(notice).toContainText('Live update checks are off');
+      await mapReady('housing_starts_total', 2025, 'Official CMHC tract values', 'Housing starts · CMHC tract count');
+      await page.getByRole('button', { name: 'Transit', exact: true }).click();
+      await expect(page.getByTestId('civic-map')).toHaveAttribute('data-transit-status', 'loaded');
+      await expect(page.getByRole('checkbox', { name: 'Subway', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Reconnect to data service' })).toBeVisible();
+      for (const name of ['municipality', 'census_tract', 'transit']) {
+        assert(files.has(`/published/${name}.json.gz`), `No verified response for the ${name} copy`);
+      }
+      assert(!results.browserRequests.some(item => item.documentId > before && new URL(item.url).origin === api.origin),
+        'The copy reached the live API');
+      return { files: [...files], notice: await notice.innerText() };
+    } finally {
+      page.off('response', record);
+    }
   });
   await checkpoint('Release identity remains unchanged after browser checks', () => verifyRelease(0));
 }

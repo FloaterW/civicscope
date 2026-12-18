@@ -1,0 +1,76 @@
+import { formatMetric, getMetricLabel, isCmhcMetric } from "@/lib/api";
+import { buildGeographyExportRows } from "@/lib/csv-export";
+import { isTransitMetric, transitServicePeriod, transitSnapshotDate } from "@/lib/transit";
+import type { CompareResponse, MapData, MetricKey } from "@/types";
+
+export type ReportArea = CompareResponse["items"][number];
+export type ReportContext = { map: MapData; areas: ReportArea[] };
+
+export function exportMetricLabel(metric: MetricKey): string {
+  if (metric === "average_rent_2br") return "2-bedroom rent";
+  if (metric === "rental_universe") return "Rental universe";
+  if (metric === "units_under_construction") return "Units under construction";
+  if (metric === "unabsorbed_units") return "Unabsorbed units";
+  return metric === "median_income" ? "Median household income" : metric === "average_rent_total" ? "Average rent" : metric === "housing_starts_total" ? "Housing starts" : metric === "housing_completions" ? "Housing completions" : getMetricLabel(metric);
+}
+
+function sourceName(row?: string[]): string {
+  if (!row || row[5] === "unavailable") return "Unavailable";
+  if (row[5] === "estimated_parent") return "Estimated from parent tract";
+  if (row[5] === "estimated") return "Estimated";
+  if (row[5] === "low_confidence") return "low confidence";
+  if (row[4].includes("Inherited")) return "Parent municipality";
+  if (row[4].includes("survey-zone")) return "Survey-zone value";
+  return row[5].replaceAll("_", " ");
+}
+
+export function provenanceLabel(row?: string[]): string {
+  return sourceName(row) + (row?.[4].includes("CMHC grade D") ? " · use with caution" : "");
+}
+
+export function mapPeriod({ metadata }: MapData) {
+  if (isTransitMetric(metadata.metric)) {
+    return transitServicePeriod(metadata.transit_snapshot) ?? `Snapshot ${transitSnapshotDate(metadata.transit_snapshot)}`;
+  }
+  if (isCmhcMetric(metadata.metric)) {
+    return `${metadata.metric.startsWith("housing_") ? "Calendar year" : "October"} ${metadata.cmhc_year ?? metadata.year}`;
+  }
+  return metadata.metric === "population_growth_pct" ? "2016–2021 Census" : "2021 Census";
+}
+
+export function metricCell(area: ReportArea, map: MapData, metric: MetricKey) {
+  const { geography_type, transit_snapshot } = map.metadata;
+  const fields = (isCmhcMetric(metric) ? area.cmhc_metrics : area.metrics) as Partial<Record<MetricKey, number | null>> | null;
+  const raw = fields?.[metric];
+  const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  const rows = buildGeographyExportRows(geography_type, area.metrics, area.cmhc_metrics, area.cmhc_metrics?.year, transit_snapshot);
+  const row = rows.find(r => r[0] === exportMetricLabel(metric));
+  const status = value === null ? "Unavailable" : sourceName(row);
+  const caution = value !== null && area.cmhc_metrics?.rms_cautions?.includes(metric) === true;
+  return { value, display: value == null ? "—" : formatMetric(metric, value), status, caution };
+}
+
+// Protect reports during a year switch or a staggered frontend/API rollout.
+// All printed comparisons must match the map's vintage and selected values.
+export function coherentComparison(map: MapData, comparison: CompareResponse | null): ReportArea[] {
+  if (!comparison?.items.length || comparison.items.length > 6) return [];
+  if (new Set(comparison.items.map(area => area.geoid)).size !== comparison.items.length) return [];
+  const features = new Map(map.features.map(f => [f.properties.geoid, f.properties]));
+  return comparison.items.every(item => {
+    const match = features.get(item.geoid);
+    return match && match.type === item.type && match.metrics.year === item.metrics.year &&
+      match.cmhc_metrics?.year === item.cmhc_metrics?.year &&
+      match.value === metricCell(item, map, map.metadata.metric).value;
+  // Use a single map snapshot for every indicator in the file. A cached
+  // comparison response may predate a correction to a non-selected metric.
+  }) ? comparison.items.map(item => features.get(item.geoid)!) : [];
+}
+
+export function downloadFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}

@@ -50,7 +50,8 @@ def test_history_matches_compare_and_bounds_database_work(client, db_session, le
                 assert area[key] == expected[key]
             cmhc = expected["cmhc_metrics"]
             point = area["observations"][index]
-            assert set(point) == {"year", "survey_zone", *SOURCES, *SOURCES.values()}
+            assert set(point) == {"year", "survey_zone", "rms_cautions", *SOURCES, *SOURCES.values()}
+            assert point["rms_cautions"] == [f for f in cmhc["rms_cautions"] if f in SOURCES]
             assert point["survey_zone"] == cmhc["survey_zone"]
             for field, source in SOURCES.items():
                 assert point[field] == cmhc[field]
@@ -78,7 +79,7 @@ def test_tract_source_changes_missing_rental_data_and_measured_zero(client):
     assert (toronto[4]["housing_starts_total"], toronto[4]["starts_source"]) == (179, "estimated_parent")
     assert (toronto[5]["housing_starts_total"], toronto[5]["starts_source"]) == (2304, "official")
     assert (toronto[-1]["housing_starts_total"], toronto[-1]["starts_source"]) == (0, "official")
-    assert toronto[-1]["completions_source"] == "estimated"
+    assert (toronto[-1]["housing_completions"], toronto[-1]["completions_source"]) == (206, "official")
     assert toronto[0]["average_rent_total_source"] == "inherited_municipality"
     assert markham[-1]["survey_zone"] == "Markham"
     assert markham[-1]["average_rent_total_source"] == "survey_zone"
@@ -96,7 +97,8 @@ def test_missing_year_or_metric_is_a_gap_without_source(client, db_session):
         assert response.status_code == 200
         rows = response.json()["items"][0]["observations"]
         assert [row["year"] for row in rows] == YEARS
-        assert all(value is None for key, value in rows[2].items() if key != "year")
+        assert rows[2]["rms_cautions"] == []
+        assert all(value is None for key, value in rows[2].items() if key not in {"year", "rms_cautions"})
         assert rows[4]["vacancy_rate"] == 0
         assert rows[4]["vacancy_rate_source"] == (
             "municipality" if level == "municipality" else "inherited_municipality"

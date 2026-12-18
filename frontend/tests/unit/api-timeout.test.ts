@@ -44,6 +44,8 @@ describe("fetchJson request deadlines", () => {
   it("falls back to a safe deadline for invalid configuration", () => {
     expect(normalizeApiTimeout(Number.NaN)).toBe(60_000);
     expect(normalizeApiTimeout(0)).toBe(60_000);
+    expect(normalizeApiTimeout(.5)).toBe(60_000);
+    expect(normalizeApiTimeout(2 ** 31)).toBe(60_000);
     expect(normalizeApiTimeout(12.8)).toBe(12);
   });
 
@@ -57,11 +59,37 @@ describe("fetchJson request deadlines", () => {
 
     expect(await rejection).toEqual(
       expect.objectContaining({
-        message: expect.stringContaining("did not respond within 1 seconds")
+        message: expect.stringContaining("did not respond within 1 second.")
       })
     );
     expect(reportClientError).toHaveBeenCalledWith("api_timeout", expect.objectContaining({ failure: "timeout" }));
   });
+
+  it("retries just once after a slow gateway wake-up and reports no error when that succeeds", async () => {
+    vi.useFakeTimers();
+    const read = vi.fn().mockImplementationOnce(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+      return new Response(null, { status: 502 });
+    }).mockResolvedValueOnce(Response.json({ population: 5 }));
+    vi.stubGlobal("fetch", read);
+    expect(await fetchJson("/api/summary")).toEqual({ population: 5 });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[0][1].signal).toBe(read.mock.calls[1][1].signal);
+    expect(reportClientError).not.toHaveBeenCalled();
+  });
+
+  it.each([[503, 0, false], [503, 8000, true], [429, 8000, false], [504, 59_000, false]] as const)(
+    "avoids unsafe retries on status %s, delay %s, backoff %s", async (status, delay, backoff) => {
+      vi.useFakeTimers();
+      const read = vi.fn(async () => {
+        await vi.advanceTimersByTimeAsync(delay);
+        return new Response(null, { status, headers: backoff ? { "Retry-After": "30" } : {} });
+      });
+      vi.stubGlobal("fetch", read);
+      await expect(fetchJson("/api/map-data?type=municipality")).rejects.toThrow(`temporarily unavailable (${status})`);
+      expect(read).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("preserves caller-initiated cancellation", async () => {
     vi.stubGlobal("fetch", pendingFetch());

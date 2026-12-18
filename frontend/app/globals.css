@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
 @import "maplibre-gl/dist/maplibre-gl.css" layer(components);
-@config "../tailwind.config.ts";
+@config "../tailwind.config.mts";
 /* Match the original source boundary; generated reports must not trigger HMR. */
 @source ".";
 @source "../components";
@@ -83,6 +83,26 @@ html.theme-changing *::after {
   transition: none !important;
 }
 
+/* Shared links use the same static HTML as the regional overview. Reserve
+   the requested panels before the first paint. After startup React owns
+   the layout, including changes through history, search and clear. */
+html[data-opening-area] [data-url-state-ready="false"] .dashboard-overview,
+html:not([data-opening-copy]) [data-url-state-ready="false"] .dashboard-copy,
+html:not([data-opening-area]) [data-url-state-ready="false"] .area-loading {
+  display: none;
+}
+
+html[data-opening-area] [data-url-state-ready="false"] #selected-geography-details {
+  display: block;
+}
+
+@media (min-width: 80rem) {
+  html[data-opening-area] [data-url-state-ready="false"] #selected-geography-details {
+    grid-row: 1 / span 2;
+    height: var(--workspace-panel-height);
+  }
+}
+
 .maplibregl-ctrl-attrib {
   background-color: var(--civic-panel);
   color: var(--civic-muted);
@@ -97,6 +117,23 @@ html.theme-changing *::after {
 /* MapLibre's info glyph is a fixed black SVG in both themes. */
 .maplibregl-ctrl-attrib-button {
   background-color: #ffffff;
+}
+
+.civic-map {
+  container: civic-map / inline-size;
+}
+
+/* Reserve MapLibre's one or two lines of credits before the tiles load.
+   Longer credits and text zoom still use the measured height. */
+.civic-map-overlay {
+  --credit-reserve: 44px;
+  bottom: calc(12px + max(var(--credit-reserve), var(--civic-map-attribution-height, 0px)));
+}
+
+@container civic-map (max-width: 28rem) {
+  .civic-map-overlay {
+    --credit-reserve: 64px;
+  }
 }
 
 .civic-map .maplibregl-ctrl-bottom-right {

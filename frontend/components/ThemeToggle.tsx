@@ -1,7 +1,7 @@
 "use client";
 
 import { Moon, Sun } from "lucide-react";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 type Theme = "light" | "dark";
 
@@ -21,6 +21,7 @@ function getServerThemeSnapshot(): null {
 
 export function ThemeToggle() {
   const theme = useSyncExternalStore(subscribeToTheme, getThemeSnapshot, getServerThemeSnapshot);
+  const restoreTransitions = useRef<number | null>(null);
 
   function toggle() {
     const root = document.documentElement;
@@ -33,7 +34,17 @@ export function ThemeToggle() {
       // Storage can be unavailable in hardened/private contexts; the in-page
       // theme change should still complete normally.
     }
-    window.requestAnimationFrame(() => root.classList.remove("theme-changing"));
+    // The first callback runs before paint. Keep transitions disabled through
+    // that paint, including when another click arrives before the next frame.
+    if (restoreTransitions.current !== null) {
+      window.cancelAnimationFrame(restoreTransitions.current);
+    }
+    restoreTransitions.current = window.requestAnimationFrame(() => {
+      restoreTransitions.current = window.requestAnimationFrame(() => {
+        root.classList.remove("theme-changing");
+        restoreTransitions.current = null;
+      });
+    });
   }
 
   const isDark = theme === "dark";

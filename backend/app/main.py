@@ -68,6 +68,9 @@ def create_app(auto_initialize: bool = True) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "HEAD", "OPTIONS"],
         allow_headers=["Accept", "Accept-Language", "Content-Type"],
+        # The dashboard and API use different origins in production. Without
+        # this header, browser fetch cannot see a server-requested backoff.
+        expose_headers=["Retry-After"],
     )
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 

@@ -6,7 +6,7 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![API Docs](https://img.shields.io/badge/API-OpenAPI%20Docs-009688)](https://civicscope.onrender.com/docs)
 ![Next.js](https://img.shields.io/badge/Next.js-16.5.1-black)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.166.0-009688)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.168.1-009688)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-316192)
 
 [![CivicScope overview dashboard](docs/screenshots/overview-dashboard.png)](https://civicscope-gold.vercel.app)
@@ -18,7 +18,7 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 - **Health check:** https://civicscope.onrender.com/health
 - **API docs:** https://civicscope.onrender.com/docs
 
-> The backend runs on Render's free tier and spins down after inactivity. The first request after idle may take ~30 seconds while the instance wakes up.
+> The free API can take a while to wake up. After a long wait or a failed request, select **Open data copy** to continue with the [dated public data](https://civicscope-gold.vercel.app/?data=copy). The dashboard keeps your selection and labels the copy. **Reconnect to data service** switches back to the API.
 
 ## Overview
 
@@ -29,6 +29,11 @@ Municipal geometries use Statistics Canada 2021 cartographic census subdivision 
 Use **View trends** to compare up to six areas over time, inspect the same
 period a year earlier and download the selected series. The [history guide](docs/phase4-analytics.md)
 explains the chart, exports and data gaps.
+
+Open **Reports** to download an area profile or a comparison of up to six
+areas. Save the map or chart as a PNG. **Saved views** keeps up to 30 named
+dashboard links in the current browser. Explore the [methodology](https://civicscope-gold.vercel.app/methodology)
+for data definitions or read the [reporting guide](docs/phase5-reporting.md) for examples.
 
 - **CMHC** covers October rent and vacancy and calendar-year starts and
   completions for 2018–2025 at both geographic levels.
@@ -48,10 +53,10 @@ Census tract geometries use Statistics Canada 2021 cartographic census tract bou
 
 The app tracks where every value comes from instead of silently filling gaps:
 
-- Every metric carries a field-level source flag (`official` / `derived` / `estimated` / `unavailable` / `low_confidence`) that the UI shows, so a calculation or estimate is never displayed as if it were directly published.
-- Source-suppressed census values render as "Not available" rather than being filled. Where the official rent-burden value is suppressed, the app shows a labeled estimate derived from rent and income.
+- Source labels distinguish published figures, calculations, estimates, lower-confidence results and missing observations. A published figure may describe a survey zone or parent municipality. Check the geography on the label.
+- The Census file preserves suppressed observations. A missing rent burden may have a labeled estimate in the dashboard when the necessary inputs are available.
 - Tracts with a tiny 2016 base population have their growth rate flagged low-confidence, since a near-empty base turns ordinary growth into an absurd percentage.
-- CMHC publishes Starts & Completions at the census-tract level for the GTA's three CMAs (Toronto, Oshawa, Hamilton). The ETL validates every slice against CMHC's published CMA total and labels published tract values `official`. Boundary-split values are `estimated_parent`; uncovered tracts use a municipal-share `estimated` fallback. Vacancy rate and average rent use CMHC survey-zone values where the tract-zone crosswalk is available, with a disclosed parent-municipality fallback elsewhere.
+- CMHC construction counts are checked against independently published metro totals. Each tract shows whether the value came from a published count, a split parent tract or a municipal allocation. Rental observations distinguish survey zones, parent municipalities, direct tract counts and missing data.
 
 ## Screenshots
 
@@ -67,7 +72,9 @@ Selected municipality drilldown:
 
 ![Selected Toronto municipality](docs/screenshots/selected-toronto.png)
 
-Population growth metric view:
+![Area report options](docs/screenshots/area-report.png)
+
+### Population growth
 
 ![Population growth metric view](docs/screenshots/population-growth.png)
 
@@ -100,7 +107,7 @@ npm run demo:video
 
 CivicScope answers a practical planning question: where are GTA housing affordability conditions most strained relative to local incomes, and how do those conditions differ between nearby municipalities and census tracts?
 
-The core workflow is built for a policy analyst or planner: scan the regional overview, switch metrics, search or click a geography, inspect local affordability indicators, and compare selected areas. Official Census Profile and real CMHC values are visibly distinguished from estimated fallbacks, so it's always clear which numbers are survey-grade.
+Start with the regional overview and choose a metric. Search for an area or select it on the map, inspect the detail panel, then pin areas for comparison. A source label accompanies estimates, derived indicators and data from a broader area.
 
 See [docs/case-study.md](docs/case-study.md) for the full project narrative.
 
@@ -108,7 +115,7 @@ See [docs/case-study.md](docs/case-study.md) for the full project narrative.
 
 - [docs/architecture.md](docs/architecture.md): system design and component overview.
 - [docs/data-dictionary.md](docs/data-dictionary.md): every column, metric, provenance status, and fallback formula.
-- [docs/cmhc-real-tract-data-plan.md](docs/cmhc-real-tract-data-plan.md): the CMHC census-tract acquisition recipe and validation gate.
+- [CMHC source review](docs/cmhc-source-review-2026-12-18.md) explains geographic matching, coverage and independent checks.
 - [docs/etl.md](docs/etl.md): ETL workflows and data refresh.
 - [docs/tract-metric-upgrade.md](docs/tract-metric-upgrade.md): tract-metric upgrade notes and follow-ups.
 
@@ -144,7 +151,7 @@ civicscope/
     architecture.md
     case-study.md
     data-dictionary.md
-    cmhc-real-tract-data-plan.md
+    cmhc-source-review-2026-12-18.md
     etl.md
     launch-checklist.md
     tract-metric-upgrade.md
@@ -251,12 +258,13 @@ The packaged seed covers GTA lower/single-tier municipalities:
 - Durham municipalities: Pickering, Ajax, Whitby, Oshawa, Clarington, Uxbridge, Scugog, Brock
 - Halton municipalities: Oakville, Burlington, Milton, Halton Hills
 
-It also includes 1,334 packaged census tract features assigned to those municipalities by tract centroid. Tract boundaries are official 2021 Statistics Canada cartographic census tract polygons, and tract Census Profile metrics are official 2021 Statistics Canada values loaded from the normalized DF_CT extract. Some tract values are suppressed or unavailable in the source and are handled as missing data.
+The [1,338 census tracts](docs/tract-metric-upgrade.md) cover 23 municipalities with 6,677,837 residents in 2021. Brock and Scugog add 34,148 residents at the municipality level. Statistics Canada cartographic boundaries and Census Profile values are matched by identifier. Missing observations remain blank in the source tables.
 
-The [CMHC source review](docs/official-data-2026-12-13.md) documents two tract-level refinements to the municipal data.
+The [CMHC source review](docs/cmhc-source-review-2026-12-18.md) documents how coverage varies by field.
 
-- **Housing construction** uses published starts for every one of the 1,334 tracts in 2023–25. Starts and completions in 2018–22 have a direct or parent-tract match for 1,210 tracts per year. An exact match or zero for an entire parent tract is `official`. Allocations from nonzero parents are `estimated_parent`. Unmatched tracts and 2023–25 completions use a labeled municipal allocation where available.
-- **Average rent and vacancy** use official CMHC survey-zone figures for October 2024 and 2025. All 1,334 tracts have assignments to one of 34 zones. Suppression, unavailable years and bedroom rents use the corresponding municipal value where available. A zone figure describes a wider area than the selected tract.
+- **Housing construction** uses published starts and completions for all 1,338 tracts in 2023–25. For 2018–22, each year has 1,213 direct or parent-tract matches. The API labels split-parent and residual municipal allocations separately.
+- **Rent and vacancy** come from municipal survey tables for 24 of the 25 municipalities, subject to suppression. For tracts, 34 survey zones supply October 2023–25 observations. Each missing zone value can use a labeled municipal figure where available. Rents by bedroom always refer to the municipality.
+- **Rental units** use CMHC's published tract counts for 716 tracts in 2023, 722 in 2024 and 725 in 2025. Other counts in those years remain missing. Earlier estimates are labeled.
 
 > **Note:** Turnover rate and availability rate are defined in the CMHC schema but CMHC's RMS summary export does not include values for them. These metrics are not exposed in the UI and contain no data. They may be populated in a future release if CMHC makes this data available.
 
@@ -266,7 +274,7 @@ Current and planned sources:
 - Statistics Canada 2021 Cartographic Boundary Files for census subdivisions and census tracts.
 - Ontario GeoHub municipal boundaries for provincial municipal layers.
 - Optional CMHC rental market data for rent context.
-- [Scheduled transit service](docs/transit-review-2026-12-13.md) for December 7–13, 2026, from TTC, GO Transit, MiWay, Brampton Transit and Durham Region Transit. These are the five configured operators. Other GTA providers are outside this snapshot.
+- [Scheduled transit service](docs/transit-review-2026-12-18.md) for December 13–19, 2026, from TTC, GO Transit, MiWay, Brampton Transit, Durham Region Transit, UP Express and Oakville Transit. Only these seven operators contribute. The count includes stops where passengers can board or alight.
 
 ## Metric Definitions
 
@@ -345,25 +353,22 @@ Load a normalized Census Profile CSV extract:
 docker compose exec backend python etl/load_census.py --csv /app/data/statcan_metrics.csv
 ```
 
-Regenerate the real CMHC census-tract Starts & Completions data from the CMHC
-Housing Market Information Portal. Each `(metric, CMA, year)` slice is validated
-against CMHC's published CMA total and the run aborts on any mismatch, so the
-committed `cmhc_ct_metrics.csv` is never unverified:
+Check the CMHC census-tract construction series against the published
+metro totals and recheck the survey zones. The example writes a temporary
+construction CSV and leaves packaged data unchanged.
 
 ```bash
-# Offline parser self-test (no network):
 docker compose exec backend python etl/load_cmhc_tracts.py --self-test
-
-# Live pull + validation (writes app/data/cmhc_ct_metrics.csv):
-docker compose exec backend python etl/load_cmhc_tracts.py --generate-csv
+docker compose exec backend python etl/load_cmhc_tracts.py --generate-csv --output /tmp/reviewed-scss.csv
+docker compose exec backend python -m etl.verify_cmhc_zones
 ```
 
-More details are in `docs/etl.md`, and the verified acquisition recipe + honesty
-guardrails are documented in `docs/cmhc-real-tract-data-plan.md`.
+The [ETL guide](docs/etl.md#cmhc-tract-verification) covers the complete
+monthly review for 2023–25 completions and how to replay the cached files.
 
 ## Database Migrations
 
-Docker Compose runs `alembic upgrade head` before starting Uvicorn. FastAPI checks the database revision during startup. The migrations create the core tables, PostGIS geometry and spatial indexes, and housing and transit metrics with provenance. Revision `0013` updates the transit service week. Revision `0014` corrects the CMHC geography mapping and adds 2025 tract starts. Existing installations should apply both migrations before starting the updated API. See the [release notes](docs/maintenance-and-performance-2026-12-13.md) for rollback considerations.
+Docker Compose runs `alembic upgrade head` before starting Uvicorn. The API checks the database revision during startup. Revision `0015` corrects municipal CMHC observations, `0016` updates transit, `0017` restores the four shoreline tracts and `0018` applies the audited tract construction data. Keep code, migrations and packaged files together. Back up the database and review the [upgrade and rollback notes](docs/audit-2026-12-18.md) before changing an existing installation.
 
 Run migrations manually:
 
@@ -387,7 +392,9 @@ make lint          # typecheck + eslint
 make frontend-e2e  # Playwright browser tests (needs backend running)
 ```
 
-Or individually:
+The dashboard job also runs `python scripts/verify_local_geographies.py` against a disposable local API on port 8000. It checks the map, summary and comparison results and all 10,904 geographic observations in the eight-year history. Use the [local verification steps](docs/release-verification.md#local-data-check) with a test rate limit.
+
+### Individual checks
 
 ```bash
 cd backend && pytest                   # PostgreSQL checks need POSTGIS_TEST_DATABASE_URL
@@ -437,7 +444,7 @@ SQLite test databases still use SQLAlchemy metadata creation for fast isolated t
 
 - Built CivicScope, a geospatial housing-affordability analytics platform using Next.js, FastAPI, PostgreSQL/PostGIS, and public-data-ready workflows to visualize rent burden and income patterns across Greater Toronto Area municipalities and census tracts.
 - Designed ETL-ready civic data workflows for Statistics Canada municipal and census tract boundary loading, Census Profile metric normalization, PostGIS geometry indexing, and GeoJSON API delivery for interactive map visualizations.
-- Engineered a field-level data-provenance model that ingests real CMHC census-tract data validated against the agency's own published totals, and labels every metric `official` / `estimated` / `unavailable` so the UI never presents an estimate as fact.
+- Tracked each CMHC field's source across the map, comparison and history endpoints, with separate checks for survey zones, municipal fallbacks, estimates and missing data.
 - Implemented production-style API, database, CI (GitHub Actions gating every push), testing, and Docker workflows for a public-sector analytics dashboard used to compare housing affordability across regions.
 
 ## Performance & Security
@@ -458,13 +465,13 @@ SQLite test databases still use SQLAlchemy metadata creation for fast isolated t
 - Packaged seed data remains available for offline demos even though the database can refresh boundaries and metrics from Statistics Canada and CMHC.
 - The native PostGIS `geom` column is currently backfilled from stored GeoJSON; a future migration can make it the canonical geometry store.
 - Census tract boundaries and metrics use official Statistics Canada 2021 Census Profile values (SDMX DF_CT). A small number of tracts have source-suppressed values, surfaced as "Not available".
-- CMHC starts cover all 1,334 tracts directly in 2023–25. Recent completions, rental stock and construction inventory still depend on labeled estimates where available. [Further work](docs/official-data-2026-12-13.md) requires documented rental survey boundaries and comparable completion tables.
+- Earlier tract coverage is incomplete. The [CMHC review](docs/cmhc-source-review-2026-12-18.md) identifies remaining estimates, including construction inventory, and explains why unavailable 2023–25 rental counts stay blank.
 - Dissemination areas and parcel-level workflows remain planned expansion paths.
 - Transit access counts distinct routes scheduled during the selected service week with a stop inside or within 800 m of each tract. Scores include tracts with zero routes. Frequency, walking distance and travel time are outside this measure.
 
 ## How this was built
 
-I designed the architecture, data modeling, and provenance approach, and drove validation across all data layers. That work included the investigation that uncovered a 2016-vs-2021 census-tract boundary mismatch in CMHC's published Starts & Completions data, and the fix that recovered real values for the affected tracts. Every metric value is verified against its official published source.
+I designed the architecture, data model and source tracking and led the investigation of a boundary mismatch between CMHC’s historical tract tables and the 2021 Census. The [audit notes](docs/audit-2026-12-18.md) describe what was reconciled and where published observations are still unavailable.
 
 ## License
 

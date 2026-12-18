@@ -23,6 +23,14 @@ function Skeleton({ className }: { className?: string }) {
 }
 
 export function SummaryCards({ summary, geographyLevel, loading, slowConnection }: Props) {
+  if (!summary && !loading) {
+    return (
+      <section data-testid="summary-panel" className="rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel">
+        <h2 className="text-base font-semibold tracking-tight text-civic-ink">Housing snapshot</h2>
+        <p className="mt-1 text-sm text-civic-muted">GTA data unavailable</p>
+      </section>
+    );
+  }
   const regionCount = new Intl.NumberFormat("en-CA").format(summary?.region_count ?? 0);
   // Only the regional overview requests a summary. Match its final label
   // wrapping, number line heights and methodology row during the request.
@@ -71,17 +79,15 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
   return (
     <section
       data-testid="summary-panel"
-      className="animate-fade-in rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel"
+      className="animate-fade-in rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel xl:max-h-[calc(var(--workspace-panel-height)-128px)] xl:overflow-y-auto"
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold tracking-tight text-civic-ink">Housing snapshot</h2>
           <p className="mt-0.5 text-sm text-civic-muted">
-            {loading && !summary
+            {!summary
               ? "Loading GTA data…"
-              : !summary
-              ? "GTA data unavailable"
-              : summary?.region_count === 1
+              : summary.region_count === 1
               ? summary.selected_geographies[0]?.name
               : `${regionCount} ${summaryNouns[geographyLevel]}`}
           </p>
@@ -99,10 +105,10 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
           return (
             <div
               key={card.label}
-              className="rounded-lg border border-civic-line border-t-[3px] border-t-civic-teal bg-[var(--civic-accent-subtle)] p-3"
+              className="flex min-w-0 flex-col justify-between rounded-lg border border-civic-line border-t-[3px] border-t-civic-teal bg-[var(--civic-accent-subtle)] p-3"
             >
               <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-civic-ink">
-                <Icon className="h-4 w-4 shrink-0 text-civic-teal" aria-hidden="true" />
+                <Icon className="hidden h-4 w-4 shrink-0 text-civic-teal min-[410px]:block" aria-hidden="true" />
                 {card.label}
                 <MetricTooltip metricKey={card.metricKey} />
               </div>
@@ -117,9 +123,9 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
         {supportingCards.map((card) => {
           const Icon = card.icon;
           return (
-            <div key={card.label} className="rounded-md border border-civic-line bg-civic-panel p-3">
+            <div key={card.label} className="flex min-w-0 flex-col justify-between rounded-md border border-civic-line bg-civic-panel p-3">
               <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-civic-muted">
-                <Icon className="h-3.5 w-3.5 shrink-0 text-civic-teal" aria-hidden="true" />
+                <Icon className="hidden h-3.5 w-3.5 shrink-0 text-civic-teal min-[410px]:block" aria-hidden="true" />
                 {card.label}
                 <MetricTooltip metricKey={card.metricKey} />
               </div>
@@ -134,6 +140,7 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
         <div data-testid="summary-methodology" className="mt-3 border-t border-civic-line pt-3 text-xs leading-5 text-civic-muted">
           <div className="grid">
             <p className={loading && slowConnection ? "invisible col-start-1 row-start-1" : ""}>
+              {geographyLevel === "census_tract" && "These tracts cover 23 municipalities. Switch to Municipalities for Brock and Scugog. "}
               Income and rent are weighted averages of local medians, not official regional medians.
             </p>
             {loading && slowConnection && (

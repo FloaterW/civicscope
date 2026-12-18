@@ -1,4 +1,4 @@
-import { fetchJson } from "@/lib/api";
+import { CORE_DATA_REVISION, fetchJson } from "@/lib/api";
 import { rowsToCsv } from "@/lib/csv-export";
 import {
   TREND_METRICS, TREND_SOURCES, trendPeriods,
@@ -15,6 +15,7 @@ type HistoryRow = Partial<Record<TrendMetric, number | null>> & {
   vacancy_rate_source?: string | null;
   average_rent_total_source?: string | null;
   survey_zone?: string | null;
+  rms_cautions?: string[];
   source_area?: string;
   source_url?: string;
   source_page?: number;
@@ -24,16 +25,38 @@ export type HistoryResponse = {
   items: { geoid: string; observations: HistoryRow[] }[];
 };
 
-export function fetchHistory(
+export async function fetchHistory(
   ids: string, level: GeographyLevel, source: TrendSource, frequency: TrendFrequency, signal: AbortSignal
 ) {
   const params = new URLSearchParams({ ids });
+  let history: HistoryResponse;
   if (source === "cmhc") {
     params.set("type", level);
-    return fetchJson<HistoryResponse>(`/api/history?${params}`, signal);
+    params.set("data_revision", CORE_DATA_REVISION);
+    history = await fetchJson<HistoryResponse>(`/api/history?${params}`, signal);
+  } else {
+    params.set("frequency", frequency);
+    history = await fetchJson<HistoryResponse>(`/api/trreb-archive/history?${params}`, signal, 15000, "same-origin");
   }
-  params.set("frequency", frequency);
-  return fetchJson<HistoryResponse>(`/api/trreb-archive/history?${params}`, signal, 15000, "same-origin");
+  const expected = ids.split(",");
+  const periods = new Set(trendPeriods(source, frequency));
+  if (!Array.isArray(history?.items) || history.items.length !== expected.length ||
+      new Set(expected).size !== expected.length ||
+      history.items.some((item, index) => item?.geoid !== expected[index] || !Array.isArray(item.observations))) {
+    throw new Error("Unexpected historical coverage");
+  }
+  for (const { observations } of history.items) {
+    const seen = new Set<string>();
+    for (const row of observations) {
+      const period = source === "cmhc" ? String(row?.year) : row?.period;
+      if (!period || !periods.has(period) || seen.has(period) ||
+          (row.period !== undefined && row.period !== period)) {
+        throw new Error("Unexpected historical period");
+      }
+      seen.add(period);
+    }
+  }
+  return history;
 }
 
 function cmhcSource(row: HistoryRow, metric: TrendMetric, level: GeographyLevel) {
@@ -80,8 +103,15 @@ export function buildTrendSeries(
       if (source === "cmhc") {
         const method = cmhcSource(row, metric, level);
         const changed = yoy !== null && priorRow && cmhcSource(priorRow, metric, level) !== method;
-        return { period, value, yoy, source: method,
-          warning: changed ? "Some year-over-year comparisons span a change in geographic coverage or estimation method. Check each year’s source before interpreting the change." : undefined };
+        const caution = row.rms_cautions?.includes(metric);
+        const notes = [];
+        if (caution) notes.push("CMHC grades the flagged survey estimates D. Use them with caution.");
+        if (yoy !== null && priorRow?.rms_cautions?.includes(metric)) {
+          notes.push("The prior year includes a grade D estimate. Interpret the change with caution.");
+        }
+        if (changed) notes.push("Some year-over-year comparisons span a change in geographic coverage or estimation method. Check each year’s source before interpreting the change.");
+        return { period, value, yoy, caution, source: method + (caution ? " (grade D)" : ""),
+          warning: notes.join(" ") || undefined };
       }
       const report = source === "lease" ? "TRREB Rental Market · apartments" : "TRREB Market Watch · all home types";
       return { period, value, yoy, source: `${report} · ${row.source_area}`, sourceUrl: row.source_url,

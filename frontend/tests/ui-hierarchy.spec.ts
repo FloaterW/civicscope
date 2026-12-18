@@ -16,6 +16,54 @@ const topics = {
   transit_route_count: "transit",
 };
 
+test("regional figures stay aligned when paired labels wrap on smaller screens", async ({ page }) => {
+  await page.goto("/");
+  const summary = page.getByTestId("summary-panel");
+  await expect(summary).toContainText("6,711,985");
+  for (const width of [360, 390, 430, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await summary.evaluate(el => {
+      const numbers = [...el.querySelectorAll(".tabular-nums")];
+      return numbers.map(node => {
+        const { top, bottom } = node.getBoundingClientRect();
+        const card = node.parentElement!;
+        return { top, bottom, overflow: card.scrollWidth - card.clientWidth };
+      });
+    });
+    expect(layout).toHaveLength(6);
+    for (const index of [0, 2, 4]) {
+      expect(Math.abs(layout[index].bottom - layout[index + 1].bottom), `row ${index / 2} at ${width}px`).toBeLessThan(1);
+    }
+    expect(Math.max(...layout.map(item => item.overflow)), `clipping at ${width}px`).toBeLessThanOrEqual(1);
+  }
+});
+
+test("overview guidance aligns with the desktop map and leads to search", async ({ page }) => {
+  await page.goto("/");
+  const summary = page.getByTestId("summary-panel");
+  const guidance = page.getByTestId("detail-panel");
+  const map = page.getByTestId("map-panel");
+  await expect(summary).toContainText("25 GTA municipalities");
+  for (const height of [720, 900, 1142]) {
+    await page.setViewportSize({ width: 1320, height });
+    const base = await map.boundingBox();
+    for (const open of [false, true, false]) {
+      if ((await summary.locator("details").getAttribute("open") !== null) !== open) {
+        await summary.locator("summary").click();
+      }
+      const panel = await map.boundingBox();
+      const stats = await summary.boundingBox();
+      const guide = await guidance.boundingBox();
+      expect(panel!.height).toEqual(base!.height);
+      expect(Math.abs(panel!.y - stats!.y)).toBeLessThan(1);
+      expect(Math.abs(guide!.y - stats!.y - stats!.height - 16)).toBeLessThan(1);
+      expect(Math.abs(guide!.y + guide!.height - panel!.y - panel!.height)).toBeLessThan(1);
+    }
+  }
+  await guidance.getByRole("button", { name: "Find a municipality" }).click();
+  await expect(page.getByTestId("geography-search")).toBeFocused();
+});
+
 test("metric help stays visible after hover, focus and click activation", async ({ page }) => {
   await page.goto("/?geoid=3520005");
   const panel = page.getByTestId("detail-panel");
@@ -115,7 +163,7 @@ for (const level of ["municipality", "census_tract"]) {
     const accessibility = await new AxeBuilder({ page }).include('[data-testid="detail-panel"]').analyze();
     expect(accessibility.violations).toEqual([]);
     await panel.getByRole("button", { name: "Clear selected geography" }).click();
-    await expect(page.getByTestId("summary-panel")).toContainText(level === "municipality" ? "25 GTA municipalities" : "1,334 GTA census tracts");
+    await expect(page.getByTestId("summary-panel")).toContainText(level === "municipality" ? "25 GTA municipalities" : "1,338 GTA census tracts");
   });
 }
 

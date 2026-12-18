@@ -9,11 +9,25 @@ export function fallbackBasemapStyle(dark: boolean): StyleSpecification {
   };
 }
 
-/** Guard the observed OpenFreeMap range filter without altering other layers. */
-export function normalizeBasemapStyle(style: StyleSpecification): StyleSpecification {
+/** Adapt the provider's place labels and guard its administrative boundary filter. */
+export function normalizeBasemapStyle(style: StyleSpecification, dark = false): StyleSpecification {
   return {
     ...style,
     layers: style.layers.map(layer => {
+      // The provider's charcoal labels disappear over the dark basemap
+      // and blue data fills. An opaque outline also works over pale areas.
+      if (dark && layer.type === "symbol" && layer.source === "openmaptiles" &&
+          layer["source-layer"] === "place" && layer.layout?.["text-field"]) {
+        return {
+          ...layer,
+          paint: {
+            ...layer.paint,
+            "text-color": "#f1f5f9",
+            "text-halo-color": "#0f172a",
+            "text-halo-width": 1.5
+          }
+        };
+      }
       if (layer.id !== "boundary_3" || layer.type !== "line" || layer.source !== "openmaptiles" || layer["source-layer"] !== "boundary") return layer;
       const filter = layer.filter;
       if (!Array.isArray(filter) || filter[0] !== "all" ||

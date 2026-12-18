@@ -1,6 +1,7 @@
 """Select trips by GTFS service dates and guard against schedule-version route IDs."""
 from collections import defaultdict
 import csv
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import io
 from itertools import combinations
@@ -30,23 +31,63 @@ def _date(value: str) -> date:
     return date(int(value[:4]), int(value[4:6]), int(value[6:]))
 
 
-def validate_route_identity_periods(path: Path, start: date | None = None) -> set[str] | None:
-    """Check ambiguous identities and, when dated, return active service IDs.
+@dataclass
+class _Schedule:
+    agency: str
+    service_dates: dict[str, set[date]]
+    route_dates: dict[str, set[date]]
+    duplicate_names: list[set[str]]
+    timezones: list[str]
 
-    Some feeds retain old and new schedule versions as separate route IDs. Counting
-    both as distinct nearby routes inflates an all-feed route inventory. Identical
-    names alone do not establish equivalence: overlapping date ranges may represent
-    legitimate branches, and operator/mode/name differences are retained. With
-    no reference date this performs the original whole-feed diagnostic only.
-    """
+    def services(self, start: date | None) -> set[str] | None:
+        """Validate the selected week, or diagnose the whole feed without filtering."""
+        dates, groups = self.route_dates, self.duplicate_names
+        if start is None and any(not days for days in dates.values()):
+            raise ValueError("Ambiguous GTFS route identities have no operating dates")
+        selected = None
+        if start is not None:
+            week = _week(start)
+            # Brampton declares America/New_York. Check the local offsets for each day.
+            local = ZoneInfo(SERVICE_TIMEZONE)
+            if not self.timezones or not all(self.timezones):
+                raise ValueError("Missing GTFS agency timezone")
+            for name in self.timezones:
+                zone = ZoneInfo(name)
+                noons = (datetime.combine(day, time(12)) for day in week)
+                if any(zone.utcoffset(noon) != local.utcoffset(noon) for noon in noons):
+                    raise ValueError("GTFS service timezone differs from Toronto in the selected week")
+            if week - self.coverage():
+                raise ValueError(f"{self.agency} does not cover every service date in the selected week")
+            selected = {s for s, days in self.service_dates.items() if week & days}
+            groups = [{rid for rid in ids if dates[rid] & week} for ids in groups]
+        for ids in groups:
+            for left, right in combinations(sorted(ids), 2):
+                # Disjoint weekday/weekend variants can share a schedule window.
+                if max(dates[left]) < min(dates[right]) or max(dates[right]) < min(dates[left]):
+                    raise ValueError(
+                        f"Ambiguous GTFS schedule-version routes in {self.agency}: {left}, {right}; "
+                        "the same operator/name/mode has disjoint service windows. "
+                        "Review the service-window policy before generating scores; no IDs were merged."
+                    )
+        return selected
+
+    def coverage(self) -> set[date]:
+        return set().union(*self.service_dates.values())
+
+
+def _week(start: date) -> set[date]:
+    return {start + timedelta(days=i) for i in range(SERVICE_DAYS)}
+
+
+def _load_schedule(path: Path, *, identities_only: bool = False) -> _Schedule:
     with zipfile.ZipFile(path) as archive:
         names = {name.split("/")[-1]: name for name in archive.namelist()}
 
         def rows(name):
             if name not in names:
-                return []
+                return
             with archive.open(names[name]) as raw:
-                return list(csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig")))
+                yield from csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig"))
 
         identities = defaultdict(set)
         for route in rows("routes.txt"):
@@ -55,13 +96,13 @@ def validate_route_identity_periods(path: Path, start: date | None = None) -> se
             if identity[1] or identity[2]:
                 identities[identity].add(route["route_id"])
         groups = [ids for ids in identities.values() if len(ids) > 1]
-        if not groups and start is None:
-            return
+        if not groups and identities_only:
+            return _Schedule(path.stem, {}, {}, [], [])
 
         route_ids = set().union(*groups)
         route_services = defaultdict(set)
         for trip in rows("trips.txt"):
-            if start is not None or trip["route_id"] in route_ids:
+            if not identities_only or trip["route_id"] in route_ids:
                 service = trip.get("service_id", "")
                 if not service:
                     raise ValueError("GTFS trips need service-calendar evidence")
@@ -106,37 +147,43 @@ def validate_route_identity_periods(path: Path, start: date | None = None) -> se
             raise ValueError("GTFS trips need service-calendar evidence")
         dates = {rid: set().union(*(service_dates[service] for service in route_services[rid]))
                  for rid in route_ids}
-        if start is None and any(not dates[rid] for rid in route_ids):
-            raise ValueError("Ambiguous GTFS route identities have no operating dates")
-        selected = None
-        if start is not None:
-            week = {start + timedelta(days=i) for i in range(SERVICE_DAYS)}
-            # Brampton declares America/New_York. Accept equivalent local service
-            # dates only when the UTC offsets match throughout the selected week.
-            local = ZoneInfo(SERVICE_TIMEZONE)
-            agencies = rows("agency.txt")
-            if not agencies or any(not agency.get("agency_timezone") for agency in agencies):
-                raise ValueError("Missing GTFS agency timezone")
-            for agency in agencies:
-                zone = ZoneInfo(agency["agency_timezone"])
-                noons = (datetime.combine(day, time(12)) for day in week)
-                if any(zone.utcoffset(noon) != local.utcoffset(noon) for noon in noons):
-                    raise ValueError("GTFS service timezone differs from Toronto in the selected week")
-            # Each configured agency operates daily. Reject truncated schedules
-            # before a missing service day could quietly lower tract scores.
-            covered = set().union(*(service_dates[s] for s in required_services))
-            if week - covered:
-                raise ValueError(f"{path.stem} does not cover every service date in the selected week")
-            selected = {s for s in required_services if week & service_dates[s]}
-            groups = [{rid for rid in ids if dates[rid] & week} for ids in groups]
-        for ids in groups:
-            for left, right in combinations(sorted(ids), 2):
-                # Weekday/weekend variants can have disjoint date sets while
-                # legitimately operating across the same schedule window.
-                if max(dates[left]) < min(dates[right]) or max(dates[right]) < min(dates[left]):
-                    raise ValueError(
-                        f"Ambiguous GTFS schedule-version routes in {path.stem}: {left}, {right}; "
-                        "the same operator/name/mode has disjoint service windows. "
-                        "Review the service-window policy before generating scores; no IDs were merged."
-                    )
-        return selected
+        zones = [agency.get("agency_timezone", "") for agency in rows("agency.txt")]
+        return _Schedule(path.stem, service_dates, dates, groups, zones)
+
+
+def validate_route_identity_periods(path: Path, start: date | None = None) -> set[str] | None:
+    """Reject disjoint schedule versions, checking only active routes when dated."""
+    return _load_schedule(path, identities_only=start is None).services(start)
+
+
+def select_service_week(
+    feeds: dict[str, Path], reference: date, *, exact: bool = False,
+) -> tuple[date, dict[str, set[str]]]:
+    """Find one common week without combining feeds from different dates.
+
+    Prefer today, then the most recent full week that still contains today if
+    an operator's schedule is ending. A replacement schedule may start up to
+    six days ahead. Never choose a wholly past week or shift an explicit date.
+    Calendar errors and ambiguous routes block the run rather than triggering
+    a search for another week.
+    """
+    if not feeds:
+        raise ValueError("No GTFS feeds available for the service week")
+    schedules = {agency: _load_schedule(path) for agency, path in feeds.items()}
+    start = reference
+    if not exact:
+        coverage = {agency: schedule.coverage() for agency, schedule in schedules.items()}
+        # Shift only at the outer boundaries of the schedules. A hole inside
+        # the selected week must not be silently skipped as a timetable change.
+        if all(coverage.values()):
+            first = max(min(days) for days in coverage.values())
+            last = min(max(days) for days in coverage.values())
+            start = min(max(reference, first), last - timedelta(days=SERVICE_DAYS - 1))
+        if (abs((start - reference).days) >= SERVICE_DAYS
+                or not _week(start) <= set.intersection(*coverage.values())):
+            spans = ", ".join(
+                f"{agency}: {min(days)} to {max(days)}" if days else f"{agency}: no dates"
+                for agency, days in coverage.items()
+            )
+            raise ValueError(f"No complete shared GTFS service week near {reference} ({spans})")
+    return start, {agency: schedule.services(start) or set() for agency, schedule in schedules.items()}

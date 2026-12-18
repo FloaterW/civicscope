@@ -1,0 +1,37 @@
+{
+  "published": "2026-12-18",
+  "sources": [
+    {
+      "source": "census",
+      "observation_year": 2021,
+      "packaged_at": null,
+      "coverage": null
+    },
+    {
+      "source": "cmhc",
+      "observation_year": 2025,
+      "packaged_at": null,
+      "coverage": null
+    },
+    {
+      "source": "transit",
+      "observation_year": null,
+      "packaged_at": "2026-12-18T16:03:32.785631+00:00",
+      "coverage": "complete"
+    }
+  ],
+  "files": {
+    "municipality": {
+      "sha256": "231c7e1fdaa19a4bda1c9117a1e097434b92a66942da6d333ebfbc377a631f59",
+      "bytes": 451131
+    },
+    "census_tract": {
+      "sha256": "7918589eae0018ebe7acfe902492bb4272615d9583879fb93ad37a07bac7a168",
+      "bytes": 11786320
+    },
+    "transit": {
+      "sha256": "5bb849bf491b5d91e561c32bf17f9ca8bf670ce084cd48fc50224c19a19e5869",
+      "bytes": 732580
+    }
+  }
+}

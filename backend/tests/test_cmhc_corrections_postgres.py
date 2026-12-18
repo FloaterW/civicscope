@@ -11,6 +11,7 @@ from test_cmhc_tract_migration import check_tract_migration
 from test_cmhc_corrections import (
     assert_custom_values_preserved,
     assert_scoped_correction_round_trip,
+    check_municipal_roundtrip,
     migration,
     populate_cmhc,
 )
@@ -30,6 +31,7 @@ def test_postgres_cmhc_correction_is_scoped_idempotent_and_preserves_custom_valu
         with engine.begin() as connection:
             assert migration.apply_cmhc_corrections(connection, migration.load_corrections())["missing"] == 90
             populate_cmhc(connection)
+            check_municipal_roundtrip(connection)
             assert_scoped_correction_round_trip(connection)
             assert_custom_values_preserved(connection)
     finally:
@@ -48,5 +50,21 @@ def test_postgres_tract_migration():
         with engine.connect() as connection:
             # The temporary tables and every update are rolled back on exit.
             check_tract_migration(connection)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.skipif(not os.getenv("POSTGIS_TEST_DATABASE_URL"), reason="Dedicated PostGIS test database required")
+def test_postgres_mixed_upgrade_and_rollback(monkeypatch):
+    from test_revision_rows import check_mixed_upgrade
+
+    engine = create_engine(os.environ["POSTGIS_TEST_DATABASE_URL"])
+    try:
+        # The schema creation and all test rows roll back on connection close.
+        with engine.connect() as connection:
+            schema = "revision_check_" + uuid.uuid4().hex
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+            connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+            check_mixed_upgrade(connection, monkeypatch)
     finally:
         engine.dispose()

@@ -7,12 +7,19 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-spec = importlib.util.spec_from_file_location(
-    "transit_migration",
-    Path(__file__).resolve().parents[1] / "alembic/versions/0013_transit_service_week.py",
-)
-migration = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(migration)
+
+def load_migration(name):
+    path = Path(__file__).resolve().parents[1] / "alembic/versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    return migration
+
+
+MIGRATIONS = [
+    ("0013_transit_service_week", 1140),
+    ("0016_transit_up_express", 1090),
+]
 
 
 def check_transit_roundtrip(db):
@@ -20,10 +27,17 @@ def check_transit_roundtrip(db):
     db.execute(text("""CREATE TEMP TABLE metrics (
         geoid TEXT, year INTEGER, transit_route_count INTEGER, transit_score DOUBLE PRECISION,
         PRIMARY KEY(geoid, year))"""))
+    for name, size in MIGRATIONS:
+        with db.begin_nested() as scenario:
+            check_snapshot(db, load_migration(name), size)
+            scenario.rollback()
+
+
+def check_snapshot(db, migration, size):
     migration.apply_snapshot(db)
     with migration.SNAPSHOT.open() as fh:
         rows = list(csv.DictReader(fh))
-    assert len(rows) == 1140
+    assert len(rows) == size
     data = [dict(geoid=r["geoid"], count=int(r["old_count"]), score=float(r["old_score"]),
                  boundary=migration.BOUNDARY) for r in rows]
     db.execute(text("INSERT INTO geographies VALUES (:geoid, 'census_tract', :boundary)"), data)
@@ -52,7 +66,9 @@ def test_transit_migration():
         check_transit_roundtrip(db)
 
 
-def test_rejects_changed_transit_snapshot(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", [name for name, _ in MIGRATIONS])
+def test_rejects_changed_transit_snapshot(tmp_path, monkeypatch, name):
+    migration = load_migration(name)
     corrupt = tmp_path / "copy.csv"
     corrupt.write_bytes(migration.SNAPSHOT.read_bytes() + b"\n")
     monkeypatch.setattr(migration, "SNAPSHOT", corrupt)

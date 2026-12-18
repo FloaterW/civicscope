@@ -5,14 +5,12 @@ from app.db.base import Base
 
 
 class CmhcTractMetric(Base):
-    """Real CMHC Starts & Completions Survey values published at the census-tract
-    level (table codes 1.1.1.11 / 1.1.2.11), validated against CMHC's own
-    published CMA totals during ETL.
+    """CMHC tract construction counts and their field-level provenance.
 
-    This is kept separate from ``cmhc_metrics`` (which is municipality-level and
-    drives the inheritance/allocation fallback) so the two never mix: a tract is
-    served its REAL value where one exists here, and the labeled allocation
-    estimate everywhere else.
+    Annual tables 1.1.1.11 and 1.1.2.11 supply the historical counts. Monthly
+    table 1.2.2 supplies recent completions. The ETL reconciles the full metro
+    totals before deriving any split-parent estimates. The API calculates
+    residual municipal allocations only for unmatched values.
     """
 
     __tablename__ = "cmhc_tract_metrics"

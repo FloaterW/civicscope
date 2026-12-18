@@ -1,7 +1,7 @@
 """Compute transit accessibility scores from GTFS feeds for GTA census tracts.
 
 Downloads GTFS static feeds from GTA transit agencies (TTC, MiWay, GO Transit,
-Brampton Transit, Durham Region Transit), parses stop-route relationships, loads
+Brampton Transit, Durham Region Transit, UP Express and Oakville Transit), parses stop-route relationships, loads
 stops into a temporary PostGIS table, and performs a spatial join to count unique
 active routes with stops inside or within 800m of each tract. Results are normalized
 to a 0-100 score using decile clamping and written to the metrics table.
@@ -14,6 +14,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import csv
 import hashlib
 import io
@@ -25,6 +26,8 @@ import time
 import zipfile
 from datetime import UTC, date, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
@@ -34,7 +37,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from etl.transit_calendar import SERVICE_TIMEZONE, service_calendar_policy, validate_route_identity_periods
+from etl.transit_calendar import SERVICE_TIMEZONE, select_service_week, service_calendar_policy
 
 GTFS_CACHE_DIR = PROJECT_ROOT / "app" / "data" / "gtfs_cache"
 
@@ -45,6 +48,8 @@ GTFS_FEEDS: dict[str, str] = {
     # City of Brampton Open Data item; the former brampton.ca ZIP URL is retired.
     "brampton": "https://www.arcgis.com/sharing/rest/content/items/a355aabd5a8c490186bdce559c9c75fb/data",
     "durham": "https://maps.durham.ca/OpenDataGTFS/GTFS_Durham_TXT.zip",
+    "up_express": "https://assets.metrolinx.com/raw/upload/Documents/Metrolinx/Open%20Data/UP-GTFS.zip",
+    "oakville": "https://www.arcgis.com/sharing/rest/content/items/d78a1c1ad6a940009de8b68839a8f606/data",
 }
 
 AGENCY_NAMES = {
@@ -53,12 +58,16 @@ AGENCY_NAMES = {
     "go_transit": "GO Transit",
     "brampton": "Brampton Transit",
     "durham": "Durham Region Transit",
+    "up_express": "UP Express",
+    "oakville": "Oakville Transit",
 }
 
 BUFFER_METERS = 800
 MIN_AGENCIES = len(GTFS_FEEDS)
 DEFAULT_CACHE_MAX_AGE_HOURS = 24.0
-METHOD_VERSION = "routes-within-800m-service-week-v3"
+MAX_FEED_BYTES = 128 * 1024 * 1024
+MAX_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024
+METHOD_VERSION = "routes-within-800m-service-week-v4"
 CANONICAL_SCORES_PATH = PROJECT_ROOT / "app" / "data" / "transit_scores.csv"
 CANONICAL_MANIFEST_PATH = PROJECT_ROOT / "app" / "data" / "transit_manifest.json"
 CANONICAL_ROUTES_PATH = PROJECT_ROOT / "app" / "data" / "transit_routes.geojson"
@@ -76,22 +85,42 @@ def download_feed(
     dest = GTFS_CACHE_DIR / f"{agency}.zip"
     if dest.exists() and not force:
         age_hours = (time.time() - dest.stat().st_mtime) / 3600
-        if age_hours <= max_age_hours:
+        if 0 <= age_hours <= max_age_hours and zipfile.is_zipfile(dest):
             print(f"  [cache hit] {agency} ({age_hours:.1f}h old)")
             return dest, True
         print(f"  [cache stale] {agency} ({age_hours:.1f}h old); refreshing")
     print(f"  Downloading {agency} GTFS feed...")
-    temporary = dest.with_suffix(".zip.download")
-    try:
-        with urlopen(url, timeout=60) as resp:
-            temporary.write_bytes(resp.read())
-        temporary.replace(dest)
-        print(f"  [ok] {agency} ({dest.stat().st_size / 1024:.0f} KB)")
-        return dest, True
-    except Exception as e:
-        temporary.unlink(missing_ok=True)
-        print(f"  [FAIL] {agency}: {e}", file=sys.stderr)
-        return dest, False
+    # Validate network responses before replacing a previously usable ZIP.
+    # Never offer the old file for scoring when a required fresh download failed.
+    for attempt in range(3):
+        try:
+            with TemporaryDirectory(dir=GTFS_CACHE_DIR) as stage:
+                temporary = Path(stage) / dest.name
+                with urlopen(url, timeout=60) as resp, temporary.open("wb") as out:
+                    while chunk := resp.read(1024 * 1024):
+                        if out.tell() + len(chunk) > MAX_FEED_BYTES:
+                            raise ValueError("GTFS download exceeds review limit")
+                        out.write(chunk)
+                with zipfile.ZipFile(temporary) as archive:
+                    names = {n.split("/")[-1] for n in archive.namelist()}
+                    required = {"agency.txt", "routes.txt", "stops.txt", "trips.txt", "stop_times.txt", "shapes.txt"}
+                    if required - names or not {"calendar.txt", "calendar_dates.txt"} & names:
+                        raise ValueError("Incomplete GTFS archive")
+                    if sum(member.file_size for member in archive.infolist()) > MAX_EXPANDED_BYTES:
+                        raise ValueError("Expanded GTFS archive exceeds review limit")
+                    if archive.testzip() is not None:
+                        raise ValueError("Corrupt GTFS archive")
+                temporary.replace(dest)
+            print(f"  [ok] {agency} ({dest.stat().st_size / 1024:.0f} KB)")
+            return dest, True
+        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as error:
+            transient = (error.code in {408, 429, 500, 502, 503, 504} if isinstance(error, HTTPError)
+                         else isinstance(error, (URLError, TimeoutError, ConnectionError)))
+            if not transient or attempt == 2:
+                print(f"  [FAIL] {agency}: {error}", file=sys.stderr)
+                return dest, False
+            time.sleep(2 ** attempt)
+    return dest, False
 
 
 def parse_gtfs_stop_routes(
@@ -107,44 +136,44 @@ def parse_gtfs_stop_routes(
         print(f"  [skip] Bad zip: {zip_path.name}")
         return {}
 
-    names = {n.split("/")[-1]: n for n in zf.namelist()}
+    agency_tag = zip_path.stem
+    with zf:
+        names = {n.split("/")[-1]: n for n in zf.namelist()}
+        if not {"stops.txt", "trips.txt", "stop_times.txt"} <= names.keys():
+            return {}
 
-    def read_csv(filename: str) -> list[dict[str, str]]:
-        full = names.get(filename)
-        if full is None:
-            for n in names:
-                if n.endswith(filename):
-                    full = n
-                    break
-        if full is None:
-            return []
-        raw = zf.read(full)
-        text_data = raw.decode("utf-8-sig")
-        return list(csv.DictReader(io.StringIO(text_data)))
+        def rows(name):
+            with zf.open(names[name]) as raw:
+                yield from csv.DictReader(io.TextIOWrapper(raw, encoding="utf-8-sig"))
 
-    stops_raw = read_csv("stops.txt")
-    stop_times_raw = read_csv("stop_times.txt")
-    trips_raw = read_csv("trips.txt")
-    zf.close()
+        trip_to_route: dict[str, str] = {}
+        for trip in rows("trips.txt"):
+            if active_services is None or trip["service_id"] in active_services:
+                if trip["trip_id"] in trip_to_route:
+                    raise ValueError(f"{agency_tag}: duplicate active trip ID")
+                trip_to_route[trip["trip_id"]] = trip["route_id"]
 
-    if not stops_raw or not stop_times_raw or not trips_raw:
-        return {}
-
-    trip_to_route: dict[str, str] = {}
-    for t in trips_raw:
-        if active_services is None or t["service_id"] in active_services:
-            trip_to_route[t["trip_id"]] = t["route_id"]
-
-    stop_to_routes: dict[str, set[str]] = {}
-    for st in stop_times_raw:
-        sid = st["stop_id"]
-        tid = st["trip_id"]
-        rid = trip_to_route.get(tid)
-        if rid:
-            stop_to_routes.setdefault(sid, set()).add(rid)
+        # A TTC feed can contain millions of stop times. Stream them, retaining
+        # only eligible, deduplicated stop-route pairs and active trip IDs.
+        stop_to_routes: dict[str, set[str]] = {}
+        unserved = set(trip_to_route)
+        for stop in rows("stop_times.txt"):
+            tid = stop["trip_id"]
+            rid = trip_to_route.get(tid)
+            if not rid:
+                continue
+            pickup, drop_off = stop.get("pickup_type", ""), stop.get("drop_off_type", "")
+            if pickup == drop_off == "1":
+                continue  # Timing point. No passenger can board or alight here.
+            if pickup not in {"", "0", "1", "2", "3"} or drop_off not in {"", "0", "1", "2", "3"}:
+                raise ValueError(f"{agency_tag}: invalid pickup or drop-off restriction")
+            unserved.discard(tid)
+            stop_to_routes.setdefault(stop["stop_id"], set()).add(rid)
+        if active_services is not None and unserved:
+            raise ValueError(f"{agency_tag}: active trip missing passenger stops")
+        stops_raw = list(rows("stops.txt"))
 
     result: dict[tuple[float, float], set[str]] = {}
-    agency_tag = zip_path.stem
     for s in stops_raw:
         sid = s.get("stop_id", "")
         lat_s = s.get("stop_lat", "")
@@ -157,7 +186,7 @@ def parse_gtfs_stop_routes(
             continue
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             continue
-        routes = stop_to_routes.get(sid, set())
+        routes = stop_to_routes.pop(sid, None)
         if not routes:
             continue
         tagged = {f"{agency_tag}:{r}" for r in routes}
@@ -166,7 +195,7 @@ def parse_gtfs_stop_routes(
 
     if active_services is not None:
         active_routes = {f"{agency_tag}:{rid}" for rid in trip_to_route.values()}
-        if active_routes != set().union(*result.values()):
+        if stop_to_routes or active_routes != set().union(*result.values()):
             raise ValueError(f"{agency_tag}: active route missing valid stop coordinates")
     return result
 
@@ -195,7 +224,6 @@ def compute_scores_postgis(
     engine = create_engine(db_url)
 
     with Session(engine) as db:
-        db.execute(text("DROP TABLE IF EXISTS _gtfs_stops"))
         db.execute(text("""
             CREATE TEMP TABLE _gtfs_stops (
                 id SERIAL PRIMARY KEY,
@@ -203,7 +231,7 @@ def compute_scores_postgis(
                 lon DOUBLE PRECISION NOT NULL,
                 route_id TEXT NOT NULL,
                 geom GEOMETRY(Point, 4326)
-            )
+            ) ON COMMIT DROP
         """))
 
         rows = []
@@ -241,7 +269,6 @@ def compute_scores_postgis(
 
         counts = {r["geoid"]: int(r["route_count"]) for r in result}
 
-        db.execute(text("DROP TABLE IF EXISTS _gtfs_stops"))
         db.commit()
 
     return normalize_route_counts(counts)
@@ -305,6 +332,8 @@ def write_manifest(
     scores_path: Path,
     score_count: int,
     service_start: date,
+    requested_start: date | None = None,
+    routes: tuple[Path, int] | None = None,
 ) -> None:
     included = []
     for agency in agencies_with_data:
@@ -348,10 +377,23 @@ def write_manifest(
         "notes": [
             "Scores count unique agency routes with a stop inside or within 800 metres of a census tract.",
             "The score does not measure service frequency or travel time.",
-            "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. All five configured agencies serve every date in a complete snapshot.",
+            "Only stops permitting pickup or drop-off count, including those requiring advance arrangements.",
+            "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. All configured agencies serve every date in a complete snapshot.",
             "Coverage is relative to the configured agency list, not all transit operators in the GTA.",
         ],
     }
+    if requested_start and requested_start != service_start:
+        payload["notes"].append(
+            f"Schedules did not share a full week starting {requested_start}. "
+            f"The first service date moved to {service_start} to fit all schedule boundaries."
+        )
+    if routes is not None:
+        routes_path, count = routes
+        payload["artifacts"][routes_path.name] = {"sha256": _sha256(routes_path), "feature_count": count}
+        payload["notes"].append(
+            "The overlay shows the most common shape among active trip records per route. "
+            "Scores use all active passenger stop-route relationships."
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f"{path.suffix}.tmp")
     temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -370,7 +412,9 @@ def update_db(scores: dict[str, tuple[int, float]], db_url: str) -> int:
                 text("""
                     UPDATE metrics
                     SET transit_route_count = :count, transit_score = :score
-                    WHERE geoid = :geoid
+                    WHERE geoid = :geoid AND year = 2021
+                      AND EXISTS (SELECT 1 FROM geographies g
+                                  WHERE g.geoid = metrics.geoid AND g.type = 'census_tract')
                 """),
                 {"count": count, "score": score, "geoid": geoid},
             )
@@ -390,7 +434,7 @@ def main() -> None:
     parser.add_argument("--routes-output", type=Path, help="Also regenerate route shapes from these exact feeds.")
     parser.add_argument(
         "--service-start", type=date.fromisoformat,
-        help="First of seven Toronto service dates (YYYY-MM-DD, default: today in Toronto)",
+        help="Require an exact seven-day week beginning YYYY-MM-DD. Default fits all timetables near today in Toronto.",
     )
     parser.add_argument(
         "--allow-partial",
@@ -398,7 +442,7 @@ def main() -> None:
         help="Allow diagnostic CSV output with missing agencies; requires explicit noncanonical --output.",
     )
     args = parser.parse_args()
-    service_start = args.service_start or datetime.now(ZoneInfo(SERVICE_TIMEZONE)).date()
+    reference = args.service_start or datetime.now(ZoneInfo(SERVICE_TIMEZONE)).date()
 
     output_path = args.output or CANONICAL_SCORES_PATH
     if args.allow_partial:
@@ -435,17 +479,19 @@ def main() -> None:
 
     print("\n2. Parsing stop-route relationships...")
     all_feeds: dict[str, dict[tuple[float, float], set[str]]] = {}
-    agency_services: dict[str, set[str]] = {}
+    paths = {
+        agency: GTFS_CACHE_DIR / f"{agency}.zip" for agency in GTFS_FEEDS
+        if agency not in failed_agencies and (GTFS_CACHE_DIR / f"{agency}.zip").is_file()
+    }
+    if not args.allow_partial and set(paths) != set(GTFS_FEEDS):
+        raise ValueError(f"Missing required GTFS feeds: {', '.join(sorted(set(GTFS_FEEDS) - set(paths)))}")
+    service_start, agency_services = select_service_week(paths, reference, exact=args.service_start is not None)
+    if reference != service_start:
+        print(f"  Adjusting {reference} to fit the common schedule boundaries.")
+    print(f"  Toronto service dates: {service_start} to {service_calendar_policy(service_start)['service_end_date']}")
     agencies_with_data: list[str] = []
     for agency in GTFS_FEEDS:
-        zip_path = GTFS_CACHE_DIR / f"{agency}.zip"
-        stops = {}
-        if agency not in failed_agencies and zip_path.is_file():
-            active = validate_route_identity_periods(zip_path, service_start)
-            if not active:
-                raise ValueError(f"{agency}: no active service IDs")
-            agency_services[agency] = active
-            stops = parse_gtfs_stop_routes(zip_path, active)
+        stops = parse_gtfs_stop_routes(paths[agency], agency_services[agency]) if agency in paths else {}
         print(f"  {agency}: {len(stops)} stops")
         all_feeds[agency] = stops
         if stops:
@@ -486,20 +532,35 @@ def main() -> None:
     print(f"  Median routes: {sorted(values)[len(values)//2]}")
 
     if args.generate_csv:
-        write_csv(scores, output_path)
         manifest_path = args.manifest_output or (
             CANONICAL_MANIFEST_PATH
             if output_path.resolve() == CANONICAL_SCORES_PATH.resolve()
             else output_path.with_suffix(".manifest.json")
         )
-        write_manifest(manifest_path, agencies_with_data, output_path, len(scores), service_start)
-        if args.routes_output:
-            from etl.transit_routes import write_routes
-            feature_count = write_routes(agencies_with_data, args.routes_output, agency_services)
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest["artifacts"][args.routes_output.name] = {"sha256": _sha256(args.routes_output), "feature_count": feature_count}
-            manifest["notes"].append("The overlay shows the most common shape among active trip records per route. Scores use all active stop-route relationships.")
-            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+        routes_path = args.routes_output
+        if routes_path is None and output_path.resolve() == CANONICAL_SCORES_PATH.resolve():
+            routes_path = CANONICAL_ROUTES_PATH
+        # Finish parsing and validating every route before touching any output.
+        # Rename within each filesystem, publishing the signature manifest last.
+        destinations = [output_path, *([routes_path] if routes_path else []), manifest_path]
+        if len({path.name.casefold() for path in destinations}) != len(destinations):
+            parser.error("Transit artifacts require distinct filenames.")
+        with ExitStack() as stack:
+            staged = {}
+            for path in destinations:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                folder = stack.enter_context(TemporaryDirectory(dir=path.parent))
+                staged[path] = Path(folder) / path.name
+            write_csv(scores, staged[output_path])
+            routes = None
+            if routes_path:
+                from etl.transit_routes import write_routes
+                feature_count = write_routes(agencies_with_data, staged[routes_path], agency_services)
+                routes = (staged[routes_path], feature_count)
+            write_manifest(staged[manifest_path], agencies_with_data, staged[output_path], len(scores),
+                           service_start, reference, routes)
+            for path in destinations:
+                staged[path].replace(path)
         print(f"Wrote transit provenance manifest to {manifest_path}")
     else:
         print("\n4. Updating metrics table...")

@@ -1,6 +1,8 @@
 # CMHC Census Tract Data Audit
 
-Historical audit. See [September 2026 source review](official-data-source-review-2026-09-15.md) for current evidence and corrections: the CV threshold below is not a universal vacancy-rate suppression rule, coverage includes allocations, and supported completions years differ from starts years.
+This historical audit predates the [September corrections](official-data-source-review-2026-09-15.md)
+and [December 18 coverage review](cmhc-source-review-2026-12-18.md). Use the latter for
+current starts, completions, rental stock, zones and suppression handling.
 
 ## Question
 

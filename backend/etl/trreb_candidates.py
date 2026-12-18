@@ -13,11 +13,12 @@ from urllib.error import HTTPError, URLError
 
 from app.services.trreb_preview import MUNICIPALITIES
 from app.services.trreb_validation import GEOGRAPHY_NOTE
-from .pilot_trreb import GROUPS, validate
+from .pilot_trreb import validate
 from .trreb_archive import ARCHIVES, fetch, inventory
 from .trreb_history import connect, import_report, parse_resale
 from .trreb_annual import annual_rows, import_annual
-from .trreb_rental import BEDROOMS, expected_rental_areas, import_rental, parse_rental
+from .trreb_rental import (BEDROOMS, expected_rental_areas, import_rental, parse_rental,
+                           rental_warnings, validate_apartment_row)
 from .trreb_parser_version import parser_version
 
 
@@ -57,22 +58,6 @@ def read_pins():
     return pins
 
 
-def rental_warnings(areas):
-    warnings = {}
-    for parent, children in GROUPS.items():
-        if not set(children) <= areas.keys():
-            continue
-        for field in ('total_listed', 'total_leased'):
-            reported = areas[parent][field]
-            subtotal = sum(areas[child][field] for child in children)
-            if reported != subtotal:
-                warnings.setdefault(parent, []).append({
-                    'area': parent, 'field': field, 'reported': reported,
-                    'children_sum': subtotal, 'difference': reported - subtotal,
-                })
-    return warnings
-
-
 def rental_observations(db, report):
     report_id = report['id']
     areas = {r['source_area']: r for r in db.execute('SELECT * FROM rental WHERE report_id=?', (report_id,))}
@@ -93,7 +78,9 @@ def rental_observations(db, report):
             'total_listed': areas[area]['total_listed'], 'total_leased': areas[area]['total_leased'],
             'bedrooms': [bedrooms[b] for b in BEDROOMS],
             'source_url': report['source_url'], 'source_page': report['source_page'],
-            'source_sha256': report['sha256'], 'warnings': warnings.get(parent, []),
+            # Toronto is its own total, with three subareas. Other municipalities
+            # carry their parent region's warning.
+            'source_sha256': report['sha256'], 'warnings': warnings.get(area, []) + warnings.get(parent, []),
             'geography_note': GEOGRAPHY_NOTE, 'vintage_note': RENTAL_VINTAGE, 'attribution': RENTAL_SOURCE,
         }
 
@@ -160,14 +147,7 @@ def verify_archive(family, archive, pins):
                 or row['source_page'] != (2 if family == 'rental' else 3)):
             raise ValueError('Unexpected source URL, report fingerprint or page')
         if family == 'rental':
-            if tuple(b['bedroom'] for b in row['bedrooms']) != BEDROOMS:
-                raise ValueError('Unexpected bedroom categories')
-            counts = [b['leased'] for b in row['bedrooms']]
-            if None not in counts and sum(counts) != row['total_leased']:
-                raise ValueError('Bedroom lease counts do not sum')
-            for b in row['bedrooms']:
-                if b['leased'] in (0, None) and b['average_rent'] is not None:
-                    raise ValueError('Unobserved rent must be null')
+            validate_apartment_row(row['source_area'], row['total_listed'], row['total_leased'], row['bedrooms'])
     if expected:
         raise ValueError('Missing municipal observations')
     if archive['source_release'] != APPROVED[family] or fingerprint(rows) != APPROVED[family]:
@@ -190,6 +170,11 @@ def verify(data):
         archive = json.loads((data / name).read_text(encoding='utf-8'))
         verify_archive(family, archive, pins)
         print(f'{name}: verified {len(archive["observations"])} municipal observations')
+        if family == 'rental':
+            rows = archive['observations']
+            gaps = len(pins[family]) * len(MUNICIPALITIES) - len(rows)
+            flagged = sum(bool(row['warnings']) for row in rows)
+            print(f'{gaps} omitted municipal quarters, {flagged} municipal rows with regional total warnings')
 
 
 def download(url):

@@ -15,6 +15,47 @@ from .trreb_parser_version import parser_version
 BEDROOMS = ('bachelor', 'one', 'two', 'three')
 
 
+def rental_warnings(areas):
+    """Compare complete groups only. An omitted area cannot be treated as zero."""
+    warnings = {}
+    for parent, children in {**GROUPS, 'All TRREB Areas': list(GROUPS)}.items():
+        if parent not in areas or not set(children).issubset(areas):
+            continue
+        for field in ('total_listed', 'total_leased'):
+            reported = areas[parent][field]
+            counts = [areas[child][field] for child in children]
+            if reported is None or None in counts:
+                continue
+            subtotal = sum(counts)
+            if reported != subtotal:
+                warnings.setdefault(parent, []).append({
+                    'area': parent, 'field': field, 'reported': reported,
+                    'children_sum': subtotal, 'difference': reported - subtotal,
+                })
+    return warnings
+
+
+def validate_apartment_row(name, listed, leased, bedrooms):
+    """Check both staged and published counts, including zero and absent rents."""
+    if any(type(n) is not int or n < 0 for n in (listed, leased)):
+        raise ValueError(f'Missing or invalid listed/leased counts: {name}')
+    if tuple(b['bedroom'] for b in bedrooms) != BEDROOMS:
+        raise ValueError(f'Unexpected bedroom categories: {name}')
+    counts = []
+    for cell in bedrooms:
+        count, rent = cell['leased'], cell['average_rent']
+        if type(count) is not int or count < 0:
+            raise ValueError(f'Missing or invalid bedroom lease count: {name}')
+        if rent is not None and (type(rent) is not int or rent <= 0 or not count):
+            raise ValueError(f'Invalid rent or rent shown without transactions: {name}')
+        quality = 'no_transactions' if count == 0 else 'missing' if rent is None else 'reported'
+        if cell['quality'] != quality:
+            raise ValueError(f'Inconsistent bedroom rent quality: {name}')
+        counts.append(count)
+    if sum(counts) != leased:
+        raise ValueError(f'Bedroom lease counts do not sum: {name}')
+
+
 def expected_rental_areas(period):
     """Missing rows are not zero transactions. Review each new quarter."""
     if not re.fullmatch(r'202[0-5]-Q[1-4]|2026-Q[1-3]', period):
@@ -96,19 +137,18 @@ def rental_rows(page, period, *, candidate=False):
     rows = []
     for name, cells in table:
         listed, leased = (number(c or '-', 'sales') for c in cells[:2])
-        if listed is None or leased is None:
-            raise ValueError(f'Missing required listed/leased counts: {name}')
         bedrooms = []
         for i, bedroom in enumerate(BEDROOMS):
             count = number(cells[2 + i*2] or '-', 'sales')
             raw_rent = number(cells[3 + i*2] or '-', 'average_price')
             # Zero transactions cannot support an observed average rent.
-            rent = None if count in (0, None) else raw_rent
+            if count == 0 and raw_rent:
+                raise ValueError(f'Rent reported without transactions: {name}')
+            rent = None if count == 0 else raw_rent
             bedrooms.append({'bedroom': bedroom, 'leased': count, 'average_rent': rent,
                              'raw_average_rent': raw_rent,
                              'quality': 'no_transactions' if count == 0 else 'missing' if rent is None else 'reported'})
-        if leased is not None and all(b['leased'] is not None for b in bedrooms) and sum(b['leased'] for b in bedrooms) != leased:
-            raise ValueError(f'Bedroom lease counts do not sum: {name}')
+        validate_apartment_row(name, listed, leased, bedrooms)
         rows.append({'source_area': name, 'total_listed': listed, 'total_leased': leased, 'bedrooms': bedrooms})
     return rows
 
@@ -139,7 +179,7 @@ def import_rental(db, root, entry):
     try:
         rows = parse_rental(path, entry['period'])
     except Exception as exc:
-        error = str(exc)
+        error = str(exc) or type(exc).__name__
     with db:
         db.execute('''INSERT INTO reports(family,period,sha256,source_url,local_file,retrieved_at,parsed_at,source_page,status,error,parser_version)
             VALUES ('rental',?,?,?,?,?,?,2,?,?,?) ON CONFLICT(family,period,sha256) DO UPDATE SET

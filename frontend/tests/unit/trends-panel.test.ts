@@ -6,6 +6,7 @@ import { HistoricalTrends } from "@/components/HistoricalTrends";
 import { TrendResults } from "@/components/trends/TrendResults";
 import { axisLabel, changeLabel, periodLabel, trendRows, valueLabel } from "@/components/trends/presentation";
 import type { TrendPoint, TrendSeries, TrendView } from "@/lib/trend-model";
+import { trrebReportHref } from "@/lib/trreb-links";
 
 const point = (period: string, value: number | null): TrendPoint => ({
   period, value, yoy: null, source: "CMHC · estimated from parent tract"
@@ -51,12 +52,23 @@ describe("historical trend presentation", () => {
     expect(withData).toContain("Calendar-year totals");
   });
 
+  it("links only to valid TRREB PDFs and replaces old fragments without changing the query", () => {
+    expect(trrebReportHref("https://public.trreb.ca/watch.PDF?version=1#page=3", 5))
+      .toBe("https://public.trreb.ca/watch.PDF?version=1#page=5");
+    expect(trrebReportHref("https://www.trreb.ca/watch.pdf")).toBe("https://www.trreb.ca/watch.pdf");
+    for (const source of ["invalid", "http://trreb.ca/watch.pdf", "https://trreb.ca/watch?file=watch.pdf",
+      "https://trreb.ca.example.org/watch.pdf", "https://other@trreb.ca/watch.pdf", "https://trreb.ca:8181/watch.pdf"]) {
+      expect(trrebReportHref(source, 2)).toBeUndefined();
+    }
+    for (const page of [0, -1, 1.5, NaN]) expect(trrebReportHref("https://trreb.ca/watch.pdf", page)).toBeUndefined();
+  });
+
   it("deduplicates source reports and quality notices for just the selected period", () => {
     const data = ["West", "East"].map(name => ({
       name, geoid: name, points: [
         { ...point("2023-Q3", 5), warning: "Previous warning" },
         { ...point("2024-Q3", 10), warning: "Selected warning", source: "TRREB · apartments · " + name,
-          sourceUrl: "https://example.org/rental.pdf", page: 2, yoy: 100 }
+          sourceUrl: "https://trreb.ca/rental.pdf", page: 2, yoy: 100 }
       ]
     }));
     const html = renderToStaticMarkup(createElement(TrendResults, { data, onSelect() {},
@@ -64,6 +76,7 @@ describe("historical trend presentation", () => {
     }));
     expect(html.match(/Selected warning/g)).toHaveLength(1);
     expect(html.match(/rental.pdf/g)).toHaveLength(1);
+    expect(html).toContain('href="https://trreb.ca/rental.pdf#page=2"');
     expect(html).not.toContain("Previous warning");
     expect(html).toContain("Q3 2024 report, p. 2");
     expect(html).toContain("+100.0%");

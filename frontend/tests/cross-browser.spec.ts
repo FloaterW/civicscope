@@ -5,6 +5,132 @@ test.describe("critical cross-browser journeys", () => {
     await blockExternalMapAssets(page);
   });
 
+  test("rapid theme switches apply the panel colours together on the first frame", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
+    const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
+    await expect(toggle).toHaveAttribute("title", "Switch to dark theme");
+    await expect(page.getByLabel("CMHC data year", { exact: true })).toBeEnabled();
+    const frames = await toggle.evaluate(async (button: HTMLButtonElement) => {
+      const samples = [];
+      const controls = ["Map metric", "CMHC data year"].map(label =>
+        document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!);
+      const sample = () => ({
+        backgrounds: controls.map(control => getComputedStyle(control).backgroundColor),
+        icon: getComputedStyle(button).color
+      });
+      samples.push(sample());
+      for (let i = 0; i < 4; i++) {
+        button.click();
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        samples.push(sample());
+      }
+      return samples;
+    });
+    const light = { backgrounds: Array(2).fill("rgb(255, 255, 255)"), icon: "rgb(79, 91, 107)" };
+    const dark = { backgrounds: Array(2).fill("rgb(30, 41, 59)"), icon: "rgb(148, 163, 184)" };
+    expect(frames).toEqual([light, dark, light, dark, light]);
+    await expect(page.locator("html")).not.toHaveClass(/theme-changing/);
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("the selected label follows the observation independently of the map coverage", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/?level=census_tract&metric=vacancy_rate&geoid=5350400.16&year=2025");
+    const panel = page.getByTestId("detail-panel");
+    const selection = panel.getByTestId("data-quality-badge");
+    const layer = page.getByTestId("map-panel").getByTestId("data-quality-badge");
+    const picker = page.getByLabel("Map metric", { exact: true });
+    await expect(panel.locator('[data-metric="vacancy_rate"]')).toContainText("Not published");
+    await expect(selection).toHaveText("Vacancy rate · Unavailable");
+    await expect(layer).toHaveText("CMHC survey-zone values");
+    await picker.selectOption("average_rent_total");
+    await expect(selection).toHaveText("Average rent · CMHC survey zone");
+    await page.getByLabel("CMHC data year", { exact: true }).selectOption("2022");
+    await expect(selection).toHaveText("Average rent · Parent municipality");
+    await picker.selectOption("housing_starts_total");
+    await expect(layer).toHaveText("CMHC tract values (official + estimated)");
+    await expect(selection).toHaveText("Housing starts · CMHC tract count");
+    await expect(selection.locator("svg")).toHaveClass(/lucide-badge-check/);
+    const starts = panel.locator('[data-metric="housing_starts_total"]');
+    await expect(starts.locator(".tabular-nums")).toHaveText("0");
+    await expect(starts.getByTestId("official-flag")).toHaveText("CMHC tract data");
+    await expect(panel).not.toContainText("Parent-tract estimates");
+    expect(await selection.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(320);
+  });
+
+  test("the whole dropdown is clickable and a wrapped warning keeps rental figures aligned", async ({ page }) => {
+    await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
+    const rental = page.locator('[data-topic="rental"]');
+    const vacancy = rental.locator('[data-metric="vacancy_rate"]');
+    await expect(vacancy).toContainText("CMHC grade D");
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const label of ["Map metric", "CMHC data year"]) {
+        const control = page.getByLabel(label, { exact: true });
+        const target = await control.evaluate(node => {
+          node.scrollIntoView({ block: "center", behavior: "instant" });
+          const box = node.parentElement!.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return {
+            height: node.getBoundingClientRect().height,
+            appearance: style.appearance,
+            edges: [box.left + 12, box.right - 12].map(x =>
+              document.elementFromPoint(x, box.top + box.height / 2) === node)
+          };
+        });
+        expect.soft(target, label + " at " + width).toEqual({ height: 44, appearance: "none", edges: [true, true] });
+      }
+      const amounts = rental.locator('[data-metric="vacancy_rate"] .tabular-nums, [data-metric="average_rent_total"] .tabular-nums');
+      await expect(amounts).toHaveCount(2);
+      const [first, second] = await amounts.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+      expect.soft(Math.abs(first - second), "Value alignment at " + width).toBeLessThan(1);
+      const units = rental.locator('[data-metric="rental_universe"]');
+      expect.soft(await units.evaluate(node => node.clientWidth / node.parentElement!.clientWidth),
+        "Last unpaired card fills the row at " + width).toBeGreaterThan(0.98);
+    }
+  });
+
+  test("a tap on Transit survives the map credits wrapping to a second line", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 690 });
+    const style = Promise.withResolvers<void>();
+    await page.route("https://tiles.openfreemap.org/styles/**", async route => {
+      await style.promise;
+      await route.fallback();
+    });
+    const map = page.getByTestId("civic-map");
+    const transit = map.getByRole("button", { name: "Transit", exact: true });
+    const legend = map.getByRole("button", { name: "Legend", exact: true });
+    const credits = map.locator(".maplibregl-ctrl-attrib");
+    const tops = async () => Promise.all([legend, transit].map(button =>
+      button.evaluate(node => node.getBoundingClientRect().top)));
+    let initial: number[];
+    try {
+      await page.goto("/?metric=population&geoid=3520005", { waitUntil: "domcontentloaded" });
+      await expect(credits).toBeAttached();
+      await page.evaluate(() => document.fonts.ready);
+      await transit.scrollIntoViewIfNeeded();
+      initial = await tops();
+      const box = (await transit.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+    } finally {
+      style.resolve();
+    }
+    try {
+      await expect(credits).toContainText("OpenStreetMap");
+      await expect.poll(() => credits.evaluate(node => node.clientHeight)).toBeGreaterThan(24);
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect.soft(await tops()).toEqual(initial);
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(transit).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("checkbox", { name: "Subway", exact: true })).toBeEnabled();
+  });
+
   test("loads the live data dashboard and changes geography level", async ({ page }) => {
     await page.goto("/");
 
@@ -21,7 +147,8 @@ test.describe("critical cross-browser journeys", () => {
       "census_tract",
       { timeout: 30_000 }
     );
-    await expect(page.getByTestId("summary-panel")).toContainText("1,334 GTA census tracts");
+    await expect(page.getByTestId("summary-panel")).toContainText("1,338 GTA census tracts");
+    await expect(page.getByTestId("summary-panel")).toContainText("Brock and Scugog");
   });
 
   test("map hover dismisses the previous metric after a keyboard change and recovers on movement", async ({ page }) => {
@@ -145,6 +272,132 @@ test.describe("critical cross-browser journeys", () => {
     await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Average rent (CMHC)");
   });
 
+  test("opening source dates before startup requires only one click", async ({ page }) => {
+    const hydrationErrors: string[] = [];
+    page.on("console", message => {
+      if (message.type() === "error" && /hydrat/i.test(message.text())) hydrationErrors.push(message.text());
+    });
+    const resume = await pauseDashboardScripts(page);
+    let requests = 0;
+    await page.route("**/api/data-status", route => {
+      requests++;
+      return route.fulfill({ json: { sources: [
+        { source: "census", observation_year: 2021, last_checked_at: null, check_status: "unknown" }
+      ] } });
+    });
+    const disclosure = page.locator("footer details");
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await disclosure.locator("summary").click();
+      await expect(disclosure).toHaveJSProperty("open", true);
+      expect(requests).toBe(0);
+    } finally {
+      resume();
+    }
+    await expect(disclosure.getByText("Latest observation year 2021")).toBeVisible();
+    expect(requests).toBe(1);
+    expect(hydrationErrors).toEqual([]);
+  });
+
+  for (const copy of [false, true]) {
+    test(`shared area reserves the map and profile from first paint (${copy ? "dated copy" : "live"})`, async ({ page }) => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const resume = await pauseDashboardScripts(page);
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      await page.route("**/api/map-data?**", async route => {
+        await pending;
+        await route.continue();
+      });
+      const map = page.getByTestId("civic-map");
+      const toggle = page.getByTestId("details-toggle");
+      const mapTop = () => map.evaluate(element => element.getBoundingClientRect().top + window.scrollY);
+      try {
+        await page.goto("/?level=census_tract&metric=vacancy_rate&year=2025&geoid=5350400.16" + (copy ? "&data=copy" : ""), { waitUntil: "commit" });
+        await expect(page.getByTestId("dashboard-root")).toHaveAttribute("data-url-state-ready", "false");
+        await expect(page.getByTestId("summary-panel")).not.toBeVisible();
+        await expect(map).toBeInViewport({ ratio: 0.95 });
+        const top = await mapTop();
+        resume();
+        if (!copy) {
+          await expect(toggle).toHaveAttribute("aria-expanded", "true");
+          await expect(page.getByText("Loading selected area…")).toBeVisible();
+          await expect(page.getByTestId("comparison-panel")).not.toBeInViewport();
+          expect(Math.abs(await mapTop() - top)).toBeLessThan(8);
+          await toggle.click();
+          release();
+        }
+        await expect(map).toHaveAttribute("data-selected-geoid", "5350400.16");
+        await expect(page.getByTestId("map-panel")).toContainText("Tracts in the same CMHC survey zone");
+        expect(Math.abs(await mapTop() - top)).toBeLessThan(8);
+        await expect(toggle).toHaveAttribute("aria-expanded", String(copy));
+        if (!copy) await toggle.click();
+        await expect(page.getByTestId("detail-panel")).toContainText("Markham census tract 0400.16");
+      } finally {
+        resume();
+        release();
+      }
+    });
+  }
+
+  test("the area details button stays under a press while the survey note loads", async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/map-data?**", async route => {
+      await pending;
+      await route.continue();
+    });
+    const toggle = page.getByTestId("details-toggle");
+    try {
+      await page.goto("/?level=census_tract&metric=average_rent_total&geoid=5350400.16");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await toggle.hover();
+      const before = (await toggle.boundingBox())!;
+      await page.mouse.down();
+      release();
+      await expect(page.getByTestId("detail-panel")).toContainText("Markham census tract 0400.16");
+      await expect(page.getByTestId("map-panel")).toContainText("Tracts in the same CMHC survey zone");
+      expect(Math.abs((await toggle.boundingBox())!.y - before.y)).toBeLessThan(4);
+    } finally {
+      release();
+      await page.mouse.up();
+    }
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  for (const width of [390, 1280]) {
+    test(`source dates stay under the pointer as the comparison arrives at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      let resume!: () => void;
+      const comparison = new Promise<void>(resolve => { resume = resolve; });
+      await page.route("**/api/compare?**", async route => {
+        await comparison;
+        await route.continue();
+      });
+      const summary = page.locator("footer details summary");
+      const panel = page.getByTestId("comparison-panel");
+      try {
+        await page.goto("/");
+        await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
+        await expect(panel.getByRole("button", { name: "Export comparison data as CSV" })).toBeDisabled();
+        await page.evaluate(() => document.fonts.ready);
+        await summary.hover();
+        const before = (await summary.boundingBox())!;
+        await page.mouse.down();
+        resume();
+        await expect(panel.locator("tbody tr")).toHaveCount(5);
+        const after = (await summary.boundingBox())!;
+        expect(Math.abs(after.y - before.y)).toBeLessThan(4);
+      } finally {
+        resume();
+        await page.mouse.up();
+      }
+      await expect(page.locator("footer details")).toHaveJSProperty("open", true);
+      await expect(page.locator("footer").getByText("Latest observation year 2021")).toBeVisible();
+    });
+  }
+
   for (const succeeds of [true, false]) {
     test(`source status distinguishes loading from ${succeeds ? "success" : "failure"}`, async ({ page }) => {
       let release!: () => void;
@@ -158,18 +411,37 @@ test.describe("critical cross-browser journeys", () => {
       });
       try {
         await page.goto("/");
-        const disclosure = page.locator("details").filter({ has: page.getByText("Data dates and update status", { exact: true }) });
+        await expect(page.getByTestId("comparison-panel").locator("tbody tr")).toHaveCount(5);
+        const disclosure = page.locator("footer details");
         await disclosure.locator("summary").click();
-        await expect(disclosure).toContainText("Loading update status…");
+        await expect(disclosure.getByText("Loading update status…")).toBeVisible();
         await expect(disclosure).not.toContainText("currently unavailable");
         release();
-        await expect(disclosure).toContainText(succeeds ? "Latest observation year 2021" : "Update status is currently unavailable.");
+        await expect(disclosure.getByText(succeeds ? "Latest observation year 2021" : "Update status is currently unavailable.")).toBeVisible();
         await expect(disclosure).not.toContainText("Loading update status…");
       } finally {
         release();
       }
     });
   }
+
+  test("inconsistent source checks can be retried without reloading the dashboard", async ({ page }) => {
+    const row = { source: "census", observation_year: 2021, check_status: "checked", last_checked_at: "2026-12-18T15:00:00Z" };
+    let attempts = 0;
+    await page.route("**/api/data-status", route => {
+      const sources = ++attempts === 1 ? [row, row] : attempts === 2 ? [{ ...row, last_checked_at: "bad date" }] : [row];
+      return route.fulfill({ json: { sources } });
+    });
+    await page.goto("/");
+    await page.getByText("Data dates and update status", { exact: true }).click();
+    const retry = page.getByRole("button", { name: "Retry update status" });
+    await retry.click();
+    await retry.click();
+    await expect(page.locator("footer")).toContainText("Latest observation year 2021");
+    await expect(page.locator("footer")).not.toContainText("Invalid Date");
+    await expect(page.getByText("Source check unavailable", { exact: true })).toHaveCount(2);
+    expect(attempts).toBe(3);
+  });
 
   test("shared views skip unused requests and reuse a verified map when changing topics", async ({ page }) => {
     const requests: URL[] = [];
@@ -821,6 +1093,16 @@ test.describe("touch search", () => {
     }
   });
 });
+
+async function pauseDashboardScripts(page: Page) {
+  let resume!: () => void;
+  const scripts = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/_next/static/chunks/**", async route => {
+    if (route.request().resourceType() === "script") await scripts;
+    await route.continue();
+  });
+  return resume;
+}
 
 async function blockExternalMapAssets(page: Page) {
   await page.route("https://tiles.openfreemap.org/**", async (route) => {

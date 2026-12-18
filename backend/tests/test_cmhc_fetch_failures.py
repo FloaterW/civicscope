@@ -44,8 +44,12 @@ def test_coverage_error_identifies_missing_slice():
 def test_generation_requests_only_explicit_supported_metric_years(tmp_path):
     from etl.load_cmhc_tracts import generate_csv
     years = {"housing_starts_total": [2022, 2023], "housing_completions": [2022]}
-    with patch("etl.load_cmhc_tracts.CMA_PREFIX", {"2270": "535"}), patch("etl.load_cmhc_tracts._load_seed_tracts", return_value=({"5350001.00"}, {})), patch("etl.load_cmhc_tracts.fetch_validated_slice", return_value={"0001.00": 0}) as fetch:
+    with (patch("etl.load_cmhc_tracts.CMA_PREFIX", {"2270": "535"}),
+          patch("etl.load_cmhc_tracts._load_seed_tracts", return_value=({"5350001.00"}, {})),
+          patch("etl.load_cmhc_tracts.verify_construction_ids") as verify,
+          patch("etl.load_cmhc_tracts.fetch_validated_slice", return_value={"0001.00": 0}) as fetch):
         report = generate_csv([2022, 2023], tmp_path / "output.csv", metric_years=years)
+    verify.assert_called_once_with("2270", {"0001.00": 0})
     assert report["expected_slices"] == report["validated_slices"] == 3
     assert [call.args for call in fetch.call_args_list] == [
         ("housing_starts_total", "2270", 2022),

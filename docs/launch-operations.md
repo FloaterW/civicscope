@@ -4,13 +4,61 @@ Hosting remains on the existing free Render and Vercel plans. No paid upgrade is
 
 ## Monitoring
 
-The Production health checks workflow checks frontend content, backend database health, population data, the expected 1,359 geographies, and a public TRREB archive response. It retries once for cold starts, records per-request and total latency, preserves HTTP status codes without response bodies, and opens one GitHub incident issue on persistent failure. Recovery closes the bot-created incident. GitHub notification delivery depends on repository notification preferences. Slow responses are reported, not treated as outages.
+The existing GitHub workflow requests five evenly spaced checks per hour at
+minutes 7, 19, 31, 43 and 55 UTC. On December 18 several scheduled runs were
+hours apart. [GitHub can delay or drop scheduled jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule),
+especially at the top of an hour. Check the last run time before interpreting
+a green check as current. Run the workflow manually to verify recovery.
 
-Source verification has a separate deduplicated issue: overdue or unknown Census/CMHC/transit evidence opens it, verified checks close it, and an unavailable API cannot falsely close it. This is not an assertion that the observation year itself is stale. The monitor leaves 16 minutes for its five bounded endpoint checks and incident reporting. It does not replace the reviewed candidate-promotion process below.
+The Production health checks workflow checks frontend content, database health, a positive population count, all 1,363 geographies and the numeric values and hashes of a public TRREB record. It records the first failure, one possible retry and total latency. HTTP error reports omit response bodies. A persistent failure opens one GitHub incident. Recovery closes the bot-created incident. Slow responses are reported separately. GitHub notification delivery depends on repository preferences.
 
-Frontend error reporting sends only fixed error categories to a same-origin endpoint. It excludes search text, URLs, stack traces and user payloads. Logging is deduplicated per browser load and per server instance, not globally rate-limited. Vercel runtime logs and backend structured logs require manual investigation; they are not a full error-tracking service.
+Each Census, CMHC or transit source can have a separate verification incident. A missing or overdue source check opens one. Recovery requires valid evidence for that source. An unavailable API cannot establish recovery. Observation years and verification dates have separate meanings. The workflow has a 16-minute budget for the five endpoint checks and incident reporting.
+
+The frontend sends fixed error categories, operation names, timing ranges and connectivity state to a same-origin endpoint. It excludes URLs, search terms, names, payloads and stack traces. Reports are deduplicated per browser load and per server instance. For a slow 502, 503 or 504 from the core API, the dashboard may retry a read once within its original deadline. It honours an exposed `Retry-After` header and skips retries on rate limits or cancellation. Review Vercel runtime logs and structured API events for diagnosis.
 
 Production-only Vercel Web Analytics and Speed Insights integrations strip query strings and fragments. Web Analytics on Hobby was enabled on September 12, 2026; the existing Speed Insights dashboard is available and awaits the deployed integration. Stay within free plan limits; do not enable paid add-ons.
+
+When a service returns HTTP 429 or a `Retry-After` header on an error, the
+monitor stops requesting that service for the rest of the run. It also
+stops after a retry confirms a Render wake failure. The other service is
+checked independently. The run stays red, skipped endpoints are identified
+in the summary and missing freshness evidence cannot close a source incident.
+
+## Service interruptions
+
+On December 18, 2026 the [Render incident](https://status.render.com/incidents/lylmjyylqr15)
+caused rapid HTTP 503 responses when a free instance tried to wake up. A
+browser may see only a connection error because a gateway response can omit
+cross-origin headers. The dashboard offers a [dated copy](https://civicscope-gold.vercel.app/?data=copy)
+after a core failure or ten seconds of waiting. It never switches automatically.
+The health and deployment checks continue to require a working API.
+Release verification also opens the dated copy directly, loads a municipality,
+a tract and transit, and checks a survey warning. The browser must retrieve the
+three assets from the website without contacting the live API during those
+visits. A failure of either data path fails verification.
+
+The website serves the public municipality, tract and transit files separately.
+No file is requested on a normal live visit. The browser checks the decoded
+byte count and SHA-256 against the deployed manifest before showing a value.
+A failed download can be retried. A persistent mismatch calls for reloading
+the page and verifying that the website files and manifest are from the same
+release. A failure emits only the fixed category `copy_unavailable`.
+
+This mode requires a secure browser context with gzip decompression and
+Web Crypto. It covers the public GTA dataset. Legacy TRREB database modes
+require their own service and omit this option. The website archive continues
+to serve TRREB separately. No search, selection, saved view or database
+credential is used to generate the copy. Live source checks are unavailable
+in this mode. The copy date records when the public files were prepared.
+
+## Transit during a release
+
+Open tabs running the December 13 dashboard reject the entire route layer
+if it contains an unfamiliar operator. Only their display requests with
+`data_revision=cmhc-transit-20261213` receive the compatible five-operator
+subset with a separate cache validator and a partial coverage label in the
+response. Reload the dashboard to see Oakville Transit and UP Express.
+Tract scores, the full route download and current displays use all seven.
 
 ## Data refresh
 
@@ -20,10 +68,11 @@ To promote a candidate:
 
 1. Review source coverage, observation years, changed values, route geometry and the manifest hashes. A successful download is not proof that upstream values are correct.
 2. Merge only the relevant source artifacts into `backend/app/data`. If promoting multiple candidates, merge their source entries in `refresh_manifest.json`; do not overwrite one source's history with another candidate's manifest.
-3. Run backend tests and browser regressions, review the diff, then commit and deploy the packaged artifacts together.
-4. Confirm `/api/data-status`, representative map values and transit overlays after deployment.
+3. From the root, run `python scripts/build_dashboard_copy.py` with the locked backend development environment. If the approved public data changed, regenerate with `--write` and review the date, coverage and hashes in `frontend/data/published.json`. The script uses an empty temporary SQLite database and reads no external service.
+4. Run the normal CI checks. CI compares the decoded files to a fresh build and compares the browser reader to the local API for both levels and all eight years. Include `frontend/public/published/` and the manifest in the same commit as the sources. Keep the same files together during rollback.
+5. Confirm `/api/data-status`, representative map values and transit overlays after deployment. Open a copy link, check the date and switch back. Confirm the API and copy reproduce the same source figures.
 
-Refresh checks preserve configured supported periods. They do not discover every future Census release or CMHC observation year. Survey-zone RMS data remains a separately maintained snapshot: a zone value is used only for its actual observation year, with municipality fallback clearly labelled for other years. The [December transit review](transit-review-2026-12-13.md) covers all five configured agencies. The transit verification incident requires both a current source check and complete configured coverage to close.
+Checks cover the configured release years. The [CMHC review](cmhc-source-review-2026-12-18.md) describes the verified municipal, tract and survey-zone files and the independent controls on historical completions. The [transit review](transit-review-2026-12-18.md) covers all seven configured operators. A service week that moves forward still requires review before publication. Check timetable validity before the next promotion.
 
 The public Data dates and update status disclosure separates observation years, source checks and packaging dates. The API also reports the last recorded database load. Missing refresh records remain unknown. Deployment alone never marks data freshly checked.
 
@@ -33,11 +82,12 @@ For a successful, reviewed workflow candidate whose values match production, run
 `python -m etl.record_source_check --source cmhc --candidate ../out/candidate-cmhc`
 from `backend`. Review the JSON output and apply it to `app/data/refresh_manifest.json`.
 The helper checks candidate hashes, rejects changed values, and preserves other source records.
-It only ignores CMHC fetch timestamps/coverage diagnostics and harmless row ordering or line endings;
-it never treats a missing or suppressed number as zero. Other JSON/geometry files must match exactly.
+The comparison ignores CMHC fetch timestamps, equivalent row order and line endings.
+Changes in coverage diagnostics require review.
+It preserves missing and suppressed values as gaps. Other JSON and geometry files must match exactly.
 Changed data still needs the full promotion review above. Do not copy a candidate's check date alone.
 
-Municipal CMHC imports now require all 12 distinct months for annual completions and every expected unique survey-zone constituent for municipal RMS aggregation. Suppressed values remain null; genuine zero values remain zero. Bedroom averages use the corresponding bedroom unit counts, not all-bedroom stock. Missing bedroom weights or suppressed contributing rents do not become an apparently complete average. Any resulting corrections or newly suppressed cells need source reconciliation before promotion.
+The municipal importer requires 12 distinct months or four complete quarters for annual completions. For rental data, it checks the municipality and year directly, including each bedroom category. Missing counts, suppressed rates and out-of-scope observations remain blank. A reported zero remains zero.
 
 ### November 4 CMHC correction
 
@@ -48,12 +98,18 @@ Production CMHC startup seeding now refuses unexplained drift before deleting an
 The API verifies all required packaged file hashes before accepting a source record.
 Text hashes normalize CRLF to LF for consistent Windows/Linux checkout behavior, and are cached
 for the immutable deployment's process lifetime. Missing, malformed or mismatched evidence stays unknown.
-CMHC verification covers the municipality and tract artifacts, not the separate survey-zone snapshot.
+CMHC verification covers municipal and tract construction data, the tract-to-zone
+crosswalk, survey-zone observations and published tract rental unit counts.
+The [grade D file](../backend/app/data/cmhc_rms_cautions.csv) has a separate
+[review checksum](../backend/app/services/cmhc_reliability.py). The importer
+checks total, bedroom and survey-zone estimates against this list before
+writing. Review revisions against the full CMHC table, including its grade
+columns, before updating both the evidence and checksum.
 
 On September 20, the successful September 15 CMHC candidate from workflow
 https://github.com/FloaterW/civicscope/actions/runs/34987098673 was compared against
 the packaged data. All values matched; its original check timestamp was retained.
-No statistics were replaced in that September review. The November 4 [source review](source-refresh-review-2026-11-04.md) subsequently confirmed that all Census observations match the official November 2 SDMX candidate and recorded that check without replacing the original bulk-source provenance. The November transit candidate was held for reconciliation. The December review used a separate set of five feeds and an explicit service week.
+No statistics were replaced in that September review. The November 4 [source review](source-refresh-review-2026-11-04.md) subsequently confirmed that all Census observations matched the official November 2 SDMX candidate. The November transit candidate was held for reconciliation. The December 13 review used five feeds and an explicit service week. The December 18 review expanded this to seven.
 
 Frontend dependency groups now include only minor/patch upgrades. Major upgrades remain separate
 review items, not silently bundled migrations. The September 20 repair retained the existing major
@@ -63,7 +119,7 @@ upgrades. ESLint and runtime-major migrations remain separate compatibility revi
 
 ## User-testing results
 
-The September 15 [five-agent review](agent-usability-review-2026-09-15.md) and [official-source investigation](official-data-source-review-2026-09-15.md) record earlier findings. After the [December correction](maintenance-and-performance-2026-12-13.md), the packaged tract starts span 2018–2025 and tract completions span 2018–2022. Compare each candidate with this corrected baseline. Investigate any missing tract, metric or year before promotion. Later completions continue to use labeled allocations where available.
+See the [December 18 review](audit-2026-12-18.md) for current coverage and tests. The [five-agent review](agent-usability-review-2026-09-15.md) and [official-source investigation](official-data-source-review-2026-09-15.md) describe earlier findings. Compare each future candidate with the latest verified baseline and investigate any missing tract, field or year before promotion.
 
 The September 4 reports in this directory describe agent-simulated resident and researcher workflows, not recruited human participants. They led to year-correct survey values, clearer field-level provenance, corrected selection announcements, selectable comparison groups, shareable links and export period/source/method columns. The test suite also covers mobile accessibility, navigation, downloads, backend validation and refresh failure isolation. Real resident/researcher sessions remain valuable before making broader usability claims.
 

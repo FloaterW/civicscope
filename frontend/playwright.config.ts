@@ -26,7 +26,7 @@ export default defineConfig({
     },
     {
       name: "firefox-smoke",
-      testMatch: /cross-browser\.spec\.ts/,
+      testMatch: /(?:cross-browser|reporting)\.spec\.ts/,
       use: {
         ...devices["Desktop Firefox"],
         // Headless Firefox in our Linux CI environment cannot create WebGL2.
@@ -36,7 +36,7 @@ export default defineConfig({
     },
     {
       name: "webkit-smoke",
-      testMatch: /cross-browser\.spec\.ts/,
+      testMatch: /(?:cross-browser|reporting)\.spec\.ts/,
       use: { ...devices["Desktop Safari"] }
     }
   ],

@@ -22,7 +22,7 @@ export function YearSelector({
 }: Props) {
   return (
     <SelectControl id={id} label={label} value={value} onChange={value => onChange(Number(value))} disabled={disabled}
-      icon={<Calendar className="ml-2 h-4 w-4 shrink-0 text-civic-muted" aria-hidden="true" />}>
+      icon={Calendar}>
         {availableYears.map((year) => (
           <option key={year} value={year}>
             {year}

@@ -178,8 +178,11 @@ def test_mid_import_failure_rolls_back_everything(archive, engine):
     ('period_type', 'quarter', 'period'),
     ('source_url', 'https://example.org/not-trreb.pdf', 'source URL'),
     ('source_page', 0, 'source page'),
+    ('source_page', 5, 'source page'),
     ('warnings', [{'area': 'City of Toronto', 'field': [], 'reported': 1, 'children_sum': 1, 'difference': 0}], 'warning context'),
     ('warnings', [{'area': 'City of Toronto', 'field': 'sales', 'reported': 10**400, 'children_sum': 1, 'difference': 0}], 'warning value'),
+    ('warnings', [{'area': 'City of Toronto', 'field': 'sales', 'reported': 3, 'children_sum': 1, 'difference': -2}], 'source warning'),
+    ('warnings', [{'area': 'City of Toronto', 'field': 'sales', 'reported': 3, 'children_sum': 1, 'difference': 2}] * 2, 'duplicate'),
 ])
 def test_rehashed_malformed_bundle_cannot_be_imported(archive, engine, field, value, match):
     release = prepare_release(archive, draft_manifest(archive))

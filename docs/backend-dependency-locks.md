@@ -8,9 +8,10 @@ does not validate requested extras.
 
 The canonical pairs are `requirements.in` / `requirements.txt` and
 `requirements-dev.in` / `requirements-dev.txt`. The `.txt` files remain fully
-hashed locks, not loose inputs. Dependabot discovers pip-compile pairs by these
-extensions and must stage the runtime `.txt` constraint alongside the development
-input. `backend/.python-version` declares the supported Python 3.12 series.
+hashed locks. The development compiler input includes the runtime lock as a
+constraint. `backend/.python-version` declares the supported Python 3.12 series.
+The optional Linux PDF extractor uses a third, independent hashed lock in
+`backend/etl/trreb-runner-requirements.txt`.
 
 Generate portable hash locks using **uv 0.13.7**, installed in a separate tooling
 environment. From the repository root:
@@ -46,14 +47,24 @@ lock entries even when an unrelated installed package happens to satisfy them.
 Run it natively on each target OS; Windows metadata cannot prove Linux wheel
 compatibility. Linux backend CI and the Windows dependency job run this checker
 after hashed installs. The regression suite includes the previously missed
-Linux-only Uvicorn dependency and supported-file discovery. Cross-platform wheel
-downloads are additional evidence, not a substitute for Linux CI and the
-production image check.
+Linux-only Uvicorn dependency and checks which manifests the update policy
+covers. Keep native CI and the production image check even when cross-platform
+wheel downloads succeed.
 
-Dependabot can now stage the complete input/constraint pairs. Its native
-`pip-compile` updater does not promise universal resolution, so review its lock
-diffs and require both OS checks before merging. If a bot update loses platform
-entries, regenerate both locks with the commands above on the update branch.
+Dependabot scans the three installed locks. The version update configuration
+excludes just the two compiler inputs to avoid triggering a Linux-only
+`pip-compile` rebuild. Check the next proposal for a small diff with intact
+markers. Review the hashes, input ranges, shared versions and both native jobs
+before merging. If a proposal drops a platform or crosses an input bound,
+review the upstream changes and regenerate both locks with the commands above.
+Only widen bounds deliberately.
+
+Update `pdfplumber` and its exact `pdfminer.six` requirement together. On Linux,
+resolve the runner lock without the installed environment before extracting
+reports. Rebuild the historical archive and examine any differences, even when
+only a transitive reader dependency changed. See the
+[December compatibility review](dependencies-2026-12-18.md).
+
 Python minor/major Docker upgrades and Node type majors beyond the Node 22
 runtime require a deliberate compatibility migration rather than an automatic
 version bump. CodeQL init/analyze updates are grouped so their versions stay equal.

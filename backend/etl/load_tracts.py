@@ -26,6 +26,19 @@ GEOMETRY_SOURCE = (
     "Statistics Canada 2021 cartographic census tract boundary; filtered to GTA "
     "municipalities by tract centroid."
 )
+INTERIOR_GEOMETRY_SOURCE = GEOMETRY_SOURCE.replace("tract centroid.", "tract interior point.")
+TRACT_FILTER_DESCRIPTION = (
+    "Statistics Canada 2021 cartographic census tract boundary. Municipal assignment "
+    "uses the tract centroid with an interior point fallback for concave boundaries."
+)
+OFFICIAL_METRICS_SUFFIX = " Metrics are official 2021 Census Profile values."
+
+
+def with_metric_source(source: str, previous: str | None) -> str:
+    """A geometry-only refresh preserves existing Census attribution."""
+    if source in {GEOMETRY_SOURCE, INTERIOR_GEOMETRY_SOURCE} and (previous or "").endswith(OFFICIAL_METRICS_SUFFIX):
+        return source + OFFICIAL_METRICS_SUFFIX
+    return source
 
 
 def build_statcan_ct_query_url(cma_prefixes: tuple[str, ...] = DEFAULT_CMA_PREFIXES) -> str:
@@ -88,6 +101,9 @@ def update_seed_file(
         )
         for refreshed in tract_rows:
             preserved = dict(existing_tracts[refreshed["geoid"]])
+            refreshed["geometry_source"] = with_metric_source(
+                refreshed["geometry_source"], preserved.get("geometry_source")
+            )
             for field in geography_fields:
                 preserved[field] = refreshed[field]
             preserved_rows.append(preserved)
@@ -96,7 +112,7 @@ def update_seed_file(
     seed["geographies"] = [
         item for item in seed["geographies"] if item.get("type") != "census_tract"
     ] + tract_rows
-    seed["metadata"]["tract_geometry_source"] = GEOMETRY_SOURCE
+    seed["metadata"]["tract_geometry_source"] = TRACT_FILTER_DESCRIPTION
     seed["metadata"]["tract_geometry_refreshed_at"] = datetime.now(UTC).isoformat()
     if replace_metrics_with_estimates:
         seed["metadata"]["source"] = "statistics_canada_2021_census_profile_csd_and_estimated_ct_seed"
@@ -121,6 +137,7 @@ def build_tract_rows(parent_geographies: list[dict[str, Any]], tract_features: l
             "name": item["name"],
             "county": item.get("county"),
             "geometry": item["geometry"],
+            "bounds": geometry_bbox(item["geometry"]),
             "metrics": item["metrics"][0],
         }
         for item in parent_geographies
@@ -128,15 +145,32 @@ def build_tract_rows(parent_geographies: list[dict[str, Any]], tract_features: l
     ]
     assignments: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
+    seen = set()
     for feature in tract_features:
         geometry = feature.get("geometry")
-        if not geometry:
+        properties = feature.get("properties") or {}
+        geoid = properties.get("CTUID") or properties.get("ctuid")
+        if not geoid or geoid in seen or not geometry:
+            raise ValueError(f"Missing or duplicate census tract boundary for {geoid!r}")
+        seen.add(geoid)
+        centroid, point = _assignment_points(geometry)
+        matches = [
+            item for item in parents
+            if item["bounds"][0] <= point[0] <= item["bounds"][2]
+            and item["bounds"][1] <= point[1] <= item["bounds"][3]
+            and point_in_geometry(point, item["geometry"])
+        ]
+        if not matches:
             continue
-        point = representative_point(geometry)
-        parent = next((item for item in parents if point_in_geometry(point, item["geometry"])), None)
-        if parent is None:
-            continue
-        assignments[parent["geoid"]].append(feature)
+        if len(matches) != 1:
+            raise ValueError(f"Ambiguous parent municipality for tract {geoid}")
+        parent = matches[0]
+        # Use the original attribution where the centroid independently
+        # identifies the same city. Four shoreline tracts require the fallback.
+        fallback = centroid != point and not point_in_geometry(centroid, parent["geometry"])
+        assignments[parent["geoid"]].append({
+            **feature, "properties": {**properties, "CTUID": geoid}, "interior_fallback": fallback,
+        })
 
     tract_rows: list[dict[str, Any]] = []
     for parent in parents:
@@ -162,7 +196,7 @@ def build_parent_tract_rows(parent: dict[str, Any], features: list[dict[str, Any
     for index, feature in enumerate(features):
         properties = feature.get("properties", {})
         ctuid = str(properties.get("CTUID") or properties.get("ctuid"))
-        ctname = str(properties.get("CTNAME") or ctuid)
+        ctname = str(properties.get("CTNAME") or properties.get("ctname") or ctuid)
         income = scaled_metric(metrics.get("median_income"), ctuid, "income", spread=0.18, round_to=100)
         rent = scaled_metric(metrics.get("median_rent"), ctuid, "rent", spread=0.13, round_to=10)
         burden = shifted_metric(metrics.get("rent_burden_pct"), ctuid, "burden", spread=7.5, low=18.0, high=62.0)
@@ -177,7 +211,7 @@ def build_parent_tract_rows(parent: dict[str, Any], features: list[dict[str, Any
                 "state": "ON",
                 "geometry": geometry,
                 "bbox": geometry_bbox(geometry),
-                "geometry_source": GEOMETRY_SOURCE,
+                "geometry_source": INTERIOR_GEOMETRY_SOURCE if feature.get("interior_fallback") else GEOMETRY_SOURCE,
                 "metrics": [
                     {
                         "year": metrics.get("year", 2021),
@@ -243,23 +277,48 @@ def stable_variation(geoid: str, salt: str, spread: float) -> float:
     return (value * 2 - 1) * spread
 
 
-def representative_point(geometry: dict[str, Any]) -> tuple[float, float]:
-    rings = exterior_rings(geometry)
-    if not rings:
-        bbox = geometry_bbox(geometry)
-        return ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
-    ring = max(rings, key=abs_polygon_area)
-    return polygon_centroid(ring)
-
-
-def exterior_rings(geometry: dict[str, Any]) -> list[list[list[float]]]:
-    geometry_type = geometry.get("type")
+def _assignment_points(
+    geometry: dict[str, Any],
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Return the original centroid and a point inside the largest polygon."""
     coordinates = geometry.get("coordinates") or []
-    if geometry_type == "Polygon":
-        return [coordinates[0]] if coordinates else []
-    if geometry_type == "MultiPolygon":
-        return [polygon[0] for polygon in coordinates if polygon]
-    return []
+    polygons = [coordinates] if geometry.get("type") == "Polygon" else coordinates
+    if geometry.get("type") not in {"Polygon", "MultiPolygon"} or not polygons or not all(polygons):
+        raise ValueError("Expected a non-empty census tract polygon")
+    if any(len(ring) < 4 or ring[0] != ring[-1] for polygon in polygons for ring in polygon):
+        raise ValueError("Census tract polygon rings must be closed")
+    rings = max(polygons, key=lambda polygon: abs_polygon_area(polygon[0]))
+    centroid = polygon_centroid(rings[0])
+    if point_in_polygon(centroid, rings):
+        return centroid, centroid
+
+    # A shoreline or an interior hole can place a centroid outside its tract.
+    # Cross every ring halfway between vertex heights, avoiding vertices and
+    # horizontal edges. Even/odd pairs delimit land, including around holes.
+    heights = sorted({y for ring in rings for _, y in ring})
+    if len(heights) < 2:
+        raise ValueError("Census tract has no interior")
+    mid = len(heights) // 2
+    y = (heights[mid - 1] + heights[mid]) / 2
+    crossings = sorted(
+        x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+        for ring in rings
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:], strict=False)
+        if (y1 > y) != (y2 > y)
+    )
+    if not crossings or len(crossings) % 2:
+        raise ValueError("Invalid census tract polygon intersections")
+    left, right = max(
+        zip(crossings[::2], crossings[1::2], strict=True), key=lambda span: span[1] - span[0]
+    )
+    point = ((left + right) / 2, y)
+    if left >= right or not point_in_polygon(point, rings):
+        raise ValueError("No interior point found for census tract")
+    return centroid, point
+
+
+def representative_point(geometry: dict[str, Any]) -> tuple[float, float]:
+    return _assignment_points(geometry)[1]
 
 
 def polygon_centroid(ring: list[list[float]]) -> tuple[float, float]:
@@ -390,7 +449,10 @@ def upsert_tract_geometries(db, tract_rows: list[dict[str, Any]]) -> int:
     for item in tract_rows:
         geography = existing[item["geoid"]]
         for field in fields:
-            setattr(geography, field, item[field])
+            value = item[field]
+            if field == "geometry_source":
+                value = with_metric_source(value, geography.geometry_source)
+            setattr(geography, field, value)
     return len(tract_rows)
 
 
@@ -490,7 +552,7 @@ def load_tracts_from_seed(seed_path: Path | None = None) -> int:
         sync_geography_geoms(db)
         db.add(
             ETLRun(
-                source="packaged_seed_census_tracts_estimated_metrics",
+                source="packaged_seed_census_tracts",
                 status="success",
                 started_at=started_at,
                 completed_at=datetime.now(UTC),
@@ -503,7 +565,7 @@ def load_tracts_from_seed(seed_path: Path | None = None) -> int:
         db.rollback()
         db.add(
             ETLRun(
-                source="packaged_seed_census_tracts_estimated_metrics",
+                source="packaged_seed_census_tracts",
                 status="failed",
                 started_at=started_at,
                 completed_at=datetime.now(UTC),

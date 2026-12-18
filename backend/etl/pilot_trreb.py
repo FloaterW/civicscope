@@ -1,6 +1,6 @@
 """Staging-only Market Watch parser. Never writes production data.
 
-Optional extraction dependency: pdfplumber==0.11.9. Layout contract: landscape
+Use the PDF reader pinned in trreb-runner-requirements.txt. Layout contract: landscape
 2026 all-home-types monthly summary. Unknown layouts fail closed.
 """
 import argparse

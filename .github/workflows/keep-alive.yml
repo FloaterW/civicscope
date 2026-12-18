@@ -6,8 +6,9 @@ permissions:
 
 on:
   schedule:
-    # Best effort only: scheduled jobs may be delayed; free hosting still sleeps.
-    - cron: "*/14 * * * *"
+    # Five checks per hour, evenly spaced away from the busy top of the hour.
+    # Scheduled jobs can be delayed or dropped. Free hosting can still sleep.
+    - cron: "7,19,31,43,55 * * * *"
   workflow_dispatch: # Allow manual trigger
 
 concurrency:
@@ -17,7 +18,7 @@ concurrency:
 jobs:
   ping:
     runs-on: ubuntu-latest
-    # Five endpoints, two attempts each, at most75s +5s retry delay per endpoint.
+    # Five endpoints, two attempts of up to 75s each and a 5s retry delay.
     # Leave time for setup and incident reporting during a persistent outage.
     timeout-minutes: 16
     steps:

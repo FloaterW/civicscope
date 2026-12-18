@@ -68,6 +68,65 @@ describe("transit route payloads", () => {
     expect(isTransitFeatureCollection(validRoutes)).toBe(true);
   });
 
+  it("keeps UP Express independent of shared GO stations and filters", () => {
+    const up = {
+      ...validRoutes.features[0],
+      properties: {
+        agency: "UP Express", route_name: "UP", route_long_name: "Union Pearson Express",
+        route_type: "Train", color: "#006B73", transit_category: "up_express"
+      }
+    };
+    const routes = { ...validRoutes, features: [up] };
+    if (!isTransitFeatureCollection(routes)) throw new Error("UP Express must be a valid category");
+    expect(transitRouteLabels(routes)).toEqual(["UP Express — Route UP — Union Pearson Express"]);
+    expect(transitFiltersForRoutes(routes)).toEqual({ ...TRANSIT_FILTERS_OFF, up_express: true });
+    expect(transitFiltersForRoutes(routes, { ...TRANSIT_FILTERS_OFF, go_transit: true }))
+      .toEqual(TRANSIT_FILTERS_OFF);
+    expect(buildTransitFilter(transitFiltersForRoutes(routes))).toEqual(["==", "transit_category", "up_express"]);
+  });
+
+  it("recognizes the Oakville Transit overlay category", () => {
+    const routes = {
+      ...validRoutes,
+      features: [{
+        ...validRoutes.features[0],
+        properties: { agency: "Oakville Transit", color: "#30589C", transit_category: "oakville" }
+      }]
+    };
+    if (!isTransitFeatureCollection(routes)) throw new Error("Oakville Transit must be a valid category");
+    expect(transitFiltersForRoutes(routes)).toEqual({ ...TRANSIT_FILTERS_OFF, oakville: true });
+    expect(buildTransitFilter(transitFiltersForRoutes(routes))).toEqual(["==", "transit_category", "oakville"]);
+  });
+
+  it("limits route details to the active overlay filters, including an empty selection", () => {
+    const oakville = {
+      ...validRoutes.features[0],
+      properties: { agency: "Oakville Transit", route_name: "5", color: "#30589C", transit_category: "oakville" }
+    };
+    const routes = { ...validRoutes, features: [...validRoutes.features, oakville, oakville] };
+    if (!isTransitFeatureCollection(routes)) throw new Error("Mixed routes must be valid");
+    expect(transitRouteLabels(routes, TRANSIT_FILTERS_ON)).toEqual([
+      "Oakville Transit — Route 5", "TTC — Route 1 — Yonge–University"
+    ]);
+    expect(transitRouteLabels(routes, { ...TRANSIT_FILTERS_OFF, oakville: true }))
+      .toEqual(["Oakville Transit — Route 5"]);
+    expect(transitRouteLabels(routes, TRANSIT_FILTERS_OFF)).toEqual([]);
+  });
+
+  it("rejects broken geometry and route labels before map rendering", () => {
+    const feature = validRoutes.features[0];
+    const withGeometry = (coordinates: unknown) => ({
+      ...validRoutes, features: [{ ...feature, geometry: { ...feature.geometry, coordinates } }]
+    });
+    expect(isTransitFeatureCollection(withGeometry([[0, 0]]))).toBe(false);
+    expect(isTransitFeatureCollection(withGeometry([[0, 0], [0, 93]]))).toBe(false);
+    expect(isTransitFeatureCollection(withGeometry([[0, 0], [Number.NaN, 0]]))).toBe(false);
+    expect(isTransitFeatureCollection({
+      ...validRoutes,
+      features: [{ ...feature, properties: { ...feature.properties, route_name: 7 } }]
+    })).toBe(false);
+  });
+
   it("rejects empty and malformed transit payloads", () => {
     expect(isTransitFeatureCollection({ type: "FeatureCollection", features: [] })).toBe(false);
     expect(isTransitFeatureCollection({ type: "FeatureCollection", features: [{}] })).toBe(false);

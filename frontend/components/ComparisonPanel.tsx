@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, Link as LinkIcon, Plus, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -18,27 +18,19 @@ import { formatChartLabel } from "@/lib/chart-format";
 import { COMPARISON_BAR_COLOR } from "@/lib/colors";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
 import { isTransitMetric, transitAgencyNames, transitSnapshotDate } from "@/lib/transit";
+import attribution from "@/data/transit-attribution.json";
 import type { CompareResponse, Geography, GeographyLevel, MetricKey, TransitSnapshot } from "@/types";
 import { MetricTooltip } from "./MetricTooltip";
 
-function exportMetricLabel(metric: MetricKey): string {
-  return metric === "median_income" ? "Median household income" : metric === "average_rent_total" ? "Average rent" : metric === "housing_starts_total" ? "Housing starts" : metric === "housing_completions" ? "Housing completions" : getMetricLabel(metric);
-}
-
-function provenanceLabel(row?: string[]): string {
-  if (!row || row[5] === "unavailable") return "Unavailable";
-  if (row[5] === "estimated_parent") return "Estimated from parent tract";
-  if (row[5] === "estimated") return "Estimated";
-  if (row[4].includes("Inherited")) return "Parent municipality";
-  if (row[4].includes("survey-zone")) return "Survey-zone value";
-  return row[5].replaceAll("_", " ");
-}
+import { exportMetricLabel, provenanceLabel } from "@/lib/reporting";
 
 type Props = {
   comparison: CompareResponse | null;
   metric: MetricKey;
   geographyLevel: GeographyLevel;
   loading: boolean;
+  loadingNotice?: ReactNode;
+  pendingRowCount?: number;
   displayYear?: number;
   isUserSelection?: boolean;
   transitSnapshot?: TransitSnapshot;
@@ -61,7 +53,7 @@ function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [nu
   return [Math.min(0, minimum), minimum === 0 && maximum === 0 ? 1 : Math.max(0, maximum)];
 }
 
-export function ComparisonPanel({ comparison, metric, geographyLevel, loading, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
+export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, pendingRowCount = 0, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
   // Let Recharts manage pointer and keyboard activation. Only override it when
   // dismissing a tooltip; Recharts 3 no longer sends keyboard input to onMouseMove.
   const [chartTooltipDismissed, setChartTooltipDismissed] = useState(false);
@@ -143,7 +135,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
     if (!comparison) return;
     const metricLabel = getMetricLabel(metric);
     const transitHeaders = isTransit
-      ? ["Transit coverage", "Included agencies", "Missing agencies", "Snapshot date"]
+      ? ["Transit coverage", "Included agencies", "Missing agencies", "Snapshot date", "Transit attribution"]
       : [];
     const rows = [[
       "Area",
@@ -174,7 +166,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
               transitSnapshot?.coverage_status ?? "unknown",
               transitAgencyNames(transitSnapshot?.included_agencies),
               transitAgencyNames(transitSnapshot?.missing_agencies),
-              transitSnapshotDate(transitSnapshot)
+              transitSnapshotDate(transitSnapshot),
+              [attribution.metrolinx, attribution.oakville, attribution.oakvilleLicense].join(" ")
             ]
           : []),
         ...(showsRentRatio ? [item.metrics.rent_to_income_ratio != null ? String(item.metrics.rent_to_income_ratio) : ""] : [])
@@ -216,9 +209,10 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
           <button type="button" className={actionClass} onClick={copyViewLink}>
             <LinkIcon className="h-3.5 w-3.5" aria-hidden="true" />Copy view link
           </button>
-          {hasRows && (
+          {(hasRows || loading) && (
             <button
               type="button"
+              disabled={!hasRows}
               onClick={handleExportCsv}
               className={actionClass}
               aria-label="Export comparison data as CSV"
@@ -286,12 +280,16 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
         >
           {loading && !hasChartData ? (
             <div className="flex h-full flex-col items-center justify-center gap-2">
-              <div className="skeleton h-4 w-48" />
-              <div className="flex w-full items-end justify-center gap-3 pt-4">
-                {[0.6, 0.85, 0.45, 0.7, 0.55].map((h, i) => (
-                  <div key={i} className="skeleton w-10" style={{ height: `${h * 140}px` }} />
-                ))}
-              </div>
+              {loadingNotice ?? (
+                <>
+                  <div className="skeleton h-4 w-48" />
+                  <div className="flex w-full items-end justify-center gap-3 pt-4">
+                    {[0.6, 0.85, 0.45, 0.7, 0.55].map((h, i) => (
+                      <div key={i} className="skeleton w-10" style={{ height: `${h * 140}px` }} />
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           ) : !hasChartData ? (
             <div className="grid h-full place-items-center text-sm text-civic-muted">
@@ -420,6 +418,21 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, d
               })}
             </tbody>
           </table>
+          {loading && !hasRows && (
+            // Match the cell padding, value and source line without exposing
+            // placeholder rows to screen readers or downloads.
+            <div aria-hidden="true">
+              {Array.from({ length: pendingRowCount }, (_, index) => (
+                <div key={index} className="flex items-center justify-between border-t border-civic-line px-3 py-2">
+                  <div className="h-3 w-1/3 rounded-sm bg-civic-subtle" />
+                  <div className="flex h-9 w-1/4 flex-col items-end justify-center gap-1">
+                    <div className="h-3 w-full rounded-sm bg-civic-subtle" />
+                    <div className="h-2 w-2/3 rounded-sm bg-civic-subtle" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

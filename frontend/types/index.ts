@@ -86,6 +86,8 @@ export type MetricValues = {
 
 export type CmhcMetricValues = {
   year: number;
+  /** Individual October survey fields marked grade D by CMHC. */
+  rms_cautions?: MetricKey[];
   vacancy_rate: number | null;
   average_rent_total: number | null;
   average_rent_bachelor: number | null;
@@ -95,6 +97,8 @@ export type CmhcMetricValues = {
   turnover_rate: number | null;
   availability_rate: number | null;
   rental_universe: number | null;
+  /** Counts can be published directly for a tract even when rents cover a larger area. */
+  rental_universe_source?: "official" | "estimated" | null;
   housing_starts_total: number | null;
   housing_starts_single: number | null;
   housing_starts_semi: number | null;
@@ -109,14 +113,14 @@ export type CmhcMetricValues = {
    * - "official": real CMHC census-tract value (incl. a parent tract that recorded 0)
    * - "estimated_parent": allocated from a real CMHC parent tract (2016→2021 split)
    * - "estimated": renter-share allocation from the parent municipality */
-  starts_source?: CmhcCountSource;
-  completions_source?: CmhcCountSource;
+  starts_source?: CmhcCountSource | null;
+  completions_source?: CmhcCountSource | null;
   /** When set, CMHC reports this municipality as part of a combined Rental
    * Market Survey zone, so its rental values are shared across the named
    * municipalities (real survey granularity, not duplicated data). */
   survey_zone?: string | null;
-  vacancy_rate_source?: CmhcRmsSource;
-  average_rent_total_source?: CmhcRmsSource;
+  vacancy_rate_source?: CmhcRmsSource | null;
+  average_rent_total_source?: CmhcRmsSource | null;
   other_rms_source?: CmhcRmsSource;
 };
 

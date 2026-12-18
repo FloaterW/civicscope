@@ -93,6 +93,7 @@ geoid,zone_code,zone_name,match_type
 5320206.00,04,Clarington,direct
 5350001.00,02,Toronto (East),direct
 5350002.00,01,Toronto (Central),direct
+5350003.00,04,Toronto (West),direct
 5350004.00,04,Toronto (West),direct
 5350005.00,04,Toronto (West),direct
 5350006.00,04,Toronto (West),direct
@@ -328,6 +329,7 @@ geoid,zone_code,zone_name,match_type
 5350195.02,09,East York,direct
 5350196.01,09,East York,direct
 5350196.02,09,East York,direct
+5350200.01,05,Etobicoke (South),direct
 5350200.02,05,Etobicoke (South),direct
 5350201.00,05,Etobicoke (South),direct
 5350202.00,05,Etobicoke (South),direct
@@ -341,6 +343,7 @@ geoid,zone_code,zone_name,match_type
 5350209.00,05,Etobicoke (South),direct
 5350210.01,05,Etobicoke (South),direct
 5350210.03,05,Etobicoke (South),direct
+5350210.04,05,Etobicoke (South),direct
 5350211.00,05,Etobicoke (South),direct
 5350212.00,05,Etobicoke (South),direct
 5350213.01,05,Etobicoke (South),direct
@@ -867,6 +870,7 @@ geoid,zone_code,zone_name,match_type
 5350473.03,26,"Aurora, Newmkt, Whit-St.",direct
 5350474.00,26,"Aurora, Newmkt, Whit-St.",direct
 5350475.00,26,"Aurora, Newmkt, Whit-St.",direct
+5350476.02,26,"Aurora, Newmkt, Whit-St.",direct
 5350500.01,18,Mississauga (South),direct
 5350500.02,18,Mississauga (South),direct
 5350501.01,18,Mississauga (South),direct

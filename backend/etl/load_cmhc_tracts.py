@@ -12,6 +12,9 @@ exportType=csv. Returns a latin1 multi-section CSV. CT tables use the ".11"
 breakdown suffix; CMHC returns short CT ids (e.g. "0001.00") that map to our CTUID
 by prepending the CMA prefix.
 
+For 2023–25 completions the annual table is archived. Use separately reviewed
+monthly histories from 1.2.2, reconciled for every month across the full CMA.
+
 Usage:
   python etl/load_cmhc_tracts.py --self-test          # offline parser test
   python etl/load_cmhc_tracts.py --generate-csv [--years 2018 ... ]  # live pull
@@ -25,6 +28,7 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -35,9 +39,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from etl.cmhc_geography import CMA_PREFIX, check_cma_directory
+from etl.cmhc_geography import CMA_PREFIX, check_cma_directory, verify_construction_ids
+from etl.verify_cmhc_completions import YEARS as MONTHLY_COMPLETION_YEARS, reviewed_annual_counts
 
 HMIP_EXPORT = "https://www03.cmhc-schl.gc.ca/hmip-pimh/en/TableMapChart/ExportTable"
+CANONICAL_OUTPUT = PROJECT_ROOT / "app/data/cmhc_ct_metrics.csv"
+RELEASE_YEARS = tuple(range(2018, 2026))
 
 # metric -> (census-tract table code, published-CMA-total table code for the
 # validation gate). Both verified: CT sum equals the published total.
@@ -50,10 +57,12 @@ _CT_SHORT = re.compile(r"^\d{4}\.\d{2}$")
 
 
 def _to_int(cell: str) -> int | None:
-    v = (cell or "").replace(",", "").replace("$", "").strip()
-    if v == "" or v in ("**", "x", "n/a", "-"):
+    v = (cell or "").strip()
+    if v.lower() in ("", "**", "x", "n/a", "-", "--", ".."):
         return None
-    return int(v) if v.lstrip("-").isdigit() else None
+    if not re.fullmatch(r"-?(?:\d+|\d{1,3}(?:,\d{3})+)", v):
+        raise ValueError(f"Invalid CMHC construction count {v!r}")
+    return int(v.replace(",", ""))
 
 
 def parse_ct_table(text: str) -> dict[str, int]:
@@ -62,7 +71,7 @@ def parse_ct_table(text: str) -> dict[str, int]:
     Picks the "All" column from the dwelling-type header row. Suppressed/blank
     cells are skipped (absent), not coerced to zero.
     """
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text), strict=True)
     header: list[str] | None = None
     all_idx: int | None = None
     out: dict[str, int] = {}
@@ -94,7 +103,7 @@ def parse_published_total(text: str) -> int | None:
     summary row, or the sum of the named rows. We sum named rows and also accept
     the explicit summary row when present.
     """
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text), strict=True)
     header: list[str] | None = None
     all_idx: int | None = None
     named_sum = 0
@@ -114,11 +123,15 @@ def parse_published_total(text: str) -> int | None:
         if val is None:
             continue
         if first == "":  # the blank-named summary/total row
+            if summary is not None:
+                raise ValueError("Duplicate CMHC provincial summary")
             summary = val
         elif first not in ("Source", "Notes"):
             named_sum += val
             named_rows += 1
     if summary is not None:
+        if named_rows and summary != named_sum:
+            raise ValueError("CMHC named rows disagree with the published total")
         return summary
     # ``named_rows`` distinguishes a genuine zero total from "no parseable rows":
     # only return a number when we actually saw at least one named data row, so
@@ -151,6 +164,40 @@ def _fetch(table_id: str, cma_id: str, year: int) -> str:
     raise AssertionError("unreachable")
 
 
+def _validate_annual_export(data: str, measure: str, breakdown: str, year: int, context: str) -> int:
+    """Cross-check the table, period, dwelling columns, and named Ontario control."""
+    lines = data.splitlines()
+    vintage = 2016 if year < 2021 else 2021
+    if (len(lines) < 5 or f"{measure} by Dwelling Type by {breakdown}" not in lines[0]
+            or lines[1].strip() != f"{year} Intended Markets - All"
+            or lines[2] != ",Single,Semi-Detached,Row,Apartment,All,"
+            or f'"CMA, CA and CSD definitions are based on {vintage} Census Geography Definitions"' not in lines
+            or lines.count("Source,CMHC Starts and Completions Survey") != 1):
+        raise ValueError(f"Unexpected CMHC table, source or period ({context})")
+    seen = set()
+    summary = None
+    for row in csv.reader(lines[3:], strict=True):
+        if not row or row == ["Notes"]:
+            break
+        name = row[0].strip()
+        if name in seen or len(row) != 7 or row[-1]:
+            raise ValueError(f"Duplicate or truncated CMHC construction row ({context})")
+        if name and breakdown == "Census Tract" and not _CT_SHORT.fullmatch(name):
+            raise ValueError(f"Unexpected CMHC tract ID ({context})")
+        if name and breakdown == "Provinces" and name != "Ontario":
+            raise ValueError(f"Expected Ontario construction figures ({context})")
+        seen.add(name)
+        single, semi, terraced, apartments, count = (_to_int(field) for field in row[1:6])
+        components = (single, semi, terraced, apartments)
+        if None in components or any(value < 0 for value in components) or sum(components) != count:
+            raise ValueError(f"CMHC dwelling counts disagree for {name or 'total'} ({context})")
+        if not name:
+            summary = count
+    if summary is None or (breakdown == "Provinces" and "Ontario" not in seen):
+        raise ValueError(f"Missing CMHC construction control ({context})")
+    return summary
+
+
 def fetch_validated_slice(metric: str, cma_id: str, year: int) -> dict[str, int] | None:
     """Fetch one (metric, CMA, year) census-tract slice, gated on validation.
 
@@ -178,13 +225,8 @@ def fetch_validated_slice(metric: str, cma_id: str, year: int) -> dict[str, int]
     ct_sum = sum(ct_rows.values())
     total_response = _fetch(total_code, cma_id, year)
     measure = "Starts" if metric == "housing_starts_total" else "Completions"
-    for data, breakdown in [(response, "Census Tract"), (total_response, "Provinces")]:
-        header = data.splitlines()[:2]
-        if (len(header) != 2 or f"{measure} by Dwelling Type by {breakdown}" not in header[0]
-                or header[1].strip() != f"{year} Intended Markets - All"):
-            raise ValueError(f"Unexpected CMHC table or period ({context})")
-    if not any(line.startswith("Ontario,") for line in total_response.splitlines()):
-        raise ValueError(f"Missing Ontario totals ({context})")
+    tract_summary = _validate_annual_export(response, measure, "Census Tract", year, context)
+    _validate_annual_export(total_response, measure, "Provinces", year, context)
     published = parse_published_total(total_response)
     if published is None:
         # CT rows exist but the published total could not be parsed (e.g. an
@@ -193,10 +235,10 @@ def fetch_validated_slice(metric: str, cma_id: str, year: int) -> dict[str, int]
             f"VALIDATION ABORTED {metric} CMA {cma_id} {year}: CT table has "
             f"{len(ct_rows)} rows but the published CMA total could not be parsed."
         )
-    if ct_sum != published:
+    if ct_sum != published or tract_summary != published:
         raise ValueError(
             f"VALIDATION FAILED {metric} CMA {cma_id} {year}: "
-            f"CT sum {ct_sum} != published total {published}"
+            f"CT sum {ct_sum}, summary {tract_summary}, published total {published}"
         )
     return ct_rows
 
@@ -291,7 +333,63 @@ def _load_seed_tracts() -> tuple[set[str], dict[str, int]]:
 #   estimated_parent  - allocated from a real CMHC parent tract (split estimate)
 # (A tract absent from this file keeps the API's municipal allocation, "estimated".)
 SOURCE_COLUMNS = {m: f"{m}_source" for m in METRICS}
+ANNUAL_COLUMNS = ["geoid", "year", *(field for metric in METRICS for field in (metric, SOURCE_COLUMNS[metric]))]
 MIN_TRACT_COVERAGE_PCT = 90.0
+
+
+def reconcile_municipal_counts(path: Path, geographies: list[dict], metrics: list[dict]) -> None:
+    """Check direct totals and require a non-negative residual on earlier boundaries."""
+    cities = {g["name"]: g["geoid"] for g in geographies if g["type"] == "municipality"}
+    parents = {g["geoid"]: cities[g["county"]] for g in geographies if g["type"] == "census_tract"}
+    expected = {(geoid, year) for geoid in parents for year in MONTHLY_COMPLETION_YEARS}
+    seen = set()
+    totals = Counter()
+    matched = Counter()
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        if reader.fieldnames != ANNUAL_COLUMNS:
+            raise ValueError("Unexpected CMHC annual construction header")
+        for row in reader:
+            if None in row or None in row.values():
+                raise ValueError("Unexpected CMHC annual construction row shape")
+            geoid, year = row["geoid"], int(row["year"])
+            key = geoid, year
+            if key in seen or geoid not in parents or year not in RELEASE_YEARS:
+                raise ValueError(f"Unexpected or duplicate CMHC construction row for {key}")
+            seen.add(key)
+            matched[parents[geoid], year] += 1
+            for metric, column in SOURCE_COLUMNS.items():
+                source, value = row[column], row[metric]
+                if not value.isdecimal() or source not in {"official", "estimated_parent"}:
+                    raise ValueError(f"Invalid CMHC tract {metric} or source for {key}")
+                if key in expected and source != "official":
+                    raise ValueError(f"Missing direct CMHC tract {metric} for {key}")
+                totals[parents[geoid], year, metric] += int(value)
+    if not expected or expected - seen:
+        raise ValueError("Incomplete CMHC construction coverage under 2021 boundaries")
+
+    # Brock and Scugog are outside the three metropolitan tract rosters.
+    covered = Counter(parents.values())
+    years = {year for _, year in seen}
+    controls = {}
+    for row in metrics:
+        if row["geoid"] not in covered or row["year"] not in years:
+            continue
+        for metric in METRICS:
+            key = row["geoid"], row["year"], metric
+            if key in controls or type(row.get(metric)) is not int:
+                raise ValueError(f"Missing or duplicate CMHC municipal construction control for {key}")
+            controls[key] = row[metric]
+    if len(controls) != len(covered) * len(years) * len(METRICS):
+        raise ValueError("Missing CMHC municipal construction control")
+    failed = []
+    for key, published in controls.items():
+        city, year, _ = key
+        residual = published - totals[key]
+        if residual < 0 or (residual > 0 and matched[city, year] == covered[city]):
+            failed.append(key)
+    if failed:
+        raise ValueError(f"Tract construction totals do not reconcile with municipalities {failed[:5]}")
 
 
 def validate_generation_coverage(
@@ -332,6 +430,10 @@ def generate_csv(
     requested_years = metric_years if metric_years is not None else {m: years for m in METRICS}
     if set(requested_years) != set(METRICS) or any(not values for values in requested_years.values()):
         raise ValueError("Every CMHC metric requires explicit nonempty supported years")
+    if output.resolve() == CANONICAL_OUTPUT.resolve() and (
+        allow_partial or any(set(coverage) != set(RELEASE_YEARS) for coverage in requested_years.values())
+    ):
+        raise ValueError("Partial years cannot replace the packaged CMHC tract data. Set a different --output.")
     our, renter = _load_seed_tracts()
     our_by_prefix: dict[str, list[str]] = {}
     for geoid in our:
@@ -341,11 +443,17 @@ def generate_csv(
     rows: dict[tuple[str, int], dict[str, tuple[int, str]]] = {}
     validated, skipped_empty = [], []
     counts = {"official": 0, "estimated_parent": 0}
+    monthly = None
     for metric in METRICS:
         for cma_id, prefix in CMA_PREFIX.items():
             our_in_cma = our_by_prefix.get(prefix, [])
             for year in sorted(set(requested_years[metric])):
-                sl = fetch_validated_slice(metric, cma_id, year)
+                if metric == "housing_completions" and year in MONTHLY_COMPLETION_YEARS:
+                    if monthly is None:
+                        monthly = reviewed_annual_counts()
+                    sl = monthly[cma_id][year]
+                else:
+                    sl = fetch_validated_slice(metric, cma_id, year)
                 if sl is None:
                     skipped_empty.append((metric, cma_id, year))
                     continue
@@ -353,16 +461,17 @@ def generate_csv(
                 resolved = resolve_cma_slice(sl, our_in_cma, prefix, renter)
                 # Coverage across all years can hide an entire wrong CMA or
                 # year. Guard the observed minimum direct-match coverage in
-                # 2018-22. The 2023+ starts tables match every 2021 ID directly.
+                # 2018-22. Both 2023–25 series must match every 2021 ID directly.
                 exact = {prefix + short for short in sl}
                 min_coverage = {"535": 0.90, "532": 0.83, "537": 0.85}[prefix]
                 if not allow_partial and (
                     not our_in_cma
                     or len(exact.intersection(our_in_cma)) < min_coverage * len(our_in_cma)
-                    or (metric == "housing_starts_total" and year >= 2023
-                        and not exact.issuperset(our_in_cma))
+                    or (year >= 2023 and not exact.issuperset(our_in_cma))
                 ):
                     raise ValueError(f"Insufficient CMHC tract matches for {metric}/CMA {cma_id}/{year}")
+                if year in MONTHLY_COMPLETION_YEARS:
+                    verify_construction_ids(cma_id, sl)
                 for geoid, (val, source) in resolved.items():
                     rows.setdefault((geoid, year), {})[metric] = (val, source)
                     counts[source] += 1
@@ -377,19 +486,23 @@ def generate_csv(
         allow_partial=allow_partial,
     )
 
-    fields = ["geoid", "year"]
-    for m in METRICS:
-        fields += [m, SOURCE_COLUMNS[m]]
     temporary_output = output.with_suffix(f"{output.suffix}.tmp")
     with temporary_output.open("w", newline="", encoding="utf-8") as fh:
-        w = csv.writer(fh)
-        w.writerow(fields)
+        w = csv.writer(fh, lineterminator="\n")
+        w.writerow(ANNUAL_COLUMNS)
         for (geoid, year), metrics in sorted(rows.items()):
             cells: list[Any] = [geoid, year]
             for m in METRICS:
                 val, source = metrics.get(m, (None, None))
                 cells += ["" if val is None else val, source or ""]
             w.writerow(cells)
+    if output.resolve() == CANONICAL_OUTPUT.resolve():
+        data = CANONICAL_OUTPUT.parent
+        reconcile_municipal_counts(
+            temporary_output,
+            json.loads((data / "demo_seed.json").read_bytes())["geographies"],
+            json.loads((data / "cmhc_seed.json").read_bytes())["metrics"],
+        )
     temporary_output.replace(output)
 
     return {
@@ -425,7 +538,7 @@ def main() -> None:
     p.add_argument("--years", type=int, nargs="+")
     p.add_argument("--starts-years", type=int, nargs="+")
     p.add_argument("--completions-years", type=int, nargs="+")
-    p.add_argument("--output", type=Path, default=PROJECT_ROOT / "app" / "data" / "cmhc_ct_metrics.csv")
+    p.add_argument("--output", type=Path, default=CANONICAL_OUTPUT)
     p.add_argument(
         "--allow-partial",
         action="store_true",
@@ -437,8 +550,7 @@ def main() -> None:
         _self_test()
         return
     if args.generate_csv:
-        canonical_output = PROJECT_ROOT / "app" / "data" / "cmhc_ct_metrics.csv"
-        if args.allow_partial and args.output.resolve() == canonical_output.resolve():
+        if args.allow_partial and args.output.resolve() == CANONICAL_OUTPUT.resolve():
             p.error(
                 "--allow-partial requires an explicit noncanonical --output path; "
                 "partial diagnostics cannot replace the packaged CSV."
@@ -451,10 +563,7 @@ def main() -> None:
             "housing_completions": args.completions_years,
         } if args.starts_years else None
         if args.years is None and metric_years is None:
-            metric_years = {
-                "housing_starts_total": list(range(2018, 2026)),
-                "housing_completions": list(range(2018, 2023)),
-            }
+            metric_years = {metric: list(RELEASE_YEARS) for metric in METRICS}
         years = args.years or sorted(set().union(*metric_years.values()))
         check_cma_directory()
         report = generate_csv(years, args.output, allow_partial=args.allow_partial, metric_years=metric_years)

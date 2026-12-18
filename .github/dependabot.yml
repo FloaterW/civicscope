@@ -7,6 +7,10 @@ updates:
     # Revisit when the active Next/ESLint integration officially supports TS7.
     # Do not disable lint or override peer compatibility to merge this migration.
     ignore:
+      # The current import, JSX accessibility and React plugins support ESLint
+      # through version 9. Revisit the major upgrade as those peers change.
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
       - dependency-name: typescript
         versions: [">=7.0.0 <8.0.0"]
       # Runtime and CI use Node 22; newer type majors can expose unavailable APIs.
@@ -21,7 +25,16 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
+    # The .in files are compiler inputs. Recompiling them on the bot's Linux
+    # host loses Windows pins. Review the three installed hash locks directly.
+    exclude-paths:
+      - "requirements.in"
+      - "requirements-dev.in"
     groups:
+      # pdfplumber pins one exact pdfminer.six release, whose version is a date.
+      # Keep them together even if that date looks like a major version bump.
+      trreb-pdf-readers:
+        patterns: ["pdfplumber", "pdfminer.six", "pdfminer-six"]
       backend-dependencies:
         patterns: ["*"]
         update-types: ["minor", "patch"]

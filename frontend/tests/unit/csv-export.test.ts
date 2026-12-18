@@ -54,6 +54,19 @@ const transitSnapshot: TransitSnapshot = {
 };
 
 describe("buildGeographyExportRows", () => {
+  it("omits tract-only metrics and avoids publication claims for absent municipal observations", () => {
+    const rows = buildGeographyExportRows("municipality", metrics, {
+      ...cmhc, vacancy_rate: null, vacancy_rate_source: null,
+      average_rent_2br: null, unabsorbed_units: null
+    }, 2023, transitSnapshot);
+    expect(rows.some(row => row[0].startsWith("Transit"))).toBe(false);
+    for (const name of ["Vacancy rate", "2-bedroom rent", "Unabsorbed units"]) {
+      const row = rows.find(item => item[0] === name);
+      expect(row?.[1]).toBe("");
+      expect(row?.slice(4)).toEqual(["Suppressed or unavailable", "unavailable"]);
+    }
+  });
+
   it("does not describe missing Census figures as calculated or published", () => {
     const rows = buildGeographyExportRows("census_tract", {
       ...metrics,
@@ -111,6 +124,19 @@ describe("buildGeographyExportRows", () => {
       "Published tract value",
       "official"
     ]);
+  });
+
+  it("distinguishes direct tract stock, historical estimates and missing observations", () => {
+    function stock(input: Partial<CmhcMetricValues>) {
+      return buildGeographyExportRows("census_tract", metrics, { ...cmhc, ...input })
+        .find(row => row[0] === "Rental universe")!;
+    }
+    const published = stock({ rental_universe: 770, rental_universe_source: "official", allocated: true });
+    expect(published[1]).toBe("770");
+    expect(published.slice(3)).toEqual(["CMHC Rental Market Survey — census tract", "Published tract value", "official"]);
+    expect(stock({ rental_universe: 0, rental_universe_source: "estimated" })[5]).toBe("estimated");
+    expect(stock({ rental_universe: 11, rental_universe_source: undefined })[5]).toBe("estimated");
+    expect(stock({ rental_universe: null, rental_universe_source: null }).slice(4)).toEqual(["Suppressed or unavailable", "unavailable"]);
   });
 
   it("preserves genuine transit zeros as derived values", () => {

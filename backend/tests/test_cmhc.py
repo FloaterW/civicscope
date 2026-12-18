@@ -17,7 +17,7 @@ def test_seed_cmhc_data_reseeds_when_a_value_changed(db_session):
         .one()
     )
     official = row.vacancy_rate
-    row.vacancy_rate = official + 5.0
+    row.vacancy_rate = official + 0.1
     db_session.commit()
 
     reseeded = seed_cmhc_data(db_session)  # no force
@@ -311,19 +311,20 @@ def test_compare_includes_cmhc_metrics(client):
     assert items[0]["cmhc_metrics"]["vacancy_rate"] is not None
 
 
-def test_census_tract_cmhc_allocation(client):
-    """Recent completions still require a disclosed municipal allocation."""
+def test_recent_census_tract_completions_use_published_observations(client):
+    """The default year must retain zeroes and use the reviewed monthly series."""
     response = client.get("/api/map-data?metric=housing_completions&type=census_tract")
     assert response.status_code == 200
     payload = response.json()
     assert payload["metadata"]["metric"] == "housing_completions"
     assert payload["metadata"]["year"] == 2025
-    assert payload["metadata"]["data_quality"]["metric_status"] == "estimated"
+    assert payload["metadata"]["data_quality"]["metric_status"] == "official"
     features_with_value = [f for f in payload["features"] if f["properties"]["value"] is not None]
-    assert features_with_value
+    assert len(features_with_value) == len(payload["features"]) == 1338
+    assert any(feature["properties"]["value"] == 0 for feature in features_with_value)
     for feature in features_with_value:
         metrics = feature["properties"]["cmhc_metrics"]
-        assert metrics["completions_source"] == "estimated"
+        assert metrics["completions_source"] == "official"
         assert metrics["housing_completions"] == feature["properties"]["value"]
         assert metrics["starts_source"] == "official"
 
@@ -392,29 +393,62 @@ def test_allocated_tract_counts_conserve_municipal_totals(client, metric_key):
     } == {}
 
 
-def test_combined_zone_municipality_discloses_shared_survey_zone(client):
-    # Richmond Hill (3519038) is reported by CMHC as part of a combined RMS zone
-    # with Vaughan and King, so the API discloses survey_zone.
-    rh = client.get("/api/compare?ids=3519038").json()["items"][0]["cmhc_metrics"]
-    assert rh["survey_zone"] == "Richmond Hill / Vaughan / King"
-    # Vaughan (3519028) shares the same zone AND the same rental values.
-    van = client.get("/api/compare?ids=3519028").json()["items"][0]["cmhc_metrics"]
-    assert van["survey_zone"] == "Richmond Hill / Vaughan / King"
-    assert van["average_rent_total"] == rh["average_rent_total"]
-    assert van["vacancy_rate"] == rh["vacancy_rate"]
-    assert rh["vacancy_rate_source"] == "survey_zone"
+def test_municipalities_use_their_own_counts_and_keep_suppression(client):
+    ids = "3519038,3519028,3519049,3518013,3518039,3518020"
+    areas = client.get(f"/api/compare?ids={ids}&year=2025").json()["items"]
+    results = {item["geoid"]: item["cmhc_metrics"] for item in areas}
+    expected = {
+        "3519038": (1726, 2.4, 1819),       # Richmond Hill
+        "3519028": (None, None, 594),       # Vaughan's rates are suppressed
+        "3519049": (None, None, None),      # King has no published CSD row
+        "3518013": (1777, 4.0, 10312),      # Oshawa
+        "3518039": (1222, 0.0, 102),        # Brock has a measured zero
+        "3518020": (1436, None, 147),       # Scugog
+    }
+    for uid, (rent, vacancy, units) in expected.items():
+        row = results[uid]
+        assert row["survey_zone"] is None
+        assert row["rms_surveyed"] is (uid != "3519049")
+        assert (row["average_rent_total"], row["vacancy_rate"], row["rental_universe"]) == (rent, vacancy, units)
+        assert row["vacancy_rate_source"] == ("municipality" if vacancy is not None else None)
+        assert row["average_rent_total_source"] == ("municipality" if rent is not None else None)
+        assert row["other_rms_source"] == "municipality"
+    assert results["3518039"]["housing_completions"] == 216
+    assert results["3518039"]["unabsorbed_units"] is results["3518020"]["unabsorbed_units"] is None
+    assert results["3518020"]["housing_completions"] == 459
 
 
-def test_standalone_municipality_has_no_survey_zone(client):
-    # Toronto is its own set of zones (aggregated), not a shared combined zone.
-    tor = client.get("/api/compare?ids=3520005").json()["items"][0]["cmhc_metrics"]
+def test_suppression_and_published_municipal_rent_match_map_compare_and_history(client):
+    ids = "3518017,3518009,3524002"
+    expected = {"3518017": (1563, None), "3518009": (1641, 3.6), "3524002": (1929, 1.8)}
+    areas = client.get(f"/api/compare?type=municipality&ids={ids}&year=2024").json()["items"]
+    history = client.get(f"/api/history?type=municipality&ids={ids}").json()["items"]
+    for index, field in enumerate(("average_rent_total", "vacancy_rate")):
+        features = client.get(f"/api/map-data?metric={field}&year=2024&type=municipality").json()["features"]
+        mapped = {row["properties"]["geoid"]: row["properties"] for row in features}
+        for area, series in zip(areas, history, strict=True):
+            uid = area["geoid"]
+            assert uid == series["geoid"]
+            value = expected[uid][index]
+            assert mapped[uid]["value"] == area["cmhc_metrics"][field] == value
+            row = next(pt for pt in series["observations"] if pt["year"] == 2024)
+            assert row[field] == value
+            source = f"{field}_source"
+            assert row[source] == area["cmhc_metrics"][source] == mapped[uid]["cmhc_metrics"][source]
+            assert row[source] == ("municipality" if value is not None else None)
+
+
+def test_toronto_uses_the_direct_rent_for_each_bedroom(client):
+    tor = client.get("/api/compare?ids=3520005&year=2025").json()["items"][0]["cmhc_metrics"]
     assert tor["survey_zone"] is None
     assert tor["vacancy_rate_source"] == "municipality"
+    assert (tor["average_rent_1br"], tor["average_rent_total"]) == (1763, 1916)
+    assert tor["rental_universe"] == 282820
 
 
 def test_tract_rms_values_expose_per_field_granularity(client):
     payload = client.get(
-        "/api/map-data?metric=average_rent_total&type=census_tract&detail=display&year=2024"
+        "/api/map-data?metric=vacancy_rate&type=census_tract&detail=display&year=2023"
     ).json()
     cmhc_rows = [
         feature["properties"].get("cmhc_metrics")
@@ -422,11 +456,16 @@ def test_tract_rms_values_expose_per_field_granularity(client):
         if feature["properties"].get("cmhc_metrics")
     ]
 
-    assert any(row["average_rent_total_source"] == "survey_zone" for row in cmhc_rows)
-    assert any(
-        row["average_rent_total_source"] == "inherited_municipality"
-        for row in cmhc_rows
-    )
+    # In 2023 the rental and vacancy surveys have different suppression.
+    # Test genuine municipal fallback separately from missing observations.
+    assert len(cmhc_rows) == 1338
+    assert sum(row["vacancy_rate_source"] == "inherited_municipality" for row in cmhc_rows) == 44
+    assert any(row["vacancy_rate_source"] == "survey_zone" for row in cmhc_rows)
+    assert any(row["average_rent_total_source"] == "survey_zone" and
+               row["vacancy_rate_source"] == "inherited_municipality" for row in cmhc_rows)
+    for key in ("average_rent_total", "vacancy_rate"):
+        assert any(row[key] is None for row in cmhc_rows)
+        assert all((row[key] is None) == (row[f"{key}_source"] is None) for row in cmhc_rows)
 
 
 def test_summary_no_cmhc_blend_for_unresolvable_tract_parent(client, db_session):

@@ -1,4 +1,5 @@
 import hashlib
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -6,9 +7,24 @@ import pytest
 from etl import trreb_history as history
 from etl.trreb_archive import inventory, official_url
 from etl.trreb_annual import annual_rows
-from etl.trreb_rental import rental_rows
+from etl.trreb_rental import import_rental, rental_rows
 from etl.pilot_trreb import EXPECTED, FIELDS, GROUPS
 from etl.trreb_tables import glyph_rows, legacy_rows
+
+
+@pytest.mark.parametrize("family", ["resale", "resale_annual", "rental"])
+def test_pdf_dependency_lock_changes_invalidate_cached_extraction(monkeypatch, family):
+    from etl.trreb_parser_version import parser_version
+
+    previous = parser_version(family)
+    read = Path.read_bytes
+
+    def changed(path):
+        data = read(path)
+        return data + b"\n# new reader pins" if path.name == "trreb-runner-requirements.txt" else data
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    assert parser_version(family) != previous
 
 
 def synthetic_rows():
@@ -73,6 +89,22 @@ def test_failed_parse_has_no_values(tmp_path,monkeypatch):
     db.close()
 
 
+def test_parser_errors_without_message_cannot_validate_empty_reports(tmp_path, monkeypatch):
+    def fail(*args):
+        raise StopIteration()
+
+    monkeypatch.setattr(history, 'parse_resale', fail)
+    monkeypatch.setattr('etl.trreb_rental.parse_rental', fail)
+    db = history.connect(tmp_path / 'trreb.sqlite')
+    try:
+        source = entry(tmp_path)
+        assert history.import_report(db, tmp_path, source) == 'StopIteration'
+        assert import_rental(db, tmp_path, dict(source, family='rental', period='2020-Q1')) == 'StopIteration'
+        assert db.execute('SELECT status, error FROM reports').fetchall() == [('failed', 'StopIteration')] * 2
+    finally:
+        db.close()
+
+
 def test_new_vintage_does_not_replace_old_values(tmp_path,monkeypatch):
     monkeypatch.setattr(history,'parse_resale',lambda *args:(synthetic_rows(),3))
     db=history.connect(tmp_path/'trreb.sqlite')
@@ -121,6 +153,19 @@ def test_rental_zero_transactions_do_not_mean_free_rent():
     assert rows[0]['bedrooms'][0]['quality']=='no_transactions'
     with pytest.raises(ValueError):
         rental_rows(page,'2020-Q2')
+
+
+@pytest.mark.parametrize('count,rent,reason', [
+    ('0', '$1500', 'without transactions'),
+    ('-', '$0', 'bedroom lease count'),
+    ('1', '$0', 'Invalid rent'),
+])
+def test_rental_inconsistent_or_missing_count_requires_source_review(count, rent, reason):
+    body = 'Total Listed Total Leased Bachelor One Bedroom Avg. Lease Rate\n' + '\n'.join(
+        f'{name} 0 0 {count} {rent} 0 $0 0 $0 0 $0' for name in sorted(EXPECTED))
+    page = TextPage('SUMMARY OF RENTAL TRANSACTIONS APARTMENTS, FIRST QUARTER 2020', body)
+    with pytest.raises(ValueError, match=reason):
+        rental_rows(page, '2020-Q1')
 
 
 def test_annual_is_not_monthly_median_average():

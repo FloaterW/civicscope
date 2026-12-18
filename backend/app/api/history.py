@@ -33,6 +33,7 @@ class HistoryObservation(BaseModel):
     vacancy_rate_source: RentalSource | None = None
     average_rent_total_source: RentalSource | None = None
     survey_zone: str | None = None
+    rms_cautions: tuple[Literal["vacancy_rate", "average_rent_total"], ...] = ()
 
 
 class HistoryItem(BaseModel):
@@ -152,14 +153,9 @@ def cmhc_history(
                 real_tract=published[year].get(item.geoid) if tract else None,
                 zone_name=TRACT_ZONE_CROSSWALK.get(item.geoid) if tract else None,
             )
-            for key, source in (
-                ("housing_starts_total", "starts_source"),
-                ("housing_completions", "completions_source"),
-                ("average_rent_total", "average_rent_total_source"),
-                ("vacancy_rate", "vacancy_rate_source"),
-            ):
-                if values[key] is None:
-                    values[source] = None
+            values["rms_cautions"] = [
+                field for field in values["rms_cautions"] if field in ("vacancy_rate", "average_rent_total")
+            ]
             item.observations.append(HistoryObservation.model_validate(values))
 
     return HistoryResponse(years=HISTORY_YEARS, items=[items[key] for key in ordered_ids])

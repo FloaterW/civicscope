@@ -57,6 +57,18 @@ def test_seeded_geographies_have_valid_postgis_geometry(postgis_engine):
     assert missing_count == 0
 
 
+def test_all_postgis_export_boundaries_are_valid_after_simplification_and_rounding(postgis_engine):
+    from sqlalchemy.orm import Session
+    from app.services.postgis import load_postgis_map_geometries
+    from test_map_delivery import assert_area_shapes
+
+    with Session(postgis_engine) as session:
+        for level, count in (("municipality", 25), ("census_tract", 1338)):
+            for detail in ("display", "full"):
+                shapes = load_postgis_map_geometries(session, geography_type=level, detail=detail, year=2021)
+                assert_area_shapes(shapes, count)
+
+
 def test_full_packaged_seed_populates_application_datasets(postgis_engine):
     with postgis_engine.connect() as connection:
         geography_count = connection.execute(text("SELECT COUNT(*) FROM geographies")).scalar_one()
@@ -102,15 +114,17 @@ def test_cmhc_history_on_packaged_postgis_data(postgis_engine):
         tracts = client.get("/api/history?type=census_tract&ids=5320001.00,5370201.00,5350017.01")
     assert municipal.status_code == tracts.status_code == 200
     assert municipal.json()["years"] == tracts.json()["years"] == list(range(2018, 2026))
-    toronto, shared_zone = (item["observations"] for item in municipal.json()["items"])
+    toronto, richmond_hill = (item["observations"] for item in municipal.json()["items"])
     assert toronto[-1]["housing_starts_total"] == 10561
-    assert shared_zone[-1]["survey_zone"] == "Richmond Hill / Vaughan / King"
+    assert richmond_hill[-1]["survey_zone"] is None
+    assert richmond_hill[-1]["average_rent_total"] == 1726
+    assert richmond_hill[-1]["average_rent_total_source"] == "municipality"
     oshawa, burlington, central = (item["observations"] for item in tracts.json()["items"])
     assert (oshawa[-1]["housing_starts_total"], oshawa[-1]["average_rent_total"]) == (6, 1743)
     assert (burlington[-1]["housing_starts_total"], burlington[-1]["average_rent_total"]) == (0, 1977)
     assert central[4]["starts_source"] == "estimated_parent"
     assert central[5]["starts_source"] == "official"
-    assert central[-1]["completions_source"] == "estimated"
+    assert (central[-1]["housing_completions"], central[-1]["completions_source"]) == (206, "official")
 
 
 def test_transit_spatial_index_preserves_counts_and_zero_service_tracts(postgis_engine):

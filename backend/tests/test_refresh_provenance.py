@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.services.refresh_provenance import packaged_digest, verified_sources
+from app.services.refresh_provenance import ARTIFACTS, packaged_digest, verified_sources
 from etl.record_source_check import record_check
 from etl.refresh_candidate import digest
 
@@ -15,7 +15,13 @@ def evidence(tmp_path):
         folder.mkdir()
         (folder / "cmhc_seed.json").write_text(json.dumps({"metadata": {"source": "cmhc", "years": [2025]}, "metrics": [{"geoid": "city", "year": 2025, "rent": 1000}]}))
         (folder / "cmhc_ct_metrics.csv").write_text("geoid,year,value\ntract,2025,0\n")
-    manifest = {"sources": {"cmhc": {"last_checked_at": datetime.now(UTC).isoformat(), "artifacts": {name: {"sha256": digest(candidate / name)} for name in ("cmhc_seed.json", "cmhc_ct_metrics.csv")}}}}
+        (folder / "cmhc_tract_zone_crosswalk.csv").write_text("geoid,zone_code,zone_name,match_type\ntract,01,South,direct\n")
+        (folder / "cmhc_zone_rms.csv").write_text("zone_name,year,vacancy_rate,average_rent_total,rental_universe\nSouth,2025,1,1750,7\n")
+        (folder / "cmhc_tract_rms.csv").write_text("geoid,year,rental_universe\ntract,2025,7\n")
+    manifest = {"sources": {"cmhc": {
+        "last_checked_at": datetime.now(UTC).isoformat(),
+        "artifacts": {name: {"sha256": digest(candidate / name)} for name in ARTIFACTS["cmhc"]},
+    }}}
     (candidate / "refresh_manifest.json").write_text(json.dumps(manifest))
     return published, candidate
 
@@ -99,9 +105,10 @@ def test_rejected_older_candidate_cannot_roll_back_source_date(evidence):
         record_check("cmhc", published, candidate)
 
 
-def test_candidate_hash_mismatch_rejected(evidence):
+@pytest.mark.parametrize("artifact", ARTIFACTS["cmhc"])
+def test_candidate_hash_mismatch_rejected(evidence, artifact):
     published, candidate = evidence
-    (candidate / "cmhc_ct_metrics.csv").write_text("changed")
+    (candidate / artifact).write_text("changed")
     with pytest.raises(ValueError, match="hash mismatch"):
         record_check("cmhc", published, candidate)
 
