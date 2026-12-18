@@ -1,7 +1,7 @@
 "use client";
 
 import { Download, Link as LinkIcon, Plus, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -47,6 +47,19 @@ const defaultComparisonNouns: Record<GeographyLevel, string> = {
 
 const actionClass = "inline-flex min-h-9 items-center gap-1.5 rounded-md border border-civic-line px-2.5 py-1.5 text-xs font-medium text-civic-muted transition enabled:hover:bg-civic-subtle enabled:hover:text-civic-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel";
 
+function comparisonAction(area: Props["selectedGeography"], ids: readonly string[], level: GeographyLevel) {
+  if (ids.length >= 6) return { disabled: true, hint: "6 areas added. Remove one to add another." };
+  if (!area) return { disabled: true, hint: "Select an area on the map or in search. Compare up to 6." };
+  if (ids.includes(area.geoid)) return { disabled: true, hint: `${area.name} is already in your list. Choose another area.` };
+  if (ids.length) return { disabled: false, hint: `Add ${area.name} as area ${ids.length + 1} of 6.` };
+  return {
+    disabled: false,
+    hint: level === "municipality"
+      ? `Start with ${area.name} only. This replaces the suggested group.`
+      : `Keep ${area.name} while you choose up to 5 more tracts.`
+  };
+}
+
 function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [number, number] {
   // Bar length must represent distance from zero, even for negative-only data.
   // A cohort of reported zeros still needs a non-degenerate numeric scale.
@@ -59,6 +72,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
   const [chartTooltipDismissed, setChartTooltipDismissed] = useState(false);
   const [chartTooltipKeyboard, setChartTooltipKeyboard] = useState(false);
   const selectedContext = selectedGeography?.geoid ?? null;
+  const hintId = useId();
+  const addArea = comparisonAction(selectedGeography, pinnedIds, geographyLevel);
   const [previousSelection, setPreviousSelection] = useState(selectedContext);
   // Hydration can move/remove the hovered bar without a native mouseout.
   // Invalidate every selection transition, including a return to an earlier area,
@@ -215,7 +230,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               disabled={!hasRows}
               onClick={handleExportCsv}
               className={actionClass}
-              aria-label="Export comparison data as CSV"
+              aria-label="Export CSV for comparison"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Export CSV
@@ -229,12 +244,12 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
 
       {onPinnedIdsChange && <div className="mb-4 space-y-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={!selectedGeography || pinnedIds.length >= 6 || pinnedIds.includes(selectedGeography.geoid)}
+          <button type="button" disabled={addArea.disabled} aria-describedby={hintId}
             className={actionClass}
             onClick={() => selectedGeography && onPinnedIdsChange([...pinnedIds, selectedGeography.geoid])}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add selected area to comparison
           </button>
-          <span className="text-civic-muted">Select an area on the map or in search, then add it. Up to 6 areas.</span>
+          <span id={hintId} className="min-w-0 wrap-anywhere text-civic-muted">{addArea.hint}</span>
           {pinnedIds.length > 0 && <button type="button" className="underline text-civic-teal" onClick={() => onPinnedIdsChange([])}>Reset comparison</button>}
         </div>
         <div className="flex flex-wrap gap-2">

@@ -63,6 +63,36 @@ describe("basemap boundary filter", () => {
     expect(normalizeBasemapStyle(normalized)).toEqual(normalized);
   });
 
+  it.each(["highway-shield-non-us", "highway-shield-us-interstate", "road_shield_us"])(
+    "skips invalid route lengths in %s without altering the other shield rules", id => {
+      const shield: SymbolLayerSpecification = {
+        id, type: "symbol", source: "openmaptiles", "source-layer": "transportation_name",
+        filter: ["all", ["<=", ["get", "ref_length"], 6],
+          ["==", ["geometry-type"], "LineString"], ["==", ["get", "network"], "example"]]
+      };
+      const original = { ...style, layers: [shield] };
+      const normalized = normalizeBasemapStyle(original);
+      const compiled = featureFilter((normalized.layers[0] as SymbolLayerSpecification).filter, "test");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const matches = (length: unknown, network = "example") =>
+          compiled.filter({ zoom: 12 }, { type: "LineString", properties: { ref_length: length, network } });
+        for (const length of [undefined, null, "3", "unknown", 7]) expect(matches(length)).toBe(false);
+        expect(matches(3)).toBe(true);
+        expect(matches(6)).toBe(true);
+        expect(matches(3, "other")).toBe(false);
+        expect(compiled.filter({ zoom: 12 }, { type: "Point", properties: { ref_length: 3, network: "example" } })).toBe(false);
+        expect(warn).not.toHaveBeenCalled();
+      } finally { warn.mockRestore(); }
+      expect(normalizeBasemapStyle(normalized)).toEqual(normalized);
+      const revised: SymbolLayerSpecification = { ...shield, filter: ["all", ["<=", ["get", "ref_length"], 8]] };
+      const other = { ...shield, id: "road-name" };
+      const untouched = normalizeBasemapStyle({ ...style, layers: [revised, other] });
+      expect(untouched.layers[0]).toBe(revised);
+      expect(untouched.layers[1]).toBe(other);
+    }
+  );
+
   it("does not override an upstream filter revision or unrelated layer", () => {
     const revised: LineLayerSpecification = { ...boundary, filter: ["==", ["get", "admin_level"], 4] };
     expect(normalizeBasemapStyle({ ...style, layers: [revised] }).layers[0]).toBe(revised);

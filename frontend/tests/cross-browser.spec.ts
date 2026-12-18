@@ -380,7 +380,7 @@ test.describe("critical cross-browser journeys", () => {
       try {
         await page.goto("/");
         await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
-        await expect(panel.getByRole("button", { name: "Export comparison data as CSV" })).toBeDisabled();
+        await expect(panel.getByRole("button", { name: "Export CSV for comparison" })).toBeDisabled();
         await page.evaluate(() => document.fonts.ready);
         await summary.hover();
         const before = (await summary.boundingBox())!;

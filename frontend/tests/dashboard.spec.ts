@@ -211,20 +211,26 @@ test.describe("CivicScope dashboard regressions", () => {
 
   test("slow API startup shows an honest loading state instead of zero regions", async ({ page }) => {
     await blockExternalMapAssets(page);
-    await page.route(`${API_BASE}/api/**`, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 1_800));
+    // Keep every initial read pending until the regional loading message
+    // has appeared. A fixed delay can expire between two browser checks.
+    const pending = Promise.withResolvers<void>();
+    await page.route(`${API_BASE}/api/**`, async route => {
+      await pending.promise;
       await route.continue();
     });
-    await page.goto("/");
-
     const summary = page.getByTestId("summary-panel");
     const map = page.getByTestId("civic-map");
-    await expect(map).toHaveAttribute("aria-busy", "true");
-    await expect(summary).toContainText("Loading GTA data");
-    await expect(summary).not.toContainText("0 GTA municipalities");
-    await expect(page.getByTestId("data-service-status")).toContainText(
-      "Still connecting to the CivicScope data service"
-    );
+    try {
+      await page.goto("/");
+      await expect(map).toHaveAttribute("aria-busy", "true");
+      await expect(summary).toContainText("Loading GTA data");
+      await expect(summary).not.toContainText("0 GTA municipalities");
+      await expect(summary.getByTestId("data-service-status")).toContainText(
+        "Still connecting to the CivicScope data service"
+      );
+    } finally {
+      pending.resolve();
+    }
     await expect(summary).toContainText("25 GTA municipalities", { timeout: 15_000 });
     await expect(map).toHaveAttribute("aria-busy", "false");
     await expect(page.getByTestId("data-service-status")).toHaveCount(0);
@@ -1136,7 +1142,7 @@ test.describe("CivicScope dashboard regressions", () => {
     );
 
     const downloadPromise = page.waitForEvent("download");
-    await comparisonPanel.getByRole("button", { name: "Export comparison data as CSV" }).click();
+    await comparisonPanel.getByRole("button", { name: "Export CSV for comparison" }).click();
     const download = await downloadPromise;
     const downloadPath = await download.path();
     expect(downloadPath).not.toBeNull();
@@ -1522,7 +1528,7 @@ test.describe("CivicScope dashboard regressions", () => {
       })
     ).toBe(true);
 
-    const exportButton = page.getByRole("button", { name: "Export comparison data as CSV" });
+    const exportButton = page.getByRole("button", { name: "Export CSV for comparison" });
     await exportButton.focus();
     expect(await exportButton.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
       "none"
