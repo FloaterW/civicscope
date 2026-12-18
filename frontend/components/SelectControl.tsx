@@ -20,7 +20,7 @@ export function SelectControl({ id, label, value, onChange, disabled, icon: Icon
         value={value}
         onChange={event => onChange(event.target.value)}
         disabled={disabled}
-        className={`block h-11 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-civic-line bg-civic-panel pr-8 text-sm font-medium text-civic-ink shadow-panel transition focus:border-civic-teal focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel disabled:cursor-default disabled:bg-civic-surface disabled:text-civic-muted disabled:opacity-100 disabled:shadow-none forced-colors:appearance-auto forced-colors:pr-1 ${compactIcon ? "pl-2 min-[380px]:pl-10" : "pl-10"}`}
+        className={`block h-11 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-civic-line bg-civic-panel pr-8 text-sm font-medium text-civic-ink shadow-panel transition-shadow focus:border-civic-teal focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel disabled:cursor-default disabled:bg-civic-surface disabled:text-civic-muted disabled:opacity-100 disabled:shadow-none forced-colors:appearance-auto forced-colors:pr-1 ${compactIcon ? "pl-2 min-[380px]:pl-10" : "pl-10"}`}
       >
         {children}
       </select>

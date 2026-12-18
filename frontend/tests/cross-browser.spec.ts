@@ -5,6 +5,35 @@ test.describe("critical cross-browser journeys", () => {
     await blockExternalMapAssets(page);
   });
 
+  test("rapid theme switches apply the panel colours together on the first frame", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
+    const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
+    await expect(toggle).toHaveAttribute("title", "Switch to dark theme");
+    await expect(page.getByLabel("CMHC data year", { exact: true })).toBeEnabled();
+    const frames = await toggle.evaluate(async (button: HTMLButtonElement) => {
+      const samples = [];
+      const controls = ["Map metric", "CMHC data year"].map(label =>
+        document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!);
+      const sample = () => ({
+        backgrounds: controls.map(control => getComputedStyle(control).backgroundColor),
+        icon: getComputedStyle(button).color
+      });
+      samples.push(sample());
+      for (let i = 0; i < 4; i++) {
+        button.click();
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        samples.push(sample());
+      }
+      return samples;
+    });
+    const light = { backgrounds: Array(2).fill("rgb(255, 255, 255)"), icon: "rgb(79, 91, 107)" };
+    const dark = { backgrounds: Array(2).fill("rgb(30, 41, 59)"), icon: "rgb(148, 163, 184)" };
+    expect(frames).toEqual([light, dark, light, dark, light]);
+    await expect(page.locator("html")).not.toHaveClass(/theme-changing/);
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("the whole dropdown is clickable and a wrapped warning keeps rental figures aligned", async ({ page }) => {
     await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
     const rental = page.locator('[data-topic="rental"]');
