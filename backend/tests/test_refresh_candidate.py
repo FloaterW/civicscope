@@ -470,6 +470,90 @@ def archive_response():
             "median_price": 855000, "sales": 23196, "property_days": 44}
 
 
+@pytest.mark.parametrize("status,headers,expected_calls", [
+    (429, {}, 1),
+    (503, {"Retry-After": "90"}, 1),
+    (503, {"retry-after": "Wed, 19 Dec 2029 15:30:00 GMT"}, 1),
+    (503, {"x-render-routing": "hibernate-wake-error"}, 2),
+])
+def test_monitor_limits_outage_requests_without_clearing_freshness(
+    monitor, monkeypatch, tmp_path, status, headers, expected_calls
+):
+    from urllib.error import HTTPError
+
+    calls = []
+
+    def read(url):
+        calls.append(url)
+        if url.startswith("https://api.example"):
+            raise HTTPError(url, status, "private response", headers, None)
+        if "trreb-archive" in url:
+            return json.dumps(archive_response()).encode(), 0.1
+        return b"CivicScope", 0.1
+
+    monkeypatch.setattr(monitor, "read", read)
+    monkeypatch.setattr(monitor.time, "sleep", MagicMock())
+    results = monitor.check("https://api.example", "https://frontend.example")
+    assert [url for url in calls if url.startswith("https://api.example")] == [
+        "https://api.example/health"
+    ] * expected_calls
+    assert monitor.time.sleep.call_count == expected_calls - 1
+    assert "private" not in json.dumps(results)
+    health, frontend, data, freshness, archive = results
+    assert health["attempts"] == expected_calls and health["http_status"] == status
+    assert all("error" not in row for row in (frontend, archive))
+    for row in (data, freshness):
+        assert row["attempts"] == 0 and row["deferred_by"] == "api_health"
+        assert "http_status" not in row
+    output, summary = tmp_path / "output", tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert monitor.report(results) == 1
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert values["freshness_result"] == "unknown"
+    assert json.loads(values["source_results"]) == {name: "unknown" for name in monitor.SOURCES}
+    assert f"HTTP {status}" in summary.read_text(encoding="utf-8")
+    assert summary.read_text(encoding="utf-8").count("NOT CHECKED after api_health") == 2
+
+
+def test_monitor_limited_website_does_not_block_api_on_another_port(monitor, monkeypatch):
+    from urllib.error import HTTPError
+
+    read = MagicMock(side_effect=[
+        (b'{"status":"ok"}', 0.1),
+        TimeoutError(),
+        HTTPError("http://localhost:3000", 429, "private", {}, None),
+        (b'{"population":100}', 0.1),
+        (b'{"geography_count":1363}', 0.1),
+    ])
+    monkeypatch.setattr(monitor, "read", read)
+    monkeypatch.setattr(monitor.time, "sleep", MagicMock())
+    results = monitor.check("http://localhost:8000", "http://localhost:3000")
+    health, frontend, data, freshness, archive = results
+    assert read.call_count == 5
+    assert all("error" not in row for row in (health, data, freshness))
+    assert frontend["attempts"] == 2 and frontend["first_failure"]["type"] == "TimeoutError"
+    assert frontend["http_status"] == 429 and archive["deferred_by"] == "frontend"
+
+
+def test_monitor_retries_one_failed_wake_then_checks_every_endpoint(monitor, monkeypatch):
+    from urllib.error import HTTPError
+
+    read = MagicMock(side_effect=[
+        HTTPError("https://api.example/health", 503, "private", {"X-Render-Routing": "hibernate-wake-error"}, None),
+        (b'{"status":"ok"}', 0.1),
+        (b"CivicScope", 0.1),
+        (b'{"population":100}', 0.1),
+        (b'{"geography_count":1363}', 0.1),
+        (json.dumps(archive_response()).encode(), 0.1),
+    ])
+    monkeypatch.setattr(monitor, "read", read)
+    monkeypatch.setattr(monitor.time, "sleep", MagicMock())
+    results = monitor.check("https://api.example", "https://frontend.example")
+    assert read.call_count == 6 and results[0]["first_failure"]["http_status"] == 503
+    assert len(results) == 5 and all("error" not in result for result in results)
+
+
 def test_monitor_preserves_http_status_without_sensitive_response(monitor, monkeypatch):
     from urllib.error import HTTPError
     def fail(url):

@@ -18,6 +18,12 @@ The frontend sends fixed error categories, operation names, timing ranges and co
 
 Production-only Vercel Web Analytics and Speed Insights integrations strip query strings and fragments. Web Analytics on Hobby was enabled on September 12, 2026; the existing Speed Insights dashboard is available and awaits the deployed integration. Stay within free plan limits; do not enable paid add-ons.
 
+When a service returns HTTP 429 or a `Retry-After` header on an error, the
+monitor stops requesting that service for the rest of the run. It also
+stops after a retry confirms a Render wake failure. The other service is
+checked independently. The run stays red, skipped endpoints are identified
+in the summary and missing freshness evidence cannot close a source incident.
+
 ## Service interruptions
 
 On December 18, 2026 the [Render incident](https://status.render.com/incidents/lylmjyylqr15)

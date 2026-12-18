@@ -7,6 +7,7 @@ import re
 import time
 import urllib.request
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 SOURCES = ("census", "cmhc", "transit")
 EXPECTED_GEOGRAPHIES = 25 + 1338
@@ -48,9 +49,31 @@ def read(url):
         return body, time.monotonic() - start
 
 
+def _pause_origin(error, attempt):
+    # A single failed wake can recover on the normal retry. Once the gateway
+    # confirms the failure, other paths on that service cannot reach the app.
+    headers = {key.lower(): value for key, value in (error.headers or {}).items()}
+    return (
+        error.code == 429
+        or bool(headers.get("retry-after"))
+        or (attempt > 0 and error.code == 503 and headers.get("x-render-routing") == "hibernate-wake-error")
+    )
+
+
 def check(api, frontend):
     results = []
-    for label, url in [("api_health", api + "/health"), ("frontend", frontend), ("data", api + "/api/summary?type=municipality"), ("freshness", api + "/api/data-status"), ("trreb_archive", frontend + "/api/trreb-archive/resale/3520005?year=2025")]:
+    paused = {}
+    for label, url in [
+        ("api_health", api + "/health"),
+        ("frontend", frontend),
+        ("data", api + "/api/summary?type=municipality"),
+        ("freshness", api + "/api/data-status"),
+        ("trreb_archive", frontend + "/api/trreb-archive/resale/3520005?year=2025"),
+    ]:
+        origin = urlsplit(url)[:2]
+        if origin in paused:
+            results.append({"check": label, "error": "Deferred", "attempts": 0, "deferred_by": paused[origin]})
+            continue
         error = None
         http_status = None
         first_failure = None
@@ -97,13 +120,19 @@ def check(api, frontend):
             except Exception as exc:
                 error = type(exc).__name__
                 http_status = exc.code if isinstance(exc, HTTPError) else None
+                if isinstance(exc, HTTPError):
+                    with exc:
+                        if _pause_origin(exc, attempt):
+                            paused[origin] = label
                 if attempt == 0:
                     first_failure = {"type": error, "seconds": round(time.monotonic() - started, 3)}
                     if http_status is not None:
                         first_failure["http_status"] = http_status
+                    if origin in paused:
+                        break
                     time.sleep(5)
         if error:
-            failure = {"check": label, "error": error, "attempts": 2, "total_seconds": round(time.monotonic() - started, 3)}
+            failure = {"check": label, "error": error, "attempts": attempt + 1, "total_seconds": round(time.monotonic() - started, 3)}
             failure["first_failure"] = first_failure
             if http_status is not None:
                 failure["http_status"] = http_status
@@ -132,8 +161,11 @@ def report(results):
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write("## CivicScope production checks\n\n")
             for result in results:
+                if "deferred_by" in result:
+                    stream.write(f"- {result['check']} — NOT CHECKED after {result['deferred_by']}\n")
+                    continue
                 if "error" in result:
-                    state = "FAILED"
+                    state = f"FAILED (HTTP {result['http_status']})" if "http_status" in result else "FAILED"
                 elif result.get("retried"):
                     state = "RECOVERED after retry"
                 else:
