@@ -92,6 +92,17 @@ describe("buildGeographyExportRows", () => {
     expect(rows.find((row) => row[0] === "Rental universe")?.[3]).toContain("CMHC Rental Market Survey");
   });
 
+  it("explains the December construction inventory and how tract estimates are assigned", () => {
+    const definition = getMetricDefinition("units_under_construction");
+    expect(definition?.source).toBe("CMHC Starts and Completions Survey (SCSS)");
+    expect(definition?.definition).toContain("end of December");
+    expect(definition?.definition).toContain("renter households");
+    const row = buildGeographyExportRows("census_tract", metrics, cmhc, 2023)
+      .find(row => row[0] === "Units under construction");
+    expect(row?.[2]).toBe("December 2023");
+    expect(row?.slice(4)).toEqual(["Allocated by renter-household share", "estimated"]);
+  });
+
   it("explains the same MAS inventory scope and December period in the UI", () => {
     const definition = getMetricDefinition("unabsorbed_units");
     expect(definition?.source).toBe("CMHC Market Absorption Survey (MAS)");

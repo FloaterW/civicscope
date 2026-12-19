@@ -170,7 +170,6 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
   // keyboard focus stable when the available space calls for rows.
   const columnSpace = Math.max(80, ...chartData.map(row => 8 + row.name.length * 6));
   const useRows = chartData.length > 1 && chartWidth < 82 + chartData.length * columnSpace;
-  const compactChartLabels = chartWidth < 480;
   const values = chartData.map(row => row.value);
   const rowScale = useRows ? zeroInclusiveDomain([Math.min(...values), Math.max(...values)]) : undefined;
   const hasRows = comparisonRows.length > 0;
@@ -393,7 +392,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
                   tick={useRows ? ({ x, y, index, payload }) => (
                     <text data-comparison-scale="" x={x} y={y} dy={11} textAnchor={index === 0 ? "start" : "end"}
                       fill="var(--chart-label)" fontSize={11}>
-                      {formatChartLabel(metric, payload.value, false)}
+                      {formatChartLabel(metric, payload.value)}
                     </text>
                   ) : { fontSize: 12, fill: "var(--chart-label)" }}
                   tickLine={false}
@@ -407,7 +406,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
                   dataKey={useRows ? "name" : undefined}
                   hide={useRows}
                   tick={{ fontSize: 12, fill: "var(--chart-label)" }}
-                  tickFormatter={useRows ? undefined : (value) => formatAxisMetric(metric, value)}
+                  tickFormatter={useRows ? undefined : (value) => formatChartLabel(metric, value, "axis")}
                   tickLine={false}
                   width={62}
                 />
@@ -444,8 +443,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
                   {!useRows && <LabelList
                     dataKey="value"
                     position="top"
-                    formatter={(value) => formatChartLabel(metric, value, compactChartLabels)}
-                    style={{ fontSize: compactChartLabels ? 10 : 11, fill: "var(--chart-label)" }}
+                    formatter={(value) => formatChartLabel(metric, value)}
+                    style={{ fontSize: 11, fill: "var(--chart-label)" }}
                   />}
                 </Bar>
               </BarChart>
@@ -523,21 +522,6 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
       </div>
     </div>
   );
-}
-
-const COMPACT_NUMBER_FORMATTER = new Intl.NumberFormat("en-CA", {
-  notation: "compact",
-  maximumFractionDigits: 1
-});
-
-function formatAxisMetric(metric: MetricKey, value: unknown): string {
-  // Recharts can pass a previous category tick while changing orientations.
-  if (typeof value !== "number" || !Number.isFinite(value)) return "";
-  const formatted = formatMetric(metric, value);
-  if (formatted.endsWith("%")) return formatted;
-  if (Math.abs(value) < 1_000) return formatted;
-  const compact = COMPACT_NUMBER_FORMATTER.format(value);
-  return formatted.startsWith("$") ? `$${compact}` : compact;
 }
 
 function ComparisonChartTooltip({

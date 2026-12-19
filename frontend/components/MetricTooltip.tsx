@@ -105,6 +105,12 @@ const metricDefinitions: Record<string, { term: string; definition: string; sour
       "The number of new dwelling units that reached completion (ready for occupancy) during the reference period. A trailing indicator of new supply entering the market.",
     source: "CMHC Starts and Completions Survey (SCSS)"
   },
+  units_under_construction: {
+    term: "Housing under construction",
+    definition:
+      "Homes still being built at the end of December in the selected year. CivicScope estimates each census tract’s count using its share of renter households in the municipality.",
+    source: "CMHC Starts and Completions Survey (SCSS)"
+  },
   unabsorbed_units: {
     term: "Unabsorbed units",
     definition:
@@ -120,13 +126,13 @@ const metricDefinitions: Record<string, { term: string; definition: string; sour
   transit_score: {
     term: "Transit access score",
     definition:
-      "A 0-100 index measuring transit service density near each census tract. Counts unique transit routes (bus, rail, streetcar) within 800m of the tract boundary, then normalizes across all GTA tracts using decile clamping. Higher scores indicate more transit options.",
+      "This score compares nearby route counts across GTA census tracts. Counts at or below the 10th percentile score 0, so a tract can score 0 even with a nearby route. Counts at or above the 90th percentile score 100.",
     source: "Derived from agency-published GTFS static feeds; current agency coverage is disclosed in the API snapshot metadata"
   },
   transit_route_count: {
     term: "Transit routes nearby",
     definition:
-      "The number of unique transit routes in the packaged agency snapshot with at least one stop within 800m of the census tract boundary.",
+      "Each route counts once if it serves at least one passenger stop inside the tract or within 800 metres of its boundary during the service week shown.",
     source: "Derived from agency-published GTFS static feeds; included and missing agencies are disclosed beside the map"
   }
 };

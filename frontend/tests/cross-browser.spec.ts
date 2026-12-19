@@ -59,6 +59,31 @@ test.describe("critical cross-browser journeys", () => {
     expect(await selection.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(320);
   });
 
+  test("construction cards explain the year-end inventory at both map levels", async ({ page }) => {
+    for (const [width, level, geoid] of [
+      [320, "census_tract", "5350400.16"],
+      [1440, "municipality", "3524001"],
+    ] as const) {
+      await page.setViewportSize({ width, height: 815 });
+      await page.goto(`/?level=${level}&metric=housing_completions&year=2025&geoid=${geoid}`);
+      const panel = page.getByTestId("detail-panel");
+      const card = panel.locator('[data-metric="units_under_construction"]');
+      await expect(card).toBeVisible();
+      const help = card.getByRole("button", { name: "What is Housing under construction?" });
+      await expect(help).toBeVisible();
+      await help.scrollIntoViewIfNeeded();
+      await help.focus();
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toContainText("end of December");
+      await expect(tooltip).toContainText("CMHC Starts and Completions Survey");
+      await expect(tooltip).toBeInViewport({ ratio: 1 });
+      await help.press("Escape");
+      await expect(tooltip).toBeHidden();
+      await expect(help).toBeFocused();
+      expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  });
+
   test("the whole dropdown is clickable and a wrapped warning keeps rental figures aligned", async ({ page }) => {
     await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
     const rental = page.locator('[data-topic="rental"]');
@@ -897,6 +922,21 @@ test.describe("critical cross-browser journeys", () => {
     ]);
     expect(eventOrder.pointerOutside).toBe(true);
     await expect(tooltip).toBeHidden();
+  });
+
+  test("small comparisons keep different rents distinct when the chart changes direction", async ({ page }) => {
+    await page.goto("/?level=municipality&metric=average_rent_total&year=2025&geoid=3520005&compare=3520005,3524001");
+    const panel = page.getByTestId("comparison-panel");
+    const values = ["$1,916", "$2,192"];
+    await expect(panel.locator("tbody .tabular-nums")).toHaveCount(2);
+    await expect(panel.locator("tbody td:nth-child(2)")).toContainText(values);
+    await page.evaluate(() => document.fonts.ready);
+    // Both bar labels previously rounded to "2K" on a 390px screen.
+    for (const width of [390, 320, 640, 335]) {
+      await page.setViewportSize({ width, height: 850 });
+      await panel.scrollIntoViewIfNeeded();
+      await expectLabelsToFit(panel, ["Toronto", "Oakville"], values);
+    }
   });
 
   test("six close rent burdens keep every place, value and table column readable", async ({ page }, testInfo) => {
