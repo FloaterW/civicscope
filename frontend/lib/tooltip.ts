@@ -23,8 +23,7 @@ export function escapeHtml(value: string): string {
  * JSON-stringified from the vector source or directly from the map response.
  * Preserve field-level Census provenance and CMHC survey reliability flags.
  *
- * Pure and dependency-light so it can be unit-tested without a browser/WebGL
- * (the pointer-driven popup is unreliable to drive in headless CI).
+ * The markup can be tested independently of WebGL and pointer events.
  */
 export function buildTooltipHtml(
   rawProperties: Record<string, unknown>,

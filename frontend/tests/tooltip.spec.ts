@@ -3,10 +3,8 @@ import { expect, test } from "@playwright/test";
 import { getMetricDefinition } from "../components/MetricTooltip";
 import { buildTooltipHtml, escapeHtml } from "../lib/tooltip";
 
-// Pure unit tests for the map hover-tooltip markup. The pointer-driven popup is
-// covered manually / in headed runs (MapLibre WebGL hit-testing is unreliable in
-// headless CI), but the part with real logic — the markup builder — is fully
-// deterministic and tested here, so CI guards the tooltip's content and format.
+// Check the markup independently of the pointer and delayed rendering tests
+// in cross-browser.spec.ts.
 
 test.describe("buildTooltipHtml", () => {
   test("renders the geography name, metric label, and formatted value", () => {

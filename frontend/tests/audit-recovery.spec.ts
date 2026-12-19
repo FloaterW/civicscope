@@ -17,10 +17,25 @@ test("regional snapshot discloses approximations and estimate methodology", asyn
 
 test("initial basemap failure keeps geography layers usable and can recover", async ({ page }) => {
   let failStyle = true;
-  await page.route("https://tiles.openfreemap.org/styles/*", route => failStyle ? route.abort() : route.fulfill({ json: localStyle }));
-  await page.goto("/?level=municipality&metric=population&geoid=3520005");
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("https://tiles.openfreemap.org/styles/*", async route => {
+    await pending;
+    return failStyle ? route.abort() : route.fulfill({ json: localStyle });
+  });
   const map = page.getByTestId("civic-map");
+  try {
+    await page.goto("/?level=municipality&metric=population&geoid=3520005", { waitUntil: "domcontentloaded" });
+    await expect(map).toHaveAttribute("data-feature-count", "25");
+    await expect(map).toHaveAttribute("aria-busy", "false");
+    await expect(map).toHaveAttribute("data-basemap-status", "loading");
+    await map.locator("canvas").hover();
+    await expect(map.locator(".civic-map-popup__name")).toHaveText("Toronto");
+  } finally {
+    release();
+  }
   await expect(map).toHaveAttribute("data-basemap-status", "fallback");
+  await expect(map).toHaveAttribute("aria-busy", "false");
   await expect(page.getByTestId("map-canvas-host")).toHaveAttribute("data-civic-layer-order", "valid");
   await expect(page.getByTestId("detail-panel")).toContainText("Toronto");
   await expect(map).toContainText("Geography boundaries and statistics still work");
@@ -30,6 +45,7 @@ test("initial basemap failure keeps geography layers usable and can recover", as
   failStyle = false;
   await map.getByRole("button", { name: "Retry background map" }).click();
   await expect(map).toHaveAttribute("data-basemap-status", "ready");
+  await expect(map).toHaveAttribute("aria-busy", "false");
   await expect(page.getByTestId("map-canvas-host")).toHaveAttribute("data-civic-layer-order", "valid");
   await expect(map).toHaveAttribute("data-selected-geoid", "3520005");
   await expect(map.getByRole("button", { name: "Retry background map" })).toHaveCount(0);
