@@ -212,31 +212,40 @@ test.describe("critical cross-browser journeys", () => {
     await expect(popup.locator(".civic-map-popup__value")).toHaveText("-3.4% (derived)");
   });
 
+  test("map stays busy until the geography is drawn on first load and after a theme change", async ({ page }) => {
+    const worker = await gateGeographyWorker(page, true);
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto("/?level=census_tract&metric=housing_starts_total&year=2022&geoid=5350400.16");
+    const map = page.getByTestId("civic-map");
+    const host = page.getByTestId("map-canvas-host");
+    const status = map.getByText("Drawing boundaries…", { exact: true });
+    for (const theme of ["light", "dark"]) {
+      if (theme === "dark") {
+        await worker.pause();
+        await page.getByRole("button", { name: "Dark theme", exact: true }).click();
+      }
+      try {
+        await expect(host).toHaveAttribute("data-map-theme", theme);
+        await expect(map).toHaveAttribute("data-feature-count", "1338");
+        await expect(map).toHaveAttribute("data-basemap-status", "ready");
+        await expect.poll(worker.queued).toBeGreaterThan(0);
+        await expect(map).toHaveAttribute("aria-busy", "true", { timeout: 3000 });
+        await expect(status).toBeVisible();
+        await expect(map.getByRole("button", { name: "Transit", exact: true })).toBeEnabled();
+      } finally {
+        await worker.release();
+      }
+      await expect(map).toHaveAttribute("aria-busy", "false");
+      await expect(status).toHaveCount(0);
+      await map.locator("canvas").hover();
+      const popup = map.locator(".civic-map-popup");
+      await expect(popup.locator(".civic-map-popup__name")).toHaveText("Markham census tract 0400.16");
+      await expect(popup.locator(".civic-map-popup__value")).toHaveText("0");
+    }
+  });
+
   test("map hover uses current year values while the geometry worker is delayed and recovers across geography levels", async ({ page }) => {
-    await page.addInitScript(() => {
-      const original = Worker.prototype.postMessage;
-      const pending: Array<() => void> = [];
-      const gate = {
-        hold: false,
-        queued: () => pending.length,
-        release: () => {
-          gate.hold = false;
-          pending.splice(0).forEach(send => send());
-        }
-      };
-      Object.assign(window, { civicWorkerGate: gate });
-      Worker.prototype.postMessage = function (...args: [unknown, (StructuredSerializeOptions | Transferable[])?]) {
-        const message = args[0] as { type?: string; data?: { source?: string } };
-        // MapLibre's LD message refreshes the GeoJSON worker. Retain the real
-        // rendered geometry/properties while React receives the next year.
-        if (gate.hold && message?.type === "LD" && message.data?.source === "civic-geographies") {
-          pending.push(() => Reflect.apply(original, this, args));
-          return;
-        }
-        Reflect.apply(original, this, args);
-      };
-    });
-    type GateWindow = Window & { civicWorkerGate: { hold: boolean; queued: () => number; release: () => void } };
+    const worker = await gateGeographyWorker(page);
     // Warm both years: cached transitions keep the existing map/worker alive,
     // unlike an uncached request whose empty loading state recreates the map.
     await page.goto("/?level=census_tract&metric=average_rent_total&year=2024&geoid=5350400.16");
@@ -267,7 +276,7 @@ test.describe("critical cross-browser journeys", () => {
     await hover("Markham census tract 0400.16");
     await expect(popup.locator(".civic-map-popup__value")).toHaveText(originalValue);
 
-    await page.evaluate(() => { (window as unknown as GateWindow).civicWorkerGate.hold = true; });
+    await worker.pause();
     try {
       await page.keyboard.press("ArrowUp");
       await expect(year).toHaveValue("2024");
@@ -275,15 +284,17 @@ test.describe("critical cross-browser journeys", () => {
       await expect(value).toContainText("$");
       await expect(value).not.toHaveText(originalValue);
       const updatedValue = (await value.innerText()).trim();
-      await expect.poll(() => page.evaluate(() => (window as unknown as GateWindow).civicWorkerGate.queued())).toBeGreaterThan(0);
+      await expect.poll(worker.queued).toBeGreaterThan(0);
+      await expect(map).toHaveAttribute("aria-busy", "true");
       await hover("Markham census tract 0400.16");
       // The worker is still holding 2025. Its old numeric properties must not
       // replace the 2024 value already shown in the selected-area details.
       await expect(popup.locator(".civic-map-popup__value")).toHaveText(updatedValue);
       await expect(popup.locator(".civic-map-popup__metric")).toHaveText("Average rent (CMHC)");
     } finally {
-      await page.evaluate(() => (window as unknown as GateWindow).civicWorkerGate.release());
+      await worker.release();
     }
+    await expect(map).toHaveAttribute("aria-busy", "false");
     await hover((await value.innerText()).trim());
     await page.getByRole("button", { name: "Municipalities", exact: true }).focus();
     await page.keyboard.press("Enter");
@@ -1214,6 +1225,38 @@ for (const pending of [false, true]) {
     await expect(table.locator("tr")).toHaveCount(5);
     expect(requests).toHaveLength(1);
   });
+}
+
+type GateWindow = Window & { civicWorkerGate: { hold: boolean; queued: () => number; release: () => void } };
+
+async function gateGeographyWorker(page: Page, hold = false) {
+  await page.addInitScript((hold) => {
+    const original = Worker.prototype.postMessage;
+    const pending: Array<() => void> = [];
+    const gate = {
+      hold,
+      queued: () => pending.length,
+      release: () => {
+        gate.hold = false;
+        pending.splice(0).forEach(send => send());
+      }
+    };
+    Object.assign(window, { civicWorkerGate: gate });
+    Worker.prototype.postMessage = function (...args: [unknown, (StructuredSerializeOptions | Transferable[])?]) {
+      const message = args[0] as { type?: string; data?: { source?: string } };
+      // Hold only MapLibre’s geography data. The style and controls can load.
+      if (gate.hold && message?.type === "LD" && message.data?.source === "civic-geographies") {
+        pending.push(() => Reflect.apply(original, this, args));
+        return;
+      }
+      Reflect.apply(original, this, args);
+    };
+  }, hold);
+  return {
+    queued: () => page.evaluate(() => (window as unknown as GateWindow).civicWorkerGate.queued()),
+    pause: () => page.evaluate(() => { (window as unknown as GateWindow).civicWorkerGate.hold = true; }),
+    release: () => page.evaluate(() => (window as unknown as GateWindow).civicWorkerGate.release())
+  };
 }
 
 async function expectLabelsToFit(panel: Locator, names: string[], values: string[]) {

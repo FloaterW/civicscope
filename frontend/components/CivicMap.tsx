@@ -283,6 +283,7 @@ export function CivicMap({
   const transitPanelRef = useRef<HTMLDivElement>(null);
   const [legendOpen, setLegendOpen] = useState(false);
   const [mapInitializationError, setMapInitializationError] = useState<string | null>(null);
+  const [drawnData, setDrawnData] = useState<MapData | null>(null);
   const [basemapStatus, setBasemapStatus] = useState<"loading" | "ready" | "fallback">("loading");
   const basemapRequestRef = useRef<AbortController | null>(null);
   const [transitFilters, setTransitFilters] = useState<TransitFilters>({
@@ -314,6 +315,7 @@ export function CivicMap({
   // ref so the tooltip always reflects the currently selected metric.
   const metricRef = useRef<MetricKey>(metric);
   const isReady = Boolean(data);
+  const drawing = Boolean(data && data !== drawnData && !mapInitializationError);
   const loadedMetric = data?.metadata.metric ?? null;
 
   // The same stepped quantile scale drives both paint and legend semantics.
@@ -347,9 +349,13 @@ export function CivicMap({
     setBasemapStatus("loading");
     // A local style makes the map useful even while the external root style is
     // slow/offline. Full style reloads reattach civic layers in style.load.
-    mapReadyRef.current = false;
-    containerRef.current?.setAttribute("data-civic-layer-order", "loading");
-    map.setStyle(fallbackBasemapStyle(theme === "dark"), { diff: false });
+    const applyStyle = (style: StyleSpecification) => {
+      mapReadyRef.current = false;
+      setDrawnData(null);
+      containerRef.current?.setAttribute("data-civic-layer-order", "loading");
+      map.setStyle(style, { diff: false });
+    };
+    applyStyle(fallbackBasemapStyle(theme === "dark"));
     const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
       const response = await fetch(BASEMAP_STYLES[theme], { signal: controller.signal });
@@ -357,14 +363,13 @@ export function CivicMap({
       const style = await response.json() as StyleSpecification;
       if (style.version !== 8 || !Array.isArray(style.layers) || !style.sources) throw new Error("Invalid basemap style");
       if (basemapRequestRef.current !== controller || mapRef.current !== map) return;
-      mapReadyRef.current = false;
-      containerRef.current?.setAttribute("data-civic-layer-order", "loading");
-      map.setStyle(normalizeBasemapStyle(style, theme === "dark"), { diff: false });
+      applyStyle(normalizeBasemapStyle(style, theme === "dark"));
       setBasemapStatus("ready");
     } catch {
       if (basemapRequestRef.current !== controller || mapRef.current !== map) return;
-      mapReadyRef.current = false;
-      map.setStyle(fallbackBasemapStyle(theme === "dark"), { diff: false });
+      // Keep an already visible local layer on a failed download. Restore
+      // it if installing a replacement style failed partway through.
+      if (!mapReadyRef.current) applyStyle(fallbackBasemapStyle(theme === "dark"));
       setBasemapStatus("fallback");
     } finally {
       clearTimeout(timeout);
@@ -470,7 +475,20 @@ export function CivicMap({
         maxZoom: 12.5
       });
 
+      // Style readiness precedes the worker's geography tiles. Wait for a
+      // rendered frame with those tiles, independently of optional street
+      // tiles and labels. Subsequent pans need no React state updates.
+      let drawn: MapData | null = null;
+      map.on("render", () => {
+        const current = latestDataRef.current;
+        if (cancelled || !mapReadyRef.current || !current || current === drawn) return;
+        if (!map.getLayer(fillLayerId) || !map.isSourceLoaded(sourceId)) return;
+        drawn = current;
+        setDrawnData(current);
+      });
       const handleStyleLoad = () => {
+        drawn = null;
+        setMapInitializationError(null);
         const latestData = latestDataRef.current ?? initialData;
         addCivicLayers(
           map,
@@ -717,7 +735,7 @@ export function CivicMap({
       }
       data-empty={dataIsEmpty ? "true" : "false"}
       role="region"
-      aria-busy={loading}
+      aria-busy={loading || drawing}
       aria-label={`Map of ${getMetricLabel(metric)} by ${
         (data?.metadata.geography_type ?? geographyLevel) === "census_tract"
           ? "census tract"
@@ -741,6 +759,13 @@ export function CivicMap({
             <div className="skeleton h-3 w-40" />
             <div className="skeleton h-3 w-28" />
           </div>
+        </div>
+      )}
+      {drawing && !loading && !dataIsEmpty && (
+        <div role="status" className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+          <span className="animate-fade-in rounded-md border border-civic-line bg-civic-panel px-3 py-2 text-sm font-medium text-civic-ink shadow-panel [animation-delay:150ms] [animation-fill-mode:backwards]">
+            Drawing boundaries…
+          </span>
         </div>
       )}
       {!data && !loading && error && (

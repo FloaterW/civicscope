@@ -101,6 +101,8 @@ test.describe("launch comparison journeys", () => {
     });
     await page.goto("/");
     await expect(page.getByTestId("civic-map").getByRole("alert")).toContainText("WebGL2");
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("aria-busy", "false");
+    await expect(page.getByText("Drawing boundaries…")).toHaveCount(0);
     await selectArea(page, "Oakville");
     const panel = page.getByTestId("comparison-panel");
     await panel.getByRole("button", { name: "Add selected area to comparison" }).click();

@@ -165,10 +165,40 @@ async function verifyReportFiles(dialog, stem, expectedTitle) {
   }
   return files;
 }
+async function verifyTractOnMap(name, map) {
+  // An API response and a loaded style can both precede the visible polygons.
+  // Check an actual hit on the selected tract before saving the map image.
+  const canvas = map.locator('canvas.maplibregl-canvas');
+  const popup = map.locator('.civic-map-popup');
+  const details = page.getByTestId('detail-panel');
+  const area = 'Markham census tract 0400.16';
+  await expect(details.getByRole('heading', { name: area, exact: true })).toBeVisible();
+  const metric = (await page.getByLabel('Map metric', { exact: true }).locator('option:checked').innerText()).trim();
+  const value = (await details.locator('[data-selected-metric] .tabular-nums').innerText()).trim();
+  await expect.poll(async () => {
+    const box = await canvas.boundingBox();
+    if (!box) return null;
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x - 1, y);
+    await page.mouse.move(x, y);
+    return popup.locator('.civic-map-popup__name').allTextContents();
+  }, { timeout: 30000, message: `Could not hover the selected tract for ${name}` }).toEqual([area]);
+  await expect(popup.locator('.civic-map-popup__metric')).toHaveText(metric);
+  await expect(popup.locator('.civic-map-popup__value')).toHaveText(value);
+  await page.mouse.move(0, 0);
+  await expect(popup).toHaveCount(0);
+  results.tractMapHovers ??= [];
+  results.tractMapHovers.push({ name, area, metric, value });
+}
 async function capture(name) {
   await page.evaluate(() => document.fonts.ready);
   const mapPanel = page.getByTestId('map-panel');
+  const map = mapPanel.getByTestId('civic-map');
   await mapPanel.scrollIntoViewIfNeeded();
+  await expect(map).toHaveAttribute('data-basemap-status', /^(ready|fallback)$/, { timeout: 30000 });
+  await expect(map.getByTestId('map-canvas-host')).toHaveAttribute('data-civic-layer-order', 'valid');
+  await expect(map).toHaveAttribute('aria-busy', 'false', { timeout: 30000 });
+  if (await map.getAttribute('data-geography-type') === 'census_tract') await verifyTractOnMap(name, map);
   await page.screenshot({ path: path.join(output, `${name}-viewport.png`), fullPage: false });
   await mapPanel.screenshot({ path: path.join(output, `${name}-map.png`) });
   await fs.writeFile(path.join(output, `${name}.yml`), await page.locator('body').ariaSnapshot());

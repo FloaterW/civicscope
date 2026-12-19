@@ -97,6 +97,13 @@ explicitly justified navigation cancellations and external map limitations.
 Unexplained application/network errors fail the run, including errors observed
 during browser cleanup.
 
+The map can receive its records before the browser has drawn any boundaries.
+The map stays busy through the first rendered frame for the current geography
+data. Optional street tiles can finish later. Before capturing each Markham
+map, the check hovers over the tract and compares the place, metric and value
+with the active selection. The `tractMapHovers` entries in `results.json`
+record the three checks. A published zero must appear as zero.
+
 Before hard navigation or reload, the harness waits for the current geography's
 summary and comparison responses. Cancelled queued requests do not consume a
 network-start slot; they are retained separately as `skippedApiRequests`. Actual
