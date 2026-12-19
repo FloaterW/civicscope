@@ -454,7 +454,9 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
         </div>
 
         <div className="overflow-x-auto rounded-md border border-civic-line">
-          <table className="w-full border-collapse text-sm max-sm:table-fixed max-sm:wrap-anywhere max-sm:text-xs max-sm:[&_td]:px-2 max-sm:[&_th]:px-2">
+          {/* Keep each divider on the cells. WebKit can round a shared row
+              border differently on relayout, moving the Retry button below. */}
+          <table className="w-full border-separate border-spacing-0 text-sm max-sm:table-fixed max-sm:wrap-anywhere max-sm:text-xs max-sm:[&_td]:px-2 max-sm:[&_th]:px-2">
             <caption className="sr-only">
               {isTransit
                 ? `${getMetricLabel(metric)} values for ${cohortDescription} from the transit snapshot${
@@ -481,7 +483,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               {comparisonRows.map((item) => {
                 const source = comparison?.items.find((i) => i.geoid === item.geoid);
                 return (
-                  <tr key={item.geoid} className="h-12 border-t border-civic-line sm:h-13">
+                  <tr key={item.geoid} className="h-12 *:border-t *:border-civic-line sm:h-13">
                     <td className="px-3 py-2 font-medium text-civic-ink">{source?.name}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-civic-ink sm:whitespace-nowrap">
                       {formatMetric(metric, item.rawValue)}
