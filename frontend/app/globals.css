@@ -112,6 +112,62 @@ html[data-opening-area] [data-url-state-ready="false"] #selected-geography-detai
   }
 }
 
+/* Size the profile to the available space and the reader's text size.
+   In a narrow panel each statistic gets a full row. Long amounts can
+   move under their label without covering the next value or help button. */
+.statistic-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.statistic-card {
+  min-height: 6rem;
+  flex-direction: column;
+  padding-block: 0.75rem;
+}
+
+.statistic-label {
+  min-height: 2rem;
+}
+
+.statistic-value > .tabular-nums {
+  padding-top: 0.5rem;
+}
+
+@container profile (width < 19rem) {
+  .statistic-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .statistic-card {
+    /* Leave room for one source line even on rows without a note. */
+    min-height: 4.25rem;
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    padding-block: 0.625rem;
+  }
+
+  .statistic-label {
+    flex: 1 1 min-content;
+  }
+
+  .statistic-value {
+    flex: 1 1 min-content;
+    max-width: fit-content;
+    margin-left: auto;
+    text-align: right;
+  }
+
+  .statistic-value > .tabular-nums {
+    padding-top: 0;
+  }
+
+  .statistic-value > :empty {
+    display: none;
+  }
+}
+
 .maplibregl-ctrl-attrib {
   background-color: var(--civic-panel);
   color: var(--civic-muted);

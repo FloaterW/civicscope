@@ -73,6 +73,69 @@ test.describe("critical cross-browser journeys", () => {
     expect(await measure()).toEqual(initial);
   });
 
+  for (const [setting, styles] of [
+    ["larger text", "html { font-size: 125% !important; }"],
+    ["wider spacing", "* { letter-spacing: .12em !important; word-spacing: .16em !important; line-height: 1.5 !important; }"]
+  ]) {
+    test(`toolbar and statistics fit with ${setting}`, async ({ page }) => {
+      await page.goto("/?level=census_tract&metric=housing_completions&geoid=5350400.16&year=2025");
+      const profile = page.getByTestId("detail-panel");
+      await expect(profile.locator("[data-selected-metric]")).toContainText("Completions");
+      await profile.locator('[data-topic="census"] summary').click();
+      await expect(profile.locator('[data-metric="median_income"]')).toContainText("$148,000");
+      await page.addStyleTag({ content: styles });
+      await page.evaluate(async () => { await document.fonts.ready; });
+
+      for (const width of [320, 360, 390, 640, 768, 1280, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        const overflow = await page.getByTestId("dashboard-toolbar").evaluate(toolbar => {
+          const years = toolbar.querySelector<HTMLSelectElement>('select[aria-label="CMHC data year"]')!;
+          const style = getComputedStyle(years);
+          const sample = document.createElement("span");
+          Object.assign(sample.style, {
+            position: "absolute", whiteSpace: "nowrap", fontFamily: style.fontFamily,
+            fontWeight: style.fontWeight, fontSize: style.fontSize, letterSpacing: style.letterSpacing
+          });
+          sample.textContent = years.value;
+          toolbar.append(sample);
+          const labelWidth = sample.getBoundingClientRect().width;
+          sample.remove();
+          const available = years.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          const buttons = [...toolbar.querySelectorAll<HTMLElement>('[role="group"] button')];
+          return {
+            labels: buttons.filter(button => button.scrollWidth > button.clientWidth + 1).map(button => button.innerText),
+            year: labelWidth > available + 1 ? years.value : null
+          };
+        });
+        expect.soft(overflow, `Toolbar at ${width}px`).toEqual({ labels: [], year: null });
+        const clipped = await profile.locator("details[open] [data-metric]").evaluateAll(cards =>
+          cards.filter(card => {
+            const bounds = card.getBoundingClientRect();
+            return [...card.querySelectorAll("button, .tabular-nums")].some(child => {
+              const box = child.getBoundingClientRect();
+              return box.left < bounds.left - 1 || box.right > bounds.right + 1 || child.scrollWidth > child.clientWidth + 1;
+            });
+          }).map(card => card.getAttribute("data-metric"))
+        );
+        expect.soft(clipped, `Statistics at ${width}px`).toEqual([]);
+      }
+
+      await profile.getByRole("button", { name: "Clear selected geography" }).click();
+      const summary = page.getByTestId("summary-panel");
+      await expect(summary).toContainText("1,338 GTA census tracts");
+      for (const width of [360, 390, 425, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        const contained = await summary.locator(".tabular-nums").evaluateAll(values => values.map(value => {
+          const card = value.parentElement!;
+          const help = card.querySelector("button")!;
+          return value.scrollWidth <= value.clientWidth + 1 &&
+            help.getBoundingClientRect().right <= card.getBoundingClientRect().right + 1;
+        }));
+        expect.soft(contained, `Regional values and help buttons at ${width}px`).toEqual(Array(6).fill(true));
+      }
+    });
+  }
+
   test("View trends accepts a press that spans a web font change", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
     const { resume, requests } = await pauseDashboardAssets(page, "font");

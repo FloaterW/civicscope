@@ -65,7 +65,7 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
     </summary>
     {expanded && <div className="mt-3 space-y-3">
       <p className="text-xs leading-5 text-civic-muted">All home types · MLS® resales in TRREB reporting areas, not Census boundaries. Separate from CMHC rents.</p>
-      <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 @[22rem]/profile:grid-cols-2">
         <div className="min-w-0">
           <label htmlFor={`${id}-year`} className="mb-1 block text-xs text-civic-muted">Report year</label>
           <YearSelector id={`${id}-year`} label="Report year" value={year} availableYears={YEARS} disabled={false} onChange={year => onViewChange({ ...view, year, month: year === 2026 ? Math.min(month ?? LATEST_RESALE_MONTH, LATEST_RESALE_MONTH) : month })} />
@@ -84,8 +84,8 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
           <p role="status" className="min-h-5 text-xs font-medium text-civic-ink">
             {!current ? `Loading resale statistics… ${periodLabel}` : current.error ? "Resale statistics are unavailable." : `${data?.source_area} · ${periodLabel}`}
           </p>
-          <dl aria-busy={!current} className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
-            <StatisticCard definition label="Median sale price" metricKey="trreb_median_price" className="col-span-2" value={data ? format(data.median_price, true) : "—"} />
+          <dl aria-busy={!current} className="statistic-grid grid auto-rows-fr gap-2 text-sm">
+            <StatisticCard definition label="Median sale price" metricKey="trreb_median_price" className="col-span-full" value={data ? format(data.median_price, true) : "—"} />
             <StatisticCard definition label="Sales" metricKey="trreb_sales" value={data ? format(data.sales) : "—"} />
             <StatisticCard definition label="Days on market" metricKey="trreb_property_days" sourceLabel="Property-based" value={data ? format(data.property_days) : "—"} />
           </dl>

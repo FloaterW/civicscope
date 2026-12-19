@@ -224,12 +224,12 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
           role="region"
           aria-label="Selected geography statistics"
           tabIndex={0}
-          className="mt-1 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-civic-teal xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:[scrollbar-gutter:stable]"
+          className="@container/profile mt-1 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-civic-teal xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:overscroll-contain xl:[scrollbar-gutter:stable]"
         >
         <TopicSections key={`${geography.geoid}:${metric}`}>
           {/* Census Profile */}
           <TopicSection topic="census" title="Household & housing profile" period="2021 Census">
-            <div data-section="census" className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+            <div data-section="census" className="grid auto-rows-fr statistic-grid gap-2 text-sm">
               <MetricLine label="Median household income" value={formatMetric("median_income", metrics?.median_income)} status={quality?.median_income} metricKey="median_income" />
               <MetricLine label="Median rent" value={formatMetric("median_rent", metrics?.median_rent)} status={quality?.median_rent} metricKey="median_rent" />
               <MetricLine label="Rent burden" value={formatMetric("rent_burden_pct", metrics?.rent_burden_pct)} status={quality?.rent_burden_pct} metricKey="rent_burden_pct" />
@@ -242,7 +242,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
             )}
           </TopicSection>
           <TopicSection topic="population" title="Population & growth" period="2021 Census">
-            <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+            <div className="grid auto-rows-fr statistic-grid gap-2 text-sm">
               <MetricLine label="Population" value={formatMetric("population", metrics?.population)} status={quality?.population} metricKey="population" />
               <MetricLine label="Population growth" value={formatMetric("population_growth_pct", metrics?.population_growth_pct)} status={quality?.population_growth_pct} metricKey="population_growth_pct" />
             </div>
@@ -281,7 +281,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
                 <p role="status" className="text-sm text-civic-muted">{cmhcLoading ? "Loading construction data…" : "Construction data could not be loaded."}</p>
               ) : cmhcMetrics ? (
                 <div>
-                  <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+                  <div className="grid auto-rows-fr statistic-grid gap-2 text-sm">
                     <MetricLine
                       label="Starts"
                       value={formatMetric("housing_starts_total", cmhcMetrics.housing_starts_total)}
@@ -314,7 +314,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
           {/* Transit Accessibility */}
           {geographyLevel === "census_tract" && metrics && (
             <TopicSection topic="transit" title="Transit accessibility" period="GTFS snapshot">
-              <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+              <div className="grid auto-rows-fr statistic-grid gap-2 text-sm">
                 <MetricLine
                   label="Access score"
                   value={formatMetric("transit_score", metrics.transit_score)}
@@ -400,7 +400,7 @@ function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetr
         }
       </p>
       {marketFields.length > 0 || hasUniverse ? (
-        <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-2">
+        <div className="grid auto-rows-fr statistic-grid gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-full">
           {marketFields.map((m) => (
             <MetricLine key={m.key} label={m.label} value={cmhcMetrics[m.key] == null ? "Not published" : formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} metricKey={m.metricKey}
               sourceLabel={rentalSource(m.metricKey)} />
@@ -418,7 +418,7 @@ function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetr
         <p className="text-xs text-civic-muted">{cmhcMetrics.rms_surveyed ? "Rental figures are suppressed or not published for this area and year." : "CMHC has no published municipal rental figures for this area and year."}</p>
       )}
       {unitFields.length > 0 && (
-        <div className="mt-2 grid auto-rows-fr grid-cols-2 gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-2">
+        <div className="mt-2 grid auto-rows-fr statistic-grid gap-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-full">
           {unitFields.map((m) => (
             <MetricLine key={m.key} label={m.label} value={formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} sourceLabel={rentalSource(m.metricKey)} />
           ))}
@@ -467,13 +467,13 @@ function HousingStockSection({ metrics }: { metrics: MetricValues }) {
 
   return (
     <div className="mt-4">
-      <div className="grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+      <div className="grid auto-rows-fr statistic-grid gap-2 text-sm">
         <MetricLine label="Occupied private dwellings" value={total.toLocaleString("en-CA")} />
         <MetricLine label="Owner" value={ownerPct} />
         <MetricLine label="Renter" value={renterPct} />
       </div>
       <p className="mt-2 text-xs leading-relaxed text-civic-muted">Owner and renter shares use tenure counts (25% Census sample), not the tenant shelter-cost subset. Counts are rounded and may differ from occupied dwelling totals (100% Census data).</p>
-      <div className="mt-2 grid auto-rows-fr grid-cols-2 gap-2 text-sm">
+      <div className="mt-2 grid auto-rows-fr statistic-grid gap-2 text-sm">
         <MetricLine label="Single-detached" value={pct(metrics.dwellings_single_detached, total)} />
         <MetricLine label="Semi-detached" value={pct(metrics.dwellings_semi_detached, total)} />
         <MetricLine label="Row house" value={pct(metrics.dwellings_row_house, total)} />
@@ -481,7 +481,7 @@ function HousingStockSection({ metrics }: { metrics: MetricValues }) {
         <MetricLine label="Apt. <5 storeys" value={pct(metrics.dwellings_apt_low_rise, total)} />
         <MetricLine label="Apt. in duplex" value={pct(metrics.dwellings_apt_duplex, total)} />
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+      <div className="mt-2 grid statistic-grid gap-2 text-sm">
         <MetricLine label="Ground-oriented" value={groundOriented == null ? "Not available" : `${pct(groundOriented, total)} (${groundOriented.toLocaleString("en-CA")})`} />
         <MetricLine label="Apartment" value={apartment == null ? "Not available" : `${pct(apartment, total)} (${apartment.toLocaleString("en-CA")})`} />
       </div>

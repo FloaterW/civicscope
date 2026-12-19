@@ -951,7 +951,7 @@ export function CivicDashboard() {
       className="min-h-screen bg-civic-surface"
     >
       <header className="border-b border-civic-line bg-civic-panel">
-        <div className="mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-4 lg:px-6">
+        <div className="@container/controls mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-4 lg:px-6">
           <div className="grid grid-cols-1 gap-y-1 sm:grid-cols-[auto_1fr] sm:items-center">
             <div className="flex items-center gap-2">
               <BrandMark className="h-7 w-7 shrink-0" />
@@ -981,8 +981,8 @@ export function CivicDashboard() {
           </div>
           {/* Firefox restores dynamic disabled states on reload unless autocomplete is off.
               Let the validated URL state, not native form restoration, own these controls. */}
-          <form autoComplete="off" aria-label="Dashboard controls" onSubmit={event => event.preventDefault()} data-testid="dashboard-toolbar" className="grid grid-cols-[minmax(0,1fr)_44px] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] xl:grid-cols-[minmax(180px,1fr)_280px_minmax(220px,1fr)_120px_44px]">
-            <div className="col-span-2 min-w-0 sm:col-span-1">
+          <form autoComplete="off" aria-label="Dashboard controls" onSubmit={event => event.preventDefault()} data-testid="dashboard-toolbar" className="grid grid-cols-[minmax(0,1fr)_2.75rem] items-end gap-3 @[38rem]/controls:grid-cols-[repeat(2,minmax(0,1fr))_2.75rem] @[76rem]/controls:grid-cols-[minmax(0,1fr)_17.5rem_minmax(0,1fr)_7.5rem_2.75rem]">
+            <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1">
               <label htmlFor="geography-search" className="mb-1 block text-xs font-medium text-civic-muted">Find an area</label>
             <div
               ref={searchContainerRef}
@@ -1110,7 +1110,7 @@ export function CivicDashboard() {
               </div>
             </div>
             </div>
-            <div className="col-span-2 min-w-0 sm:col-span-1">
+            <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1">
               <span className="mb-1 block text-xs font-medium text-civic-muted">Geography level</span>
             <GeographyLevelSelector
               value={geographyLevel}
@@ -1119,7 +1119,7 @@ export function CivicDashboard() {
               municipalityDisabled={isTransit}
             />
             </div>
-            <div className="col-span-2 min-w-0 sm:col-span-1 sm:row-start-2 xl:row-start-auto">
+            <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1 @[38rem]/controls:row-start-2 @[76rem]/controls:row-start-auto">
               <span className="mb-1 block text-xs font-medium text-civic-muted">Map metric</span>
             <MetricSelector
               value={metric}
@@ -1127,7 +1127,7 @@ export function CivicDashboard() {
               disabled={!urlStateReady}
             />
             </div>
-            <div className="flex min-w-0 flex-col gap-1 sm:col-start-2 sm:row-start-2 xl:col-start-auto xl:row-start-auto">
+            <div className="flex min-w-0 flex-col gap-1 @[38rem]/controls:col-start-2 @[38rem]/controls:row-start-2 @[76rem]/controls:col-start-auto @[76rem]/controls:row-start-auto">
               <span className="text-xs font-medium text-civic-muted">
                 {isTransit ? "Transit period" : isCmhc ? "CMHC year" : "Census year"}
               </span>
@@ -1147,7 +1147,7 @@ export function CivicDashboard() {
               />
               )}
             </div>
-            <div className="sm:col-start-3 sm:row-start-2 xl:col-start-auto xl:row-start-auto"><ThemeToggle /></div>
+            <div className="@[38rem]/controls:col-start-3 @[38rem]/controls:row-start-2 @[76rem]/controls:col-start-auto @[76rem]/controls:row-start-auto"><ThemeToggle /></div>
           </form>
         </div>
       </header>
