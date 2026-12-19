@@ -23,7 +23,7 @@ test.describe("critical cross-browser journeys", () => {
           setItem.call(this, key, value);
         };
       });
-      const resume = await pauseDashboardScripts(page);
+      const { resume } = await pauseDashboardAssets(page, "script");
       const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
       const dark = scheme === "dark";
       try {
@@ -45,16 +45,7 @@ test.describe("critical cross-browser journeys", () => {
   }
 
   test("a late web font keeps the toolbar in place across narrow widths", async ({ page }) => {
-    let release!: () => void;
-    const waiting = new Promise<void>(resolve => { release = resolve; });
-    let fonts = 0;
-    await page.route("**/_next/static/**", async route => {
-      if (route.request().resourceType() === "font") {
-        fonts++;
-        await waiting;
-      }
-      await route.continue();
-    });
+    const { resume, requests } = await pauseDashboardAssets(page, "font");
     const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
     const measure = async () => {
       const positions = [];
@@ -72,14 +63,46 @@ test.describe("critical cross-browser journeys", () => {
       await page.goto("/", { waitUntil: "domcontentloaded" });
       await expect(toggle).toBeEnabled();
       await expect(page.getByTestId("dashboard-root")).toHaveAttribute("data-url-state-ready", "true");
-      await expect.poll(() => fonts).toBeGreaterThan(0);
+      await expect.poll(requests).toBeGreaterThan(0);
       initial = await measure();
     } finally {
-      release();
+      resume();
     }
     await page.evaluate(async () => { await document.fonts.ready; });
     expect(await page.evaluate(() => document.fonts.check('12px "Public Sans Variable"'))).toBe(true);
     expect(await measure()).toEqual(initial);
+  });
+
+  test("View trends accepts a press that spans a web font change", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const { resume, requests } = await pauseDashboardAssets(page, "font");
+    const tools = page.getByRole("navigation", { name: "Dashboard tools" });
+    const shortcut = tools.getByRole("button", { name: "View trends", exact: true });
+    const positions = () => tools.locator("a, button").evaluateAll(actions =>
+      actions.map(action => {
+        const { left, width } = action.getBoundingClientRect();
+        return [left, width];
+      })
+    );
+    let initial;
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(shortcut).toBeEnabled();
+      await expect.poll(requests).toBeGreaterThan(0);
+      initial = await positions();
+      const box = await shortcut.boundingBox();
+      if (!box) throw new Error("Expected the trends shortcut to be visible");
+      // Its right edge used to move out from under the pointer during the press.
+      await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
+      await page.mouse.down();
+    } finally {
+      resume();
+    }
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const loaded = await positions();
+    await page.mouse.up();
+    await expect(page.locator("#trends")).toBeFocused();
+    expect(loaded).toEqual(initial);
   });
 
   test("rapid theme switches apply the panel colours together on the first frame", async ({ page }) => {
@@ -390,7 +413,7 @@ test.describe("critical cross-browser journeys", () => {
     page.on("console", message => {
       if (message.type() === "error" && /hydrat/i.test(message.text())) hydrationErrors.push(message.text());
     });
-    const resume = await pauseDashboardScripts(page);
+    const { resume } = await pauseDashboardAssets(page, "script");
     let requests = 0;
     await page.route("**/api/data-status", route => {
       requests++;
@@ -415,7 +438,7 @@ test.describe("critical cross-browser journeys", () => {
   for (const copy of [false, true]) {
     test(`shared area reserves the map and profile from first paint (${copy ? "dated copy" : "live"})`, async ({ page }) => {
       await page.setViewportSize({ width: 768, height: 1024 });
-      const resume = await pauseDashboardScripts(page);
+      const { resume } = await pauseDashboardAssets(page, "script");
       let release!: () => void;
       const pending = new Promise<void>(resolve => { release = resolve; });
       await page.route("**/api/map-data?**", async route => {
@@ -1371,14 +1394,18 @@ async function expectLabelsToFit(panel: Locator, names: string[], values: string
   }, names.length)).toBe("fits");
 }
 
-async function pauseDashboardScripts(page: Page) {
+async function pauseDashboardAssets(page: Page, resource: "script" | "font") {
   let resume!: () => void;
-  const scripts = new Promise<void>(resolve => { resume = resolve; });
+  let count = 0;
+  const waiting = new Promise<void>(resolve => { resume = resolve; });
   await page.route("**/_next/static/**", async route => {
-    if (route.request().resourceType() === "script") await scripts;
+    if (route.request().resourceType() === resource) {
+      count++;
+      await waiting;
+    }
     await route.continue();
   });
-  return resume;
+  return { resume, requests: () => count };
 }
 
 async function blockExternalMapAssets(page: Page) {

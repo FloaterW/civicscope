@@ -46,7 +46,10 @@ import { DetailPanel } from "./DetailPanel";
 
 const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews), { ssr: false });
 const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
-const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-2.5 sm:text-sm";
+// Leave room for both the system font and Public Sans. An auto-sized row
+// can move a neighbouring button under the pointer halfway through a click.
+const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-0.5 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-1.5 sm:text-sm";
+const twoWordAction = `${navAction} min-w-24 sm:min-w-32`;
 
 // Render the initial panels with the page. A zero-height chart until the
 // client bundle arrives moves the footer out from under an early click.
@@ -953,17 +956,17 @@ export function CivicDashboard() {
             <div className="flex items-center gap-2">
               <BrandMark className="h-7 w-7 shrink-0" />
               <span className="text-sm font-bold tracking-tight text-civic-ink">CivicScope</span>
-              <Link href="/methodology" className="ml-auto text-xs font-medium text-civic-teal underline underline-offset-2 sm:hidden">Methodology</Link>
+              <Link href="/methodology" className="ml-auto min-w-20 text-right text-xs font-medium text-civic-teal underline underline-offset-2 sm:hidden">Methodology</Link>
             </div>
             <nav aria-label="Dashboard tools" className="order-last -mb-2 flex flex-wrap items-center justify-between gap-x-1 sm:order-none sm:-my-2 sm:justify-end">
-              <span className="hidden sm:block"><Link href="/methodology" className={navAction}>Methodology</Link></span>
-              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={navAction}>
+              <span className="hidden sm:block"><Link href="/methodology" className={`${navAction} sm:min-w-28`}>Methodology</Link></span>
+              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={twoWordAction}>
                 <ChartLine aria-hidden="true" className="size-4" />View trends
               </button>
-              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "views")}>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={twoWordAction} onClick={event => openWorkspace(event.currentTarget, "views")}>
                 <Bookmark className="size-4" aria-hidden="true" />Saved views
               </button>
-              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "reports")}>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={`${navAction} min-w-18 sm:min-w-26`} onClick={event => openWorkspace(event.currentTarget, "reports")}>
                 <FileText className="size-4" aria-hidden="true" />Reports
               </button>
             </nav>
