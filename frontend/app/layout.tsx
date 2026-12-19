@@ -50,10 +50,9 @@ export default function RootLayout({
               var root=document.documentElement, params=new URLSearchParams(location.search);
               if(params.get("geoid")?.trim()) root.dataset.openingArea="";
               if(params.get("data")==="copy") root.dataset.openingCopy="";
-              try{
-                var t=localStorage.getItem("civicscope-theme");
-                if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme:dark)").matches)) root.classList.add("dark");
-              }catch(e){}
+              var t;
+              try{t=localStorage.getItem("civicscope-theme");}catch(e){}
+              if(t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme:dark)").matches)) root.classList.add("dark");
             })()`,
           }}
         />

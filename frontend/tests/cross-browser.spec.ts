@@ -5,6 +5,45 @@ test.describe("critical cross-browser journeys", () => {
     await blockExternalMapAssets(page);
   });
 
+  for (const { path, scheme } of [
+    { path: "/", scheme: "light" },
+    { path: "/methodology", scheme: "dark" }
+  ] as const) {
+    test(`the theme control waits for startup and responds on the first activation at ${path}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.addInitScript(() => {
+        // Block only theme storage so framework settings are unaffected.
+        const { getItem, setItem } = Storage.prototype;
+        Storage.prototype.getItem = function (key) {
+          if (key === "civicscope-theme") throw new DOMException("Blocked", "SecurityError");
+          return getItem.call(this, key);
+        };
+        Storage.prototype.setItem = function (key, value) {
+          if (key === "civicscope-theme") throw new DOMException("Blocked", "SecurityError");
+          setItem.call(this, key, value);
+        };
+      });
+      const resume = await pauseDashboardScripts(page);
+      const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
+      const dark = scheme === "dark";
+      try {
+        await page.goto(path, { waitUntil: "commit" });
+        await expect(toggle).toBeVisible();
+        await expect(page.locator("html")).toHaveCSS("color-scheme", scheme);
+        await expect(toggle).toBeDisabled();
+      } finally {
+        resume();
+      }
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute("aria-pressed", String(dark));
+      if (dark) await toggle.press("Space");
+      else await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", String(!dark));
+      await expect(page.locator("html")).toHaveCSS("color-scheme", dark ? "light" : "dark");
+      await expect(page.locator("html")).not.toHaveClass(/theme-changing/);
+    });
+  }
+
   test("rapid theme switches apply the panel colours together on the first frame", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
