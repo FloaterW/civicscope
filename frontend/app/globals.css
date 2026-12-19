@@ -96,6 +96,15 @@ html[data-opening-area] [data-url-state-ready="false"] #selected-geography-detai
   display: block;
 }
 
+/* A shared profile can finish loading after someone has already scrolled
+   past it. Keep its existing minimum height while it is entirely above them. */
+@media screen and (width < 80rem) {
+  #selected-geography-details[data-reserve-space]:not(:focus-within) {
+    contain: size;
+    overflow: clip;
+  }
+}
+
 @media (min-width: 80rem) {
   html[data-opening-area] [data-url-state-ready="false"] #selected-geography-details {
     grid-row: 1 / span 2;

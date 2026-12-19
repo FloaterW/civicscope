@@ -34,7 +34,7 @@ type Props = {
   displayYear?: number;
   isUserSelection?: boolean;
   transitSnapshot?: TransitSnapshot;
-  hasInspectedSelection?: boolean;
+  pendingGeoid?: string | null;
   selectedGeography?: Geography | null;
   pinnedIds?: string[];
   onPinnedIdsChange?: (ids: string[]) => void;
@@ -47,7 +47,7 @@ const defaultComparisonNouns: Record<GeographyLevel, string> = {
 
 const actionClass = "inline-flex min-h-9 items-center gap-1.5 rounded-md border border-civic-line px-2.5 py-1.5 text-xs font-medium text-civic-muted transition enabled:hover:bg-civic-subtle enabled:hover:text-civic-ink disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal focus-visible:ring-offset-2 focus-visible:ring-offset-civic-panel";
 
-function comparisonAction(area: Props["selectedGeography"], ids: readonly string[], level: GeographyLevel) {
+function comparisonAction(area: Pick<Geography, "geoid" | "name"> | undefined, ids: readonly string[], level: GeographyLevel) {
   if (ids.length >= 6) return { disabled: true, hint: "6 areas added. Remove one to add another." };
   if (!area) return { disabled: true, hint: "Select an area on the map or in search. Compare up to 6." };
   if (ids.includes(area.geoid)) return { disabled: true, hint: `${area.name} is already in your list. Choose another area.` };
@@ -66,14 +66,17 @@ function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [nu
   return [Math.min(0, minimum), minimum === 0 && maximum === 0 ? 1 : Math.max(0, maximum)];
 }
 
-export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, pendingRowCount = 0, displayYear, isUserSelection = false, transitSnapshot, hasInspectedSelection = false, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
+export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, pendingRowCount = 0, displayYear, isUserSelection = false, transitSnapshot, pendingGeoid, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
   // Let Recharts manage pointer and keyboard activation. Only override it when
   // dismissing a tooltip; Recharts 3 no longer sends keyboard input to onMouseMove.
   const [chartTooltipDismissed, setChartTooltipDismissed] = useState(false);
   const [chartTooltipKeyboard, setChartTooltipKeyboard] = useState(false);
   const selectedContext = selectedGeography?.geoid ?? null;
   const hintId = useId();
-  const addArea = comparisonAction(selectedGeography, pinnedIds, geographyLevel);
+  // A shared area's comparison can arrive before its map. Describe the
+  // returned row immediately, while leaving Add disabled until validation.
+  const namedArea = selectedGeography ?? comparison?.items.find(item => item.geoid === pendingGeoid);
+  const addArea = comparisonAction(namedArea, pinnedIds, geographyLevel);
   const [previousSelection, setPreviousSelection] = useState(selectedContext);
   // Hydration can move/remove the hovered bar without a native mouseout.
   // Invalidate every selection transition, including a return to an earlier area,
@@ -141,7 +144,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
   const lowConfidenceCount = comparisonRows.filter((item) => item.lowConfidence).length;
   const cohortDescription = isUserSelection
     ? `selected ${geographyLevel === "municipality" ? "municipalities" : "census tracts"}`
-    : hasInspectedSelection
+    : selectedGeography || pendingGeoid
       ? geographyLevel === "municipality" ? "the inspected municipality and default GTA peers" : "the inspected census tract"
       : defaultComparisonNouns[geographyLevel];
   const comparisonYear = displayYear ?? comparison?.year ?? 2021;
@@ -244,7 +247,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
 
       {onPinnedIdsChange && <div className="mb-4 space-y-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={addArea.disabled} aria-describedby={hintId}
+          <button type="button" disabled={!selectedGeography || addArea.disabled} aria-describedby={hintId}
             className={actionClass}
             onClick={() => selectedGeography && onPinnedIdsChange([...pinnedIds, selectedGeography.geoid])}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add selected area to comparison
