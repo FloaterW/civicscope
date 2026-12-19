@@ -968,10 +968,12 @@ export function CivicDashboard() {
               </button>
             </nav>
             <h1 className="col-span-full text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
-              Greater Toronto Housing Affordability Explorer
+              Greater Toronto Housing{" "}
+              <span className="max-[32rem]:block">Affordability Explorer</span>
             </h1>
             <p className="col-span-full text-xs text-civic-muted lg:text-sm">
-              Explore housing costs, construction and transit across 25 GTA municipalities and 1,338 census tracts.
+              Explore housing costs, construction and transit{" "}
+              <span className="max-[36rem]:block">in 25 municipalities and 1,338 census tracts.</span>
             </p>
           </div>
           {/* Firefox restores dynamic disabled states on reload unless autocomplete is off.

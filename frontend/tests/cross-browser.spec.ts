@@ -44,6 +44,44 @@ test.describe("critical cross-browser journeys", () => {
     });
   }
 
+  test("a late web font keeps the toolbar in place across narrow widths", async ({ page }) => {
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    let fonts = 0;
+    await page.route("**/_next/static/**", async route => {
+      if (route.request().resourceType() === "font") {
+        fonts++;
+        await waiting;
+      }
+      await route.continue();
+    });
+    const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
+    const measure = async () => {
+      const positions = [];
+      for (const width of [320, 390, 465, 512, 560, 576, 640, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        positions.push(await toggle.evaluate(element => ({
+          width: window.innerWidth,
+          top: element.getBoundingClientRect().top + window.scrollY
+        })));
+      }
+      return positions;
+    };
+    let initial;
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(toggle).toBeEnabled();
+      await expect(page.getByTestId("dashboard-root")).toHaveAttribute("data-url-state-ready", "true");
+      await expect.poll(() => fonts).toBeGreaterThan(0);
+      initial = await measure();
+    } finally {
+      release();
+    }
+    await page.evaluate(async () => { await document.fonts.ready; });
+    expect(await page.evaluate(() => document.fonts.check('12px "Public Sans Variable"'))).toBe(true);
+    expect(await measure()).toEqual(initial);
+  });
+
   test("rapid theme switches apply the panel colours together on the first frame", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
@@ -1336,7 +1374,7 @@ async function expectLabelsToFit(panel: Locator, names: string[], values: string
 async function pauseDashboardScripts(page: Page) {
   let resume!: () => void;
   const scripts = new Promise<void>(resolve => { resume = resolve; });
-  await page.route("**/_next/static/chunks/**", async route => {
+  await page.route("**/_next/static/**", async route => {
     if (route.request().resourceType() === "script") await scripts;
     await route.continue();
   });
