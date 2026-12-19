@@ -1,12 +1,14 @@
 "use client";
 
 import { Download, Link as LinkIcon, Plus, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
+  type BarShapeProps,
   CartesianGrid,
   LabelList,
+  Rectangle,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -14,7 +16,7 @@ import {
 } from "recharts";
 
 import { formatMetric, getMetricLabel } from "@/lib/api";
-import { formatChartLabel } from "@/lib/chart-format";
+import { comparisonAreaLabels, formatChartLabel } from "@/lib/chart-format";
 import { COMPARISON_BAR_COLOR } from "@/lib/colors";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
 import { isTransitMetric, transitAgencyNames, transitSnapshotDate } from "@/lib/transit";
@@ -66,11 +68,36 @@ function zeroInclusiveDomain([minimum, maximum]: readonly [number, number]): [nu
   return [Math.min(0, minimum), minimum === 0 && maximum === 0 ? 1 : Math.max(0, maximum)];
 }
 
+// Recharts drops category names on narrow screens, even when adjacent
+// values collide. In rows there is room above each bar for both labels.
+function comparisonBarRow(
+  { x, y, width, height, background, fill }: BarShapeProps,
+  name: string,
+  value: string,
+  showOrigin: boolean
+) {
+  if (background?.x == null) return null;
+  const left = background.x;
+  const right = left + background.width;
+  return (
+    <g fontSize={12} fill="var(--chart-label)">
+      {/* A single pointer target includes the gap between the labels and the bar. */}
+      <rect x={left} y={y - 20} width={background.width} height={height + 24} fill="transparent" />
+      <text data-comparison-name="" x={left} y={y - 6}>{name}</text>
+      <text data-comparison-value="" x={right} y={y - 6} textAnchor="end" className="tabular-nums font-semibold">{value}</text>
+      <rect data-comparison-track="" x={left} y={y} width={background.width} height={height} fill="var(--chart-grid)" />
+      <rect data-comparison-bar="" x={Math.min(x, x + width)} y={y} width={Math.abs(width)} height={height} fill={fill} />
+      {showOrigin && <line x1={x} x2={x} y1={y - 2} y2={y + height + 2} stroke="var(--chart-label)" />}
+    </g>
+  );
+}
+
 export function ComparisonPanel({ comparison, metric, geographyLevel, loading, loadingNotice, pendingRowCount = 0, displayYear, isUserSelection = false, transitSnapshot, pendingGeoid, selectedGeography, pinnedIds = [], onPinnedIdsChange }: Props) {
   // Let Recharts manage pointer and keyboard activation. Only override it when
   // dismissing a tooltip; Recharts 3 no longer sends keyboard input to onMouseMove.
   const [chartTooltipDismissed, setChartTooltipDismissed] = useState(false);
   const [chartTooltipKeyboard, setChartTooltipKeyboard] = useState(false);
+  const forwardedKey = useRef<KeyboardEvent | null>(null);
   const selectedContext = selectedGeography?.geoid ?? null;
   const hintId = useId();
   // A shared area's comparison can arrive before its map. Describe the
@@ -89,7 +116,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
     setChartTooltipDismissed(false);
     setChartTooltipKeyboard(keyboard);
   };
-  const [compactChartLabels, setCompactChartLabels] = useState(true);
+  const [chartWidth, setChartWidth] = useState(0);
   const [shareNotice, setShareNotice] = useState<{ href: string; message: string } | null>(null);
   if (shareNotice && shareNotice.href !== window.location.href) setShareNotice(null);
   useEffect(() => {
@@ -114,9 +141,10 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
     snapshotDate === "Unknown"
       ? "Transit snapshot date unavailable"
       : `Transit snapshot ${snapshotDate}`;
+  const labels = comparisonAreaLabels(comparison?.items ?? []);
   const comparisonRows =
     comparison?.items
-      .map((item) => {
+      .map((item, index) => {
         const allMetrics = { ...item.metrics, ...item.cmhc_metrics } as Record<string, unknown>;
         const raw = allMetrics[metric];
         const rawValue = typeof raw === "number" ? raw : null;
@@ -127,7 +155,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
           .find((row) => row[0] === exportMetricLabel(metric));
         return {
           geoid: item.geoid,
-          name: chartLabel(item.name, item.type, item.geoid),
+          name: labels[index],
           fullName: item.name,
           value: lowConfidence ? null : rawValue,
           rawValue,
@@ -139,6 +167,12 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
     (item): item is typeof item & { value: number; rawValue: number } => item.value !== null
   );
   const hasChartData = chartData.length > 0;
+  // The numeric axis and margins take 82px. Keep the chart height and
+  // keyboard focus stable when the available space calls for rows.
+  const columnSpace = Math.max(80, ...chartData.map(row => 8 + row.name.length * 6));
+  const useRows = chartData.length > 1 && chartWidth < 82 + chartData.length * columnSpace;
+  const values = chartData.map(row => row.value);
+  const rowScale = useRows ? zeroInclusiveDomain([Math.min(...values), Math.max(...values)]) : undefined;
   const hasRows = comparisonRows.length > 0;
   const missingCount = comparisonRows.filter((item) => item.rawValue === null).length;
   const lowConfidenceCount = comparisonRows.filter((item) => item.lowConfidence).length;
@@ -290,6 +324,20 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
             activateChartTooltip(false);
           }}
           onKeyDownCapture={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            // Recharts 3.11 treats the left arrow as "next" for a vertical
+            // category axis. Keep the same selection and reading order on
+            // resize, and support down/up in the row layout as well.
+            if (useRows && event.target instanceof SVGSVGElement && event.nativeEvent !== forwardedKey.current &&
+                ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(event.key)) {
+              event.preventDefault();
+              event.stopPropagation();
+              const key = event.key === "ArrowDown" || event.key === "ArrowRight" ? "ArrowLeft" : "ArrowRight";
+              forwardedKey.current = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+              event.target.dispatchEvent(forwardedKey.current);
+              forwardedKey.current = null;
+              return;
+            }
             if (event.key === "Escape") setChartTooltipDismissed(true);
             if (["ArrowLeft", "ArrowRight", "Enter"].includes(event.key)) {
               activateChartTooltip(true);
@@ -321,32 +369,45 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               height="100%"
               onResize={(width) => {
                 setChartTooltipDismissed(true);
-                setCompactChartLabels(width < 480);
+                setChartWidth(Math.round(width));
               }}
             >
               <BarChart
                 data={chartData}
+                layout={useRows ? "vertical" : "horizontal"}
                 accessibilityLayer
                 // A queued mousemove can otherwise reactivate the tooltip after
                 // mouseleave. Keep pointer hover updates in event order.
                 throttledEvents={["touchmove", "pointermove", "scroll", "wheel"]}
-                aria-label={`${getMetricLabel(metric)} comparison chart. Use left and right arrow keys to explore values, Enter to toggle the tooltip, and Escape to dismiss it.`}
+                aria-label={`${getMetricLabel(metric)} comparison chart. Use ${useRows ? "up and down or " : ""}left and right arrow keys to explore values, Enter to toggle the tooltip, and Escape to dismiss it.`}
                 // Leave room for the value label above the tallest bar.
-                margin={{ top: 24, right: 8, bottom: 8, left: 12 }}
+                margin={useRows ? { top: 14, right: 2, bottom: 0, left: 2 } : { top: 24, right: 8, bottom: 8, left: 12 }}
               >
-                <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />
+                {!useRows && <CartesianGrid stroke="var(--chart-grid)" strokeDasharray="3 3" vertical={false} />}
                 <XAxis
-                  dataKey="name"
-                  tick={{ fontSize: 12, fill: "var(--chart-label)" }}
+                  type={useRows ? "number" : "category"}
+                  domain={rowScale}
+                  dataKey={useRows ? undefined : "name"}
+                  ticks={rowScale}
+                  interval={0}
+                  tick={useRows ? ({ x, y, index, payload }) => (
+                    <text data-comparison-scale="" x={x} y={y} dy={11} textAnchor={index === 0 ? "start" : "end"}
+                      fill="var(--chart-label)" fontSize={11}>
+                      {formatChartLabel(metric, payload.value)}
+                    </text>
+                  ) : { fontSize: 12, fill: "var(--chart-label)" }}
                   tickLine={false}
                   // Negative bar labels sit below the bar. Keep area names clear.
-                  height={40}
-                  tickMargin={16}
+                  height={useRows ? 24 : 40}
+                  tickMargin={useRows ? 5 : 16}
                 />
                 <YAxis
-                  domain={zeroInclusiveDomain}
+                  type={useRows ? "category" : "number"}
+                  domain={useRows ? undefined : zeroInclusiveDomain}
+                  dataKey={useRows ? "name" : undefined}
+                  hide={useRows}
                   tick={{ fontSize: 12, fill: "var(--chart-label)" }}
-                  tickFormatter={(value: number) => formatAxisMetric(metric, value)}
+                  tickFormatter={useRows ? undefined : (value) => formatChartLabel(metric, value, "axis")}
                   tickLine={false}
                   width={62}
                 />
@@ -373,14 +434,19 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
                   isAnimationActive={false}
                   fill={COMPARISON_BAR_COLOR}
                   radius={[4, 4, 0, 0]}
-                  maxBarSize={64}
+                  maxBarSize={useRows ? 10 : 64}
+                  // An explicit shape preserves the labels for zero-size bars.
+                  shape={rowScale ? (bar: BarShapeProps) => {
+                    const item = chartData[bar.originalDataIndex];
+                    return item && comparisonBarRow(bar, item.name, formatMetric(metric, item.value), rowScale[0] < 0);
+                  } : <Rectangle />}
                 >
-                  <LabelList
+                  {!useRows && <LabelList
                     dataKey="value"
                     position="top"
-                    formatter={(value) => formatChartLabel(metric, value, compactChartLabels)}
-                    style={{ fontSize: compactChartLabels ? 10 : 11, fill: "var(--chart-label)" }}
-                  />
+                    formatter={(value) => formatChartLabel(metric, value)}
+                    style={{ fontSize: 11, fill: "var(--chart-label)" }}
+                  />}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
@@ -388,7 +454,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
         </div>
 
         <div className="overflow-x-auto rounded-md border border-civic-line">
-          <table className="w-full border-collapse text-sm">
+          <table className="w-full border-collapse text-sm max-sm:table-fixed max-sm:wrap-anywhere max-sm:text-xs max-sm:[&_td]:px-2 max-sm:[&_th]:px-2">
             <caption className="sr-only">
               {isTransit
                 ? `${getMetricLabel(metric)} values for ${cohortDescription} from the transit snapshot${
@@ -404,30 +470,32 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
                 ? ` ${lowConfidenceCount} low-confidence growth ${lowConfidenceCount === 1 ? "value is" : "values are"} excluded from the chart scale.`
                 : ""}
             </caption>
-            <thead className="bg-civic-subtle text-left text-xs uppercase tracking-wide text-civic-muted">
+            <thead className="bg-civic-subtle text-left text-xs text-civic-muted sm:uppercase sm:tracking-wide">
               <tr>
-                <th scope="col" className="px-3 py-2 font-semibold">Area</th>
-                <th scope="col" className="whitespace-nowrap px-3 py-2 text-right font-semibold">{getMetricLabel(metric)}</th>
-                {showsRentRatio && <th scope="col" className="px-3 py-2 text-right font-semibold">Rent-to-income <MetricTooltip metricKey="rent_to_income_ratio" /></th>}
+                <th scope="col" className={`px-3 py-2 font-semibold ${showsRentRatio ? "max-sm:w-[36%]" : "max-sm:w-[46%]"}`}>Area</th>
+                <th scope="col" className="px-3 py-2 text-right font-semibold sm:whitespace-nowrap">{getMetricLabel(metric)}</th>
+                {showsRentRatio && <th scope="col" className="px-3 py-2 text-right font-semibold max-sm:w-[27%]">Rent-to-income <MetricTooltip metricKey="rent_to_income_ratio" /></th>}
               </tr>
             </thead>
             <tbody>
               {comparisonRows.map((item) => {
                 const source = comparison?.items.find((i) => i.geoid === item.geoid);
                 return (
-                  <tr key={item.geoid} className="border-t border-civic-line">
+                  <tr key={item.geoid} className="h-12 border-t border-civic-line sm:h-13">
                     <td className="px-3 py-2 font-medium text-civic-ink">{source?.name}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-civic-ink">
+                    <td className="px-3 py-2 text-right tabular-nums text-civic-ink sm:whitespace-nowrap">
                       {formatMetric(metric, item.rawValue)}
-                      {!item.lowConfidence && <span className="block text-xs font-normal text-civic-muted">{item.rawValue == null ? "Unavailable" : item.provenance}</span>}
+                      {item.rawValue !== null && !item.lowConfidence && (
+                        <span className="block whitespace-normal text-xs font-normal text-civic-muted">{item.provenance}</span>
+                      )}
                       {item.lowConfidence && (
-                        <span className="ml-2 inline-block rounded-sm bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                        <span className="ml-2 inline-block whitespace-normal rounded-sm bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                           Low confidence — very small 2016 base
                         </span>
                       )}
                     </td>
                     {showsRentRatio && (
-                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-civic-muted">
+                      <td className="px-3 py-2 text-right tabular-nums text-civic-muted sm:whitespace-nowrap">
                         {formatMetric("rent_to_income_ratio", source?.metrics.rent_to_income_ratio)}
                       </td>
                     )}
@@ -443,7 +511,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               {Array.from({ length: pendingRowCount }, (_, index) => (
                 <div key={index} className="flex items-center justify-between border-t border-civic-line px-3 py-2">
                   <div className="h-3 w-1/3 rounded-sm bg-civic-subtle" />
-                  <div className="flex h-9 w-1/4 flex-col items-end justify-center gap-1">
+                  <div className="flex h-8 w-1/4 flex-col items-end justify-center gap-1 sm:h-9">
                     <div className="h-3 w-full rounded-sm bg-civic-subtle" />
                     <div className="h-2 w-2/3 rounded-sm bg-civic-subtle" />
                   </div>
@@ -455,19 +523,6 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
       </div>
     </div>
   );
-}
-
-const COMPACT_NUMBER_FORMATTER = new Intl.NumberFormat("en-CA", {
-  notation: "compact",
-  maximumFractionDigits: 1
-});
-
-function formatAxisMetric(metric: MetricKey, value: number): string {
-  const formatted = formatMetric(metric, value);
-  if (formatted.endsWith("%")) return formatted;
-  if (Math.abs(value) < 1_000) return formatted;
-  const compact = COMPACT_NUMBER_FORMATTER.format(value);
-  return formatted.startsWith("$") ? `$${compact}` : compact;
 }
 
 function ComparisonChartTooltip({
@@ -500,12 +555,4 @@ function ComparisonChartTooltip({
       </p>
     </div>
   );
-}
-
-function chartLabel(name: string, type: string, geoid: string) {
-  if (type === "census_tract") {
-    const tractName = name.match(/census tract (.+)$/i)?.[1] ?? geoid;
-    return `CT ${tractName}`;
-  }
-  return name.replace(" County", "");
 }

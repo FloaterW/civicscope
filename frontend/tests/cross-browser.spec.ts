@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 test.describe("critical cross-browser journeys", () => {
   test.beforeEach(async ({ page }) => {
@@ -57,6 +57,31 @@ test.describe("critical cross-browser journeys", () => {
     await expect(starts.getByTestId("official-flag")).toHaveText("CMHC tract data");
     await expect(panel).not.toContainText("Parent-tract estimates");
     expect(await selection.evaluate(node => node.getBoundingClientRect().right)).toBeLessThanOrEqual(320);
+  });
+
+  test("construction cards explain the year-end inventory at both map levels", async ({ page }) => {
+    for (const [width, level, geoid] of [
+      [320, "census_tract", "5350400.16"],
+      [1440, "municipality", "3524001"],
+    ] as const) {
+      await page.setViewportSize({ width, height: 815 });
+      await page.goto(`/?level=${level}&metric=housing_completions&year=2025&geoid=${geoid}`);
+      const panel = page.getByTestId("detail-panel");
+      const card = panel.locator('[data-metric="units_under_construction"]');
+      await expect(card).toBeVisible();
+      const help = card.getByRole("button", { name: "What is Housing under construction?" });
+      await expect(help).toBeVisible();
+      await help.scrollIntoViewIfNeeded();
+      await help.focus();
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toContainText("end of December");
+      await expect(tooltip).toContainText("CMHC Starts and Completions Survey");
+      await expect(tooltip).toBeInViewport({ ratio: 1 });
+      await help.press("Escape");
+      await expect(tooltip).toBeHidden();
+      await expect(help).toBeFocused();
+      expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
   });
 
   test("the whole dropdown is clickable and a wrapped warning keeps rental figures aligned", async ({ page }) => {
@@ -743,6 +768,10 @@ test.describe("critical cross-browser journeys", () => {
     await chart.press("ArrowRight");
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toContainText(secondName);
+    await chart.press("ArrowUp");
+    await expect(tooltip).toContainText(firstName);
+    await chart.press("ArrowDown");
+    await expect(tooltip).toContainText(secondName);
     await chart.press("Tab");
     await expect(chart).not.toBeFocused();
     await expect(tooltip).toBeHidden();
@@ -769,7 +798,7 @@ test.describe("critical cross-browser journeys", () => {
       await page.goto("/?level=municipality&metric=population&geoid=3520005");
       const panel = page.getByTestId("comparison-panel");
       await expect(panel).toContainText("2,794,356");
-      await expect(panel.locator(".recharts-label-list .recharts-label")).toHaveCount(5);
+      await expect(panel.locator("[data-comparison-value]")).toHaveCount(5);
       const chart = panel.getByRole("application", { name: /Population comparison chart/ });
       const tooltip = panel.locator(".recharts-tooltip-wrapper");
       await panel.locator(".recharts-bar-rectangle").first().hover();
@@ -895,10 +924,71 @@ test.describe("critical cross-browser journeys", () => {
     await expect(tooltip).toBeHidden();
   });
 
+  test("small comparisons keep different rents distinct when the chart changes direction", async ({ page }) => {
+    await page.goto("/?level=municipality&metric=average_rent_total&year=2025&geoid=3520005&compare=3520005,3524001");
+    const panel = page.getByTestId("comparison-panel");
+    const values = ["$1,916", "$2,192"];
+    await expect(panel.locator("tbody .tabular-nums")).toHaveCount(2);
+    await expect(panel.locator("tbody td:nth-child(2)")).toContainText(values);
+    await page.evaluate(() => document.fonts.ready);
+    // Both bar labels previously rounded to "2K" on a 390px screen.
+    for (const width of [390, 320, 640, 335]) {
+      await page.setViewportSize({ width, height: 850 });
+      await panel.scrollIntoViewIfNeeded();
+      await expectLabelsToFit(panel, ["Toronto", "Oakville"], values);
+    }
+  });
+
+  test("tract numbers shared by different municipalities stay distinguishable", async ({ page }) => {
+    const ids = "5320204.00,5350204.00,5370204.00,5320001.00,5350001.00,5350400.16";
+    await page.goto(`/?level=census_tract&metric=population&geoid=5320204.00&compare=${ids}`);
+    const panel = page.getByTestId("comparison-panel");
+    const names = ["Clarington 0204.00", "Toronto 0204.00", "Burlington 0204.00", "Oshawa 0001.00", "Toronto 0001.00", "CT 0400.16"];
+    const values = ["4,548", "4,596", "5,083", "3,578", "599", "5,203"];
+    await expect(panel.locator("tbody td:first-child")).toHaveText([
+      "Clarington census tract 0204.00", "Toronto census tract 0204.00", "Burlington census tract 0204.00",
+      "Oshawa census tract 0001.00", "Toronto census tract 0001.00", "Markham census tract 0400.16"
+    ]);
+    await expect(panel.locator("tbody td:nth-child(2)")).toContainText(values);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 970, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await panel.scrollIntoViewIfNeeded();
+      await expectLabelsToFit(panel, names, values);
+    }
+  });
+
+  test("six close rent burdens keep every place, value and table column readable", async ({ page }, testInfo) => {
+    // The six values are particularly close, including two identical heights.
+    // This also exercises the longest municipal name and a third table column.
+    const ids = "3519044,3519054,3518001,3518005,3518009,3519048";
+    await page.goto(`/?level=municipality&metric=rent_burden_pct&geoid=3519044&compare=${ids}`);
+    const panel = page.getByTestId("comparison-panel");
+    const rows = panel.locator("tbody tr");
+    await expect(rows).toHaveCount(6);
+    const names = await rows.locator("td:first-child").allTextContents();
+    expect(names[0]).toBe("Whitchurch-Stouffville");
+    const values = await rows.locator("td:nth-child(2)").evaluateAll(cells =>
+      cells.map(cell => cell.firstChild?.textContent ?? ""));
+    expect(values).toEqual(["43.6%", "44.0%", "38.4%", "37.8%", "39.5%", "39.5%"]);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await panel.scrollIntoViewIfNeeded();
+      await expectLabelsToFit(panel, names, values);
+      if (width <= 390) {
+        await expect(panel.locator("[data-comparison-scale]")).toHaveText(["0.0%", "44.0%"]);
+      }
+      await panel.screenshot({ path: testInfo.outputPath(`six-rents-${width}.png`) });
+    }
+  });
+
   for (const [cohort, values] of [
     ["negative", [-3.4, -2, -1, -4, -5]],
     ["positive", [3.4, 2, 1, 4, 5]],
     ["mixed", [-5, -2, 0, 2, 5]],
+    ["all zero", [0, 0, 0, 0, 0]],
+    ["partially reported", [null, -4, 0, null, 5]],
     ["zero and missing", [0, null, null, null, null]],
     ["low confidence", [-3.4, 29580, null, null, null]],
   ] as const) {
@@ -914,15 +1004,45 @@ test.describe("critical cross-browser journeys", () => {
       });
       await page.goto("/?level=municipality&metric=population_growth_pct");
       const panel = page.getByTestId("comparison-panel");
+      // The first HTML also contains a comparison placeholder. Wait for
+      // the returned cohort before scrolling or measuring the chart.
+      await expect(panel.locator("tbody tr")).toHaveCount(5);
+      await expect(panel.locator("tbody").getByText("Not available", { exact: true })).toHaveCount(values.filter(v => v === null).length);
+      await expect(panel.locator("tbody")).not.toContainText("Unavailable");
       const plotted = values.filter((value, index): value is Exclude<typeof value, null> => value !== null && (cohort !== "low confidence" || index !== 1));
       for (const width of [1440, 320]) {
         await page.setViewportSize({ width, height: 1000 });
         await panel.scrollIntoViewIfNeeded();
+        if (width === 320 && plotted.length > 1) {
+          // In rows, each track spans the full numeric domain. Compare the
+          // painted endpoints with the expected zero, independent of signs.
+          await expect(panel.locator("[data-comparison-value]")).toHaveText(plotted.map(v => `${v.toFixed(1)}%`));
+          const bars = await panel.locator("rect[data-comparison-bar]").evaluateAll(elements => elements.map(element => {
+            // Browsers can return an empty client rect at (0,0) for a zero.
+            // Measure the SVG dimensions and its visible baseline directly.
+            const bar = element as SVGRectElement;
+            const track = bar.parentElement!.querySelector<SVGRectElement>("[data-comparison-track]")!;
+            const marker = bar.parentElement!.querySelector("line");
+            const start = bar.x.baseVal.value - track.x.baseVal.value;
+            const zero = marker ? marker.x1.baseVal.value - track.x.baseVal.value : 0;
+            return { start, end: start + bar.width.baseVal.value, span: track.width.baseVal.value, zero };
+          }));
+          expect(bars).toHaveLength(plotted.length);
+          const min = Math.min(0, ...plotted);
+          const max = Math.max(0, ...plotted);
+          bars.forEach(({ start, end, span, zero }, index) => {
+            expect(span).toBeGreaterThan(0);
+            const scale = (value: number) => (value - min) * span / (max - min || 1);
+            expect(Math.abs(zero - scale(0))).toBeLessThanOrEqual(1);
+            expect(Math.abs(start - scale(Math.min(0, plotted[index])))).toBeLessThanOrEqual(1);
+            expect(Math.abs(end - scale(Math.max(0, plotted[index])))).toBeLessThanOrEqual(1);
+          });
+          await panel.screenshot({ path: testInfo.outputPath(`zero-baseline-${width}.png`) });
+          continue;
+        }
         const ticks = panel.locator('.recharts-cartesian-axis-tick-value[orientation="left"]');
         await expect.poll(() => ticks.count()).toBeGreaterThan(1);
-        // A zero-height bar may omit its SVG label; nonzero values must all
-        // remain visible, including the negative value closest to zero.
-        await expect(panel.locator(".recharts-label-list .recharts-label").filter({ hasNotText: /^0\.0%$/ })).toHaveCount(plotted.filter((value) => value !== 0).length);
+        await expect(panel.locator(".recharts-label-list .recharts-label")).toHaveText(plotted.map(v => `${v.toFixed(1)}%`));
         const tickValues = (await ticks.allTextContents()).map((value) => Number.parseFloat(value));
         expect(Math.min(...tickValues)).toBeLessThanOrEqual(Math.min(0, ...plotted));
         expect(Math.max(...tickValues)).toBeGreaterThanOrEqual(Math.max(0, ...plotted));
@@ -993,51 +1113,18 @@ test.describe("critical cross-browser journeys", () => {
       const panel = page.getByTestId("comparison-panel");
       await expect(panel).toContainText(metric === "population" ? "2,794,356" : metric === "median_income" ? "$107,000" : "-20.0%");
 
+      const rows = panel.locator("tbody tr");
+      await expect(rows).toHaveCount(5);
+      const names = await rows.locator("td:first-child").allTextContents();
+      const values = await rows.locator("td:nth-child(2)").evaluateAll(cells =>
+        cells.map(cell => cell.firstChild?.textContent ?? ""));
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 1000 });
         await panel.scrollIntoViewIfNeeded();
-        // Require all five labels before checking their bounds.
-        await expect(panel.locator(".recharts-label-list .recharts-label")).toHaveCount(5);
-        if (metric === "population_growth_pct") {
-          await expect(panel.locator(".recharts-label-list")).toContainText("-20.0%");
-        }
-        if (metric === "population") {
-          await expect(panel.locator(".recharts-label-list")).toContainText(width === 1440 ? "2,794,356" : "2.8M");
-          await expect(panel.locator("tbody")).toContainText("2,794,356");
-        }
-        if (metric === "median_income") {
-          await expect(panel.locator(".recharts-label-list")).toContainText(width === 1440 ? "$107,000" : "107K");
+        await expectLabelsToFit(panel, names, values);
+        if (width === 1440 && metric === "median_income") {
           await expect(panel.locator('.recharts-cartesian-axis-tick-value[orientation="left"]').first()).toContainText("$");
-          await expect(panel.locator("tbody")).toContainText("$107,000");
         }
-        await expect.poll(async () => panel.evaluate((element) => {
-          const svg = element.querySelector("svg.recharts-surface")!;
-          const bounds = svg.getBoundingClientRect();
-          const container = element.querySelector(".recharts-responsive-container")!.getBoundingClientRect();
-          const bars = [...svg.querySelectorAll("path.recharts-rectangle")];
-          const labels = [...svg.querySelectorAll(".recharts-label-list .recharts-label")];
-          // Recharts 3 portals tick labels outside their axis <g> for z-index ordering.
-          const axisLabels = [...svg.querySelectorAll('.recharts-cartesian-axis-tick-value[orientation="bottom"]')];
-          // Do not accept old-width SVG geometry before ResizeObserver catches up.
-          const resized = Math.abs(bounds.width - container.width) <= 1 &&
-            bounds.left >= container.left - 1 && bounds.right <= container.right + 1;
-          return resized && bars.length === 5 && labels.length === 5 && axisLabels.length > 0 && bars.every((bar) => {
-            const box = bar.getBoundingClientRect();
-            return box.width > 0 && box.height > 0;
-          }) && labels.every((label, index) => {
-            const box = label.getBoundingClientRect();
-            return box.width > 0 && box.height > 0 && box.top >= bounds.top &&
-              box.bottom <= bounds.bottom && box.left >= bounds.left && box.right <= bounds.right &&
-              axisLabels.every((axisLabel) => {
-                const axisBox = axisLabel.getBoundingClientRect();
-                return box.right <= axisBox.left || box.left >= axisBox.right || box.bottom <= axisBox.top;
-              }) && labels.slice(index + 1).every((otherLabel) => {
-                const otherBox = otherLabel.getBoundingClientRect();
-                return box.right <= otherBox.left || box.left >= otherBox.right ||
-                  box.bottom <= otherBox.top || box.top >= otherBox.bottom;
-              });
-          });
-        })).toBe(true);
         await panel.screenshot({ path: testInfo.outputPath(`comparison-labels-${width}.png`) });
       }
     });
@@ -1127,6 +1214,41 @@ for (const pending of [false, true]) {
     await expect(table.locator("tr")).toHaveCount(5);
     expect(requests).toHaveLength(1);
   });
+}
+
+async function expectLabelsToFit(panel: Locator, names: string[], values: string[]) {
+  const chart = panel.locator("svg.recharts-surface");
+  await expect.poll(() => chart.evaluate(svg => {
+    const rows = svg.querySelectorAll("[data-comparison-name]");
+    const labels = rows.length ? rows : svg.querySelectorAll('[orientation="bottom"].recharts-cartesian-axis-tick-value');
+    return [...labels].map(label => label.textContent);
+  })).toEqual(names);
+  await expect(chart.locator('[data-comparison-value], .recharts-label-list .recharts-label')).toHaveText(values);
+  await expect.poll(() => panel.evaluate((el, count) => {
+    const svg = el.querySelector("svg.recharts-surface")!;
+    const frame = svg.getBoundingClientRect();
+    const container = svg.closest(".recharts-responsive-container")!.getBoundingClientRect();
+    const table = el.querySelector("table")!;
+    const labels = [...svg.querySelectorAll("text")].map(label => label.getBoundingClientRect());
+    const bars = [...svg.querySelectorAll("[data-comparison-bar],path.recharts-rectangle")];
+    // Reject stale geometry before ResizeObserver has applied the new width.
+    if (Math.abs(frame.width - container.width) > 1 || frame.left < container.left - 1 ||
+        frame.right > container.right + 1) return "chart has not resized";
+    if (bars.length !== count || bars.some(bar => {
+      const box = bar.getBoundingClientRect();
+      return box.width <= 0 || box.height <= 0;
+    })) return "missing bars";
+    if (table.parentElement!.scrollWidth > table.parentElement!.clientWidth ||
+        [...table.querySelectorAll("th,td")].some(cell => cell.scrollWidth > cell.clientWidth + 1)) return "table overflow";
+    for (const [index, box] of labels.entries()) {
+      if (box.width <= 0 || box.height <= 0 || box.left < frame.left - 1 ||
+          box.right > frame.right + 1 || box.top < frame.top - 1 || box.bottom > frame.bottom + 1) return "clipped label";
+      if (labels.slice(index + 1).some(other =>
+        box.right + 3 > other.left && other.right + 3 > box.left &&
+        box.bottom > other.top && other.bottom > box.top)) return "overlapping labels";
+    }
+    return "fits";
+  }, names.length)).toBe("fits");
 }
 
 async function pauseDashboardScripts(page: Page) {
