@@ -5,6 +5,185 @@ test.describe("critical cross-browser journeys", () => {
     await blockExternalMapAssets(page);
   });
 
+  for (const { path, scheme } of [
+    { path: "/", scheme: "light" },
+    { path: "/methodology", scheme: "dark" }
+  ] as const) {
+    test(`the theme control waits for startup and responds on the first activation at ${path}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.addInitScript(() => {
+        // Block only theme storage so framework settings are unaffected.
+        const { getItem, setItem } = Storage.prototype;
+        Storage.prototype.getItem = function (key) {
+          if (key === "civicscope-theme") throw new DOMException("Blocked", "SecurityError");
+          return getItem.call(this, key);
+        };
+        Storage.prototype.setItem = function (key, value) {
+          if (key === "civicscope-theme") throw new DOMException("Blocked", "SecurityError");
+          setItem.call(this, key, value);
+        };
+      });
+      const { resume } = await pauseDashboardAssets(page, "script");
+      const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
+      const dark = scheme === "dark";
+      try {
+        await page.goto(path, { waitUntil: "commit" });
+        await expect(toggle).toBeVisible();
+        await expect(page.locator("html")).toHaveCSS("color-scheme", scheme);
+        await expect(toggle).toBeDisabled();
+      } finally {
+        resume();
+      }
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute("aria-pressed", String(dark));
+      if (dark) await toggle.press("Space");
+      else await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", String(!dark));
+      await expect(page.locator("html")).toHaveCSS("color-scheme", dark ? "light" : "dark");
+      await expect(page.locator("html")).not.toHaveClass(/theme-changing/);
+    });
+  }
+
+  test("a late web font keeps the toolbar in place across narrow widths", async ({ page }) => {
+    const { resume, requests } = await pauseDashboardAssets(page, "font");
+    const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
+    const measure = async () => {
+      const positions = [];
+      // Include each side of the title, subtitle and toolbar breakpoints.
+      for (const width of [320, 390, 465, 512, 560, 575, 576, 607, 608, 639, 640, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        positions.push(await toggle.evaluate(element => ({
+          width: window.innerWidth,
+          top: element.getBoundingClientRect().top + window.scrollY,
+          shortcuts: [...document.querySelectorAll("header nav button")].map(button => {
+            const { left, width } = button.getBoundingClientRect();
+            return { left, width };
+          })
+        })));
+      }
+      return positions;
+    };
+    let initial;
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(toggle).toBeEnabled();
+      await expect(page.getByTestId("dashboard-root")).toHaveAttribute("data-url-state-ready", "true");
+      await expect.poll(requests).toBeGreaterThan(0);
+      initial = await measure();
+    } finally {
+      resume();
+    }
+    await page.evaluate(async () => { await document.fonts.ready; });
+    expect(await page.evaluate(() => document.fonts.check('12px "Public Sans Variable"'))).toBe(true);
+    expect(await measure()).toEqual(initial);
+  });
+
+  for (const [setting, styles] of [
+    ["larger text", "html { font-size: 125% !important; }"],
+    ["wider spacing", "* { letter-spacing: .12em !important; word-spacing: .16em !important; line-height: 1.5 !important; }"]
+  ]) {
+    test(`toolbar and statistics fit with ${setting}`, async ({ page }) => {
+      await page.goto("/?level=census_tract&metric=housing_completions&geoid=5350400.16&year=2025");
+      const profile = page.getByTestId("detail-panel");
+      await expect(profile.locator("[data-selected-metric]")).toContainText("Completions");
+      await profile.locator('[data-topic="census"] summary').click();
+      await expect(profile.locator('[data-metric="median_income"]')).toContainText("$148,000");
+      await page.addStyleTag({ content: styles });
+      await page.evaluate(async () => { await document.fonts.ready; });
+
+      for (const width of [320, 360, 375, 390, 400, 640, 768, 1280, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        const overflow = await page.getByTestId("dashboard-toolbar").evaluate(toolbar => {
+          const years = toolbar.querySelector<HTMLSelectElement>('select[aria-label="CMHC data year"]')!;
+          const style = getComputedStyle(years);
+          const sample = document.createElement("span");
+          Object.assign(sample.style, {
+            position: "absolute", whiteSpace: "nowrap", fontFamily: style.fontFamily,
+            fontWeight: style.fontWeight, fontSize: style.fontSize, letterSpacing: style.letterSpacing
+          });
+          sample.textContent = years.value;
+          toolbar.append(sample);
+          const labelWidth = sample.getBoundingClientRect().width;
+          sample.remove();
+          const available = years.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          const buttons = [...toolbar.querySelectorAll<HTMLElement>('[role="group"] button')];
+          return {
+            labels: buttons.filter(button => button.scrollWidth > button.clientWidth + 1).map(button => button.innerText),
+            year: labelWidth > available + 1 ? years.value : null
+          };
+        });
+        expect.soft(overflow, `Toolbar at ${width}px`).toEqual({ labels: [], year: null });
+        const clipped = await profile.locator("details[open] [data-metric]").evaluateAll(cards =>
+          cards.filter(card => {
+            const bounds = card.getBoundingClientRect();
+            return [...card.querySelectorAll("button, .tabular-nums")].some(child => {
+              const box = child.getBoundingClientRect();
+              return box.left < bounds.left - 1 || box.right > bounds.right + 1 || child.scrollWidth > child.clientWidth + 1;
+            });
+          }).map(card => card.getAttribute("data-metric"))
+        );
+        expect.soft(clipped, `Statistics at ${width}px`).toEqual([]);
+        const [income, rent] = await profile.locator('[data-section="census"] .tabular-nums')
+          .evaluateAll(values => values.slice(0, 2).map(value => {
+            const { top, bottom, left } = value.getBoundingClientRect();
+            return { top, bottom, left };
+          }));
+        if (setting === "larger text" && width === 320) {
+          expect.soft(income.bottom).toBeLessThan(rent.top);
+        } else if (setting === "wider spacing" || width >= 400) {
+          expect.soft(income.left).toBeLessThan(rent.left);
+          expect.soft(Math.abs(income.top - rent.top), `Value alignment at ${width}px`).toBeLessThan(1);
+        }
+      }
+
+      await profile.getByRole("button", { name: "Clear selected geography" }).click();
+      const summary = page.getByTestId("summary-panel");
+      await expect(summary).toContainText("1,338 GTA census tracts");
+      for (const width of [360, 390, 425, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        const contained = await summary.locator(".tabular-nums").evaluateAll(values => values.map(value => {
+          const card = value.parentElement!;
+          const help = card.querySelector("button")!;
+          return value.scrollWidth <= value.clientWidth + 1 &&
+            help.getBoundingClientRect().right <= card.getBoundingClientRect().right + 1;
+        }));
+        expect.soft(contained, `Regional values and help buttons at ${width}px`).toEqual(Array(6).fill(true));
+      }
+    });
+  }
+
+  test("View trends accepts a press that spans a web font change", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const { resume, requests } = await pauseDashboardAssets(page, "font");
+    const tools = page.getByRole("navigation", { name: "Dashboard tools" });
+    const shortcut = tools.getByRole("button", { name: "View trends", exact: true });
+    const positions = () => tools.locator("a, button").evaluateAll(actions =>
+      actions.map(action => {
+        const { left, width } = action.getBoundingClientRect();
+        return [left, width];
+      })
+    );
+    let initial;
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(shortcut).toBeEnabled();
+      await expect.poll(requests).toBeGreaterThan(0);
+      initial = await positions();
+      const box = await shortcut.boundingBox();
+      if (!box) throw new Error("Expected the trends shortcut to be visible");
+      // Its right edge used to move out from under the pointer during the press.
+      await page.mouse.move(box.x + box.width - 3, box.y + box.height / 2);
+      await page.mouse.down();
+    } finally {
+      resume();
+    }
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const loaded = await positions();
+    await page.mouse.up();
+    await expect(page.locator("#trends")).toBeFocused();
+    expect(loaded).toEqual(initial);
+  });
+
   test("rapid theme switches apply the panel colours together on the first frame", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/?level=municipality&metric=vacancy_rate&year=2025&geoid=3524001");
@@ -114,6 +293,29 @@ test.describe("critical cross-browser journeys", () => {
       const units = rental.locator('[data-metric="rental_universe"]');
       expect.soft(await units.evaluate(node => node.clientWidth / node.parentElement!.clientWidth),
         "Last unpaired card fills the row at " + width).toBeGreaterThan(0.98);
+    }
+  });
+
+  test("the dwelling total spans both tenure shares on phones and desktops", async ({ page }) => {
+    await page.goto("/?level=municipality&metric=population&geoid=3520005");
+    const stock = page.getByTestId("detail-panel").locator('[data-topic="stock"]');
+    await stock.locator("summary").click();
+    const tenure = stock.locator(".statistic-grid").first();
+    await expect(tenure.locator(".tabular-nums")).toHaveText(["1,160,890", "51.9%", "48.1%"]);
+    await page.evaluate(() => document.fonts.ready);
+
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const [total, owner, renter] = await tenure.locator(".statistic-card").evaluateAll(cards => cards.map(card => {
+        const { left, right, top, bottom } = card.getBoundingClientRect();
+        return { left, right, top, bottom };
+      }));
+      expect.soft(total.left).toBe(owner.left);
+      expect.soft(total.right).toBe(renter.right);
+      expect.soft(total.bottom).toBeLessThan(owner.top);
+      expect.soft(owner.right).toBeLessThan(renter.left);
+      expect.soft(owner.top).toBe(renter.top);
+      expect.soft(owner.bottom).toBe(renter.bottom);
     }
   });
 
@@ -313,7 +515,7 @@ test.describe("critical cross-browser journeys", () => {
     page.on("console", message => {
       if (message.type() === "error" && /hydrat/i.test(message.text())) hydrationErrors.push(message.text());
     });
-    const resume = await pauseDashboardScripts(page);
+    const { resume } = await pauseDashboardAssets(page, "script");
     let requests = 0;
     await page.route("**/api/data-status", route => {
       requests++;
@@ -338,7 +540,7 @@ test.describe("critical cross-browser journeys", () => {
   for (const copy of [false, true]) {
     test(`shared area reserves the map and profile from first paint (${copy ? "dated copy" : "live"})`, async ({ page }) => {
       await page.setViewportSize({ width: 768, height: 1024 });
-      const resume = await pauseDashboardScripts(page);
+      const { resume } = await pauseDashboardAssets(page, "script");
       let release!: () => void;
       const pending = new Promise<void>(resolve => { release = resolve; });
       await page.route("**/api/map-data?**", async route => {
@@ -1294,14 +1496,18 @@ async function expectLabelsToFit(panel: Locator, names: string[], values: string
   }, names.length)).toBe("fits");
 }
 
-async function pauseDashboardScripts(page: Page) {
+async function pauseDashboardAssets(page: Page, resource: "script" | "font") {
   let resume!: () => void;
-  const scripts = new Promise<void>(resolve => { resume = resolve; });
-  await page.route("**/_next/static/chunks/**", async route => {
-    if (route.request().resourceType() === "script") await scripts;
+  let count = 0;
+  const waiting = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/_next/static/**", async route => {
+    if (route.request().resourceType() === resource) {
+      count++;
+      await waiting;
+    }
     await route.continue();
   });
-  return resume;
+  return { resume, requests: () => count };
 }
 
 async function blockExternalMapAssets(page: Page) {

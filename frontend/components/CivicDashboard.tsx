@@ -46,7 +46,10 @@ import { DetailPanel } from "./DetailPanel";
 
 const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews), { ssr: false });
 const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
-const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-2.5 sm:text-sm";
+// Leave room for both the system font and Public Sans. An auto-sized row
+// can move a neighbouring button under the pointer halfway through a click.
+const navAction = "inline-flex min-h-11 items-center justify-center gap-1 rounded-md text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:gap-1.5 sm:px-1.5 sm:text-sm";
+const twoWordAction = `${navAction} min-w-24 sm:min-w-32`;
 
 // Render the initial panels with the page. A zero-height chart until the
 // client bundle arrives moves the footer out from under an early click.
@@ -948,36 +951,39 @@ export function CivicDashboard() {
       className="min-h-screen bg-civic-surface"
     >
       <header className="border-b border-civic-line bg-civic-panel">
-        <div className="mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-4 lg:px-6">
+        <div className="@container/controls mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-4 lg:px-6">
           <div className="grid grid-cols-1 gap-y-1 sm:grid-cols-[auto_1fr] sm:items-center">
             <div className="flex items-center gap-2">
               <BrandMark className="h-7 w-7 shrink-0" />
               <span className="text-sm font-bold tracking-tight text-civic-ink">CivicScope</span>
-              <Link href="/methodology" className="ml-auto text-xs font-medium text-civic-teal underline underline-offset-2 sm:hidden">Methodology</Link>
+              <Link href="/methodology" className="ml-auto min-w-20 text-right text-xs font-medium text-civic-teal underline underline-offset-2 sm:hidden">Methodology</Link>
             </div>
             <nav aria-label="Dashboard tools" className="order-last -mb-2 flex flex-wrap items-center justify-between gap-x-1 sm:order-none sm:-my-2 sm:justify-end">
-              <span className="hidden sm:block"><Link href="/methodology" className={navAction}>Methodology</Link></span>
-              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={navAction}>
+              <span className="hidden sm:block"><Link href="/methodology" className={`${navAction} sm:min-w-28`}>Methodology</Link></span>
+              <button type="button" onClick={showTrends} aria-controls="trends" disabled={!urlStateReady} className={twoWordAction}>
                 <ChartLine aria-hidden="true" className="size-4" />View trends
               </button>
-              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "views")}>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={twoWordAction} onClick={event => openWorkspace(event.currentTarget, "views")}>
                 <Bookmark className="size-4" aria-hidden="true" />Saved views
               </button>
-              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={navAction} onClick={event => openWorkspace(event.currentTarget, "reports")}>
+              <button type="button" aria-haspopup="dialog" disabled={!urlStateReady} className={`${navAction} min-w-18 sm:min-w-26`} onClick={event => openWorkspace(event.currentTarget, "reports")}>
                 <FileText className="size-4" aria-hidden="true" />Reports
               </button>
             </nav>
+            {/* Allow for wider fallback fonts until Public Sans is ready. */}
             <h1 className="col-span-full text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
-              Greater Toronto Housing Affordability Explorer
+              Greater Toronto Housing{" "}
+              <span className="block @[34rem]/controls:inline">Affordability Explorer</span>
             </h1>
             <p className="col-span-full text-xs text-civic-muted lg:text-sm">
-              Explore housing costs, construction and transit across 25 GTA municipalities and 1,338 census tracts.
+              Explore housing costs, construction and transit{" "}
+              <span className="block @[36rem]/controls:inline">in 25 municipalities and 1,338 census tracts.</span>
             </p>
           </div>
           {/* Firefox restores dynamic disabled states on reload unless autocomplete is off.
               Let the validated URL state, not native form restoration, own these controls. */}
-          <form autoComplete="off" aria-label="Dashboard controls" onSubmit={event => event.preventDefault()} data-testid="dashboard-toolbar" className="grid grid-cols-[minmax(0,1fr)_44px] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] xl:grid-cols-[minmax(180px,1fr)_280px_minmax(220px,1fr)_120px_44px]">
-            <div className="col-span-2 min-w-0 sm:col-span-1">
+          <form autoComplete="off" aria-label="Dashboard controls" onSubmit={event => event.preventDefault()} data-testid="dashboard-toolbar" className="grid grid-cols-[minmax(0,1fr)_2.75rem] items-end gap-3 @[38rem]/controls:grid-cols-[repeat(2,minmax(0,1fr))_2.75rem] @[76rem]/controls:grid-cols-[minmax(0,1fr)_17.5rem_minmax(0,1fr)_7.5rem_2.75rem]">
+            <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1">
               <label htmlFor="geography-search" className="mb-1 block text-xs font-medium text-civic-muted">Find an area</label>
             <div
               ref={searchContainerRef}
@@ -1105,7 +1111,7 @@ export function CivicDashboard() {
               </div>
             </div>
             </div>
-            <div className="col-span-2 min-w-0 sm:col-span-1">
+            <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1">
               <span className="mb-1 block text-xs font-medium text-civic-muted">Geography level</span>
             <GeographyLevelSelector
               value={geographyLevel}
@@ -1114,7 +1120,7 @@ export function CivicDashboard() {
               municipalityDisabled={isTransit}
             />
             </div>
-            <div className="col-span-2 min-w-0 sm:col-span-1 sm:row-start-2 xl:row-start-auto">
+            <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1 @[38rem]/controls:row-start-2 @[76rem]/controls:row-start-auto">
               <span className="mb-1 block text-xs font-medium text-civic-muted">Map metric</span>
             <MetricSelector
               value={metric}
@@ -1122,7 +1128,7 @@ export function CivicDashboard() {
               disabled={!urlStateReady}
             />
             </div>
-            <div className="flex min-w-0 flex-col gap-1 sm:col-start-2 sm:row-start-2 xl:col-start-auto xl:row-start-auto">
+            <div className="flex min-w-0 flex-col gap-1 @[38rem]/controls:col-start-2 @[38rem]/controls:row-start-2 @[76rem]/controls:col-start-auto @[76rem]/controls:row-start-auto">
               <span className="text-xs font-medium text-civic-muted">
                 {isTransit ? "Transit period" : isCmhc ? "CMHC year" : "Census year"}
               </span>
@@ -1142,7 +1148,7 @@ export function CivicDashboard() {
               />
               )}
             </div>
-            <div className="sm:col-start-3 sm:row-start-2 xl:col-start-auto xl:row-start-auto"><ThemeToggle /></div>
+            <div className="@[38rem]/controls:col-start-3 @[38rem]/controls:row-start-2 @[76rem]/controls:col-start-auto @[76rem]/controls:row-start-auto"><ThemeToggle /></div>
           </form>
         </div>
       </header>

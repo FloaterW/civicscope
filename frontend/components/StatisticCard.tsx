@@ -14,16 +14,20 @@ export function StatisticCard({ label, value, metricKey, selected = false, sourc
   const Label = definition ? "dt" : "div";
   const Value = definition ? "dd" : "div";
   return (
-    <div data-metric={metricKey} data-selected-metric={selected || undefined} className={`flex min-h-24 min-w-0 flex-col rounded-md border px-3 py-3 ${selected ? "border-civic-teal bg-[var(--civic-accent-subtle)]" : "border-civic-line bg-civic-panel"} ${className}`}>
+    <div data-metric={metricKey} data-selected-metric={selected || undefined} className={`statistic-card min-w-0 rounded-md border px-3 ${selected ? "border-civic-teal bg-[var(--civic-accent-subtle)]" : "border-civic-line bg-civic-panel"} ${className}`}>
       {/* Reserve two label lines so independent statistic grids share geometry.
           Longer labels can still grow naturally at narrow widths or text zoom. */}
-      <Label className="flex min-h-8 items-center gap-1 text-xs text-civic-muted">
-        {label}
-        {metricKey && <MetricTooltip metricKey={metricKey} />}
+      <Label className="statistic-label flex items-center gap-1 text-xs text-civic-muted">
+        {metricKey ? (
+          <>
+            <span>{label}</span>
+            <MetricTooltip metricKey={metricKey} />
+          </>
+        ) : label}
         {selected && <span className="sr-only">Selected map metric</span>}
       </Label>
-      <Value>
-        <span className="block pt-2 text-lg font-semibold tabular-nums text-civic-ink">{value}</span>
+      <Value className="statistic-value">
+        <span className="block text-lg font-semibold tabular-nums text-civic-ink">{value}</span>
         <span aria-hidden={sourceLabel ? undefined : true} className="block min-h-4 text-[11px] leading-4 text-civic-muted">{sourceLabel}</span>
       </Value>
     </div>

@@ -79,7 +79,7 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
   return (
     <section
       data-testid="summary-panel"
-      className="animate-fade-in rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel xl:max-h-[calc(var(--workspace-panel-height)-128px)] xl:overflow-y-auto"
+      className="@container/summary animate-fade-in rounded-lg border border-civic-line bg-civic-panel p-4 shadow-panel xl:max-h-[calc(var(--workspace-panel-height)-128px)] xl:overflow-y-auto"
     >
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
@@ -99,17 +99,17 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
           {summary ? `Census ${summary.year}` : "Census —"}
         </span>
       </div>
-      <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 @[18.375rem]/summary:grid-cols-2">
         {primaryCards.map((card) => {
           const Icon = card.icon;
           return (
             <div
               key={card.label}
-              className="flex min-w-0 flex-col justify-between rounded-lg border border-civic-line border-t-[3px] border-t-civic-teal bg-[var(--civic-accent-subtle)] p-3"
+              className="flex min-w-0 flex-col justify-between rounded-lg border border-civic-line border-t-[3px] border-t-civic-teal bg-[var(--civic-accent-subtle)] p-3 @max-[20rem]/summary:px-2.5"
             >
-              <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-civic-ink">
-                <Icon className="hidden h-4 w-4 shrink-0 text-civic-teal min-[410px]:block" aria-hidden="true" />
-                {card.label}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-3 text-sm font-semibold text-civic-ink">
+                <Icon className="hidden h-4 w-4 shrink-0 text-civic-teal @[22rem]/summary:block" aria-hidden="true" />
+                <span className="max-w-fit grow basis-[min-content]">{card.label}</span>
                 <MetricTooltip metricKey={card.metricKey} />
               </div>
               <div className="mt-1.5 min-h-7 text-xl font-semibold tabular-nums tracking-tight text-civic-ink sm:min-h-8 sm:text-2xl">
@@ -119,14 +119,14 @@ export function SummaryCards({ summary, geographyLevel, loading, slowConnection 
           );
         })}
       </div>
-      <div className="mt-2 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+      <div className="mt-2 grid grid-cols-1 gap-2 @[18.375rem]/summary:grid-cols-2">
         {supportingCards.map((card) => {
           const Icon = card.icon;
           return (
-            <div key={card.label} className="flex min-w-0 flex-col justify-between rounded-md border border-civic-line bg-civic-panel p-3">
-              <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-civic-muted">
-                <Icon className="hidden h-3.5 w-3.5 shrink-0 text-civic-teal min-[410px]:block" aria-hidden="true" />
-                {card.label}
+            <div key={card.label} className="flex min-w-0 flex-col justify-between rounded-md border border-civic-line bg-civic-panel p-3 @max-[20rem]/summary:px-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-3 text-sm font-medium text-civic-muted">
+                <Icon className="hidden h-3.5 w-3.5 shrink-0 text-civic-teal @[22rem]/summary:block" aria-hidden="true" />
+                <span className="max-w-fit grow basis-[min-content]">{card.label}</span>
                 <MetricTooltip metricKey={card.metricKey} />
               </div>
               <div className="mt-1 min-h-7 text-lg font-semibold tabular-nums tracking-tight text-civic-ink">
