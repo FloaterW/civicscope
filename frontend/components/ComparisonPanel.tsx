@@ -16,7 +16,7 @@ import {
 } from "recharts";
 
 import { formatMetric, getMetricLabel } from "@/lib/api";
-import { formatChartLabel } from "@/lib/chart-format";
+import { comparisonAreaLabels, formatChartLabel } from "@/lib/chart-format";
 import { COMPARISON_BAR_COLOR } from "@/lib/colors";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
 import { isTransitMetric, transitAgencyNames, transitSnapshotDate } from "@/lib/transit";
@@ -141,9 +141,10 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
     snapshotDate === "Unknown"
       ? "Transit snapshot date unavailable"
       : `Transit snapshot ${snapshotDate}`;
+  const labels = comparisonAreaLabels(comparison?.items ?? []);
   const comparisonRows =
     comparison?.items
-      .map((item) => {
+      .map((item, index) => {
         const allMetrics = { ...item.metrics, ...item.cmhc_metrics } as Record<string, unknown>;
         const raw = allMetrics[metric];
         const rawValue = typeof raw === "number" ? raw : null;
@@ -154,7 +155,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
           .find((row) => row[0] === exportMetricLabel(metric));
         return {
           geoid: item.geoid,
-          name: chartLabel(item.name, item.type, item.geoid),
+          name: labels[index],
           fullName: item.name,
           value: lowConfidence ? null : rawValue,
           rawValue,
@@ -554,12 +555,4 @@ function ComparisonChartTooltip({
       </p>
     </div>
   );
-}
-
-function chartLabel(name: string, type: string, geoid: string) {
-  if (type === "census_tract") {
-    const tractName = name.match(/census tract (.+)$/i)?.[1] ?? geoid;
-    return `CT ${tractName}`;
-  }
-  return name.replace(" County", "");
 }

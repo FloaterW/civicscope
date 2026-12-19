@@ -939,6 +939,25 @@ test.describe("critical cross-browser journeys", () => {
     }
   });
 
+  test("tract numbers shared by different municipalities stay distinguishable", async ({ page }) => {
+    const ids = "5320204.00,5350204.00,5370204.00,5320001.00,5350001.00,5350400.16";
+    await page.goto(`/?level=census_tract&metric=population&geoid=5320204.00&compare=${ids}`);
+    const panel = page.getByTestId("comparison-panel");
+    const names = ["Clarington 0204.00", "Toronto 0204.00", "Burlington 0204.00", "Oshawa 0001.00", "Toronto 0001.00", "CT 0400.16"];
+    const values = ["4,548", "4,596", "5,083", "3,578", "599", "5,203"];
+    await expect(panel.locator("tbody td:first-child")).toHaveText([
+      "Clarington census tract 0204.00", "Toronto census tract 0204.00", "Burlington census tract 0204.00",
+      "Oshawa census tract 0001.00", "Toronto census tract 0001.00", "Markham census tract 0400.16"
+    ]);
+    await expect(panel.locator("tbody td:nth-child(2)")).toContainText(values);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 970, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await panel.scrollIntoViewIfNeeded();
+      await expectLabelsToFit(panel, names, values);
+    }
+  });
+
   test("six close rent burdens keep every place, value and table column readable", async ({ page }, testInfo) => {
     // The six values are particularly close, including two identical heights.
     // This also exercises the longest municipal name and a third table column.

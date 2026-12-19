@@ -1,5 +1,25 @@
 import { formatMetric } from "@/lib/api";
-import type { MetricKey } from "@/types";
+import type { Geography, MetricKey } from "@/types";
+
+type Area = Pick<Geography, "name" | "geoid" | "type">;
+
+/** Tract numbers are local to a metropolitan area. Compare the entire list,
+ * including unavailable observations, so changing metrics cannot rename a bar. */
+export function comparisonAreaLabels(areas: readonly Area[]): string[] {
+  const tracts = areas.map(area => area.type === "census_tract"
+    ? area.name.match(/^(.+) census tract (\d{4}\.\d{2})$/i)
+    : null);
+  return areas.map(({ name, type, geoid }, index) => {
+    if (type !== "census_tract") return name.replace(" County", "");
+    const match = tracts[index];
+    if (!match) return `CT ${geoid}`;
+    const [, municipality, number] = match;
+    const peers = tracts.filter((other, i) => i !== index && other?.[2] === number);
+    if (!peers.length) return `CT ${number}`;
+    if (peers.some(other => other?.[1] === municipality)) return `CT ${geoid}`;
+    return `${municipality} ${number}`;
+  });
+}
 
 const AXIS_NUMBER = new Intl.NumberFormat("en-CA", {
   notation: "compact",

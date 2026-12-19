@@ -1,8 +1,33 @@
+import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { formatChartLabel } from "@/lib/chart-format";
+import { comparisonAreaLabels, formatChartLabel } from "@/lib/chart-format";
+import type { MapFeature } from "@/types";
 
 describe("comparison chart labels", () => {
+  it("distinguishes every group of published tracts sharing a local number", async () => {
+    const file = await readFile("public/published/census_tract.json.gz");
+    const { base } = JSON.parse(gunzipSync(file).toString()) as { base: { features: MapFeature[] } };
+    const tracts = base.features.map(feature => feature.properties);
+    const groups = Object.groupBy(tracts, tract => tract.geoid.slice(3));
+    expect(groups["0204.00"]).toHaveLength(3);
+    for (const group of Object.values(groups)) {
+      if (!group || group.length < 2) continue;
+      const labels = comparisonAreaLabels(group);
+      expect(new Set(labels).size).toBe(group.length);
+      expect(labels).toEqual(group.map(tract => tract.name.replace(" census tract ", " ")));
+    }
+  });
+
+  it("keeps a single tract compact and uses its full identifier if the name is ambiguous", () => {
+    const area = { name: "Oshawa census tract 0001.00", type: "census_tract", geoid: "5320001.00" };
+    expect(comparisonAreaLabels([area])).toEqual(["CT 0001.00"]);
+    expect(comparisonAreaLabels([{ ...area, name: "Name pending" }])).toEqual(["CT 5320001.00"]);
+    expect(comparisonAreaLabels([area, { ...area, geoid: "5350001.00" }]))
+      .toEqual(["CT 5320001.00", "CT 5350001.00"]);
+  });
+
   it.each([undefined, null, "100", [100], Number.NaN, Number.POSITIVE_INFINITY])(
     "does not invent a numeric label for %s",
     (value) => {
