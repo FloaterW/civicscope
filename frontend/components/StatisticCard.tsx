@@ -18,8 +18,12 @@ export function StatisticCard({ label, value, metricKey, selected = false, sourc
       {/* Reserve two label lines so independent statistic grids share geometry.
           Longer labels can still grow naturally at narrow widths or text zoom. */}
       <Label className="statistic-label flex items-center gap-1 text-xs text-civic-muted">
-        <span>{label}</span>
-        {metricKey && <MetricTooltip metricKey={metricKey} />}
+        {metricKey ? (
+          <>
+            <span>{label}</span>
+            <MetricTooltip metricKey={metricKey} />
+          </>
+        ) : label}
         {selected && <span className="sr-only">Selected map metric</span>}
       </Label>
       <Value className="statistic-value">

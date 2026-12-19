@@ -467,7 +467,7 @@ function HousingStockSection({ metrics }: { metrics: MetricValues }) {
 
   return (
     <div className="mt-4">
-      <div className="statistic-grid text-sm">
+      <div className="statistic-grid text-sm [&>*:first-child]:col-span-full">
         <MetricLine label="Occupied private dwellings" value={total.toLocaleString("en-CA")} />
         <MetricLine label="Owner" value={ownerPct} />
         <MetricLine label="Renter" value={renterPct} />

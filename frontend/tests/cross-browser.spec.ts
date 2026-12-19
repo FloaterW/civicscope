@@ -296,6 +296,29 @@ test.describe("critical cross-browser journeys", () => {
     }
   });
 
+  test("the dwelling total spans both tenure shares on phones and desktops", async ({ page }) => {
+    await page.goto("/?level=municipality&metric=population&geoid=3520005");
+    const stock = page.getByTestId("detail-panel").locator('[data-topic="stock"]');
+    await stock.locator("summary").click();
+    const tenure = stock.locator(".statistic-grid").first();
+    await expect(tenure.locator(".tabular-nums")).toHaveText(["1,160,890", "51.9%", "48.1%"]);
+    await page.evaluate(() => document.fonts.ready);
+
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const [total, owner, renter] = await tenure.locator(".statistic-card").evaluateAll(cards => cards.map(card => {
+        const { left, right, top, bottom } = card.getBoundingClientRect();
+        return { left, right, top, bottom };
+      }));
+      expect.soft(total.left).toBe(owner.left);
+      expect.soft(total.right).toBe(renter.right);
+      expect.soft(total.bottom).toBeLessThan(owner.top);
+      expect.soft(owner.right).toBeLessThan(renter.left);
+      expect.soft(owner.top).toBe(renter.top);
+      expect.soft(owner.bottom).toBe(renter.bottom);
+    }
+  });
+
   test("a tap on Transit survives the map credits wrapping to a second line", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 690 });
     const style = Promise.withResolvers<void>();
