@@ -36,6 +36,7 @@ describe("fetchJson request deadlines", () => {
     await expect(fetchJson("/failed")).rejects.toThrow("temporarily unavailable (502)");
   });
   it("offers nontechnical recovery advice for network failures", async () => {
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: { search: "" } }));
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     await expect(fetchJson("/offline")).rejects.toThrow("Check your connection and try again");
     expect(reportClientError).toHaveBeenCalledWith("api_network", expect.objectContaining({ operation: "other", failure: "network" }));
@@ -90,6 +91,76 @@ describe("fetchJson request deadlines", () => {
       expect(read).toHaveBeenCalledTimes(1);
     }
   );
+
+  it("cancels pending reads on departure but lets a cached page resume", async () => {
+    const page = Object.assign(new EventTarget(), { location: { search: "" } });
+    vi.stubGlobal("window", page);
+    const read = pendingFetch();
+    vi.stubGlobal("fetch", read);
+    const reads = [fetchJson("/api/compare"), fetchJson("/api/summary")];
+    const signals = read.mock.calls.map(([, init]) => init?.signal);
+    page.dispatchEvent(new Event("visibilitychange"));
+    page.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+    expect(signals.map(signal => signal?.aborted)).toEqual([false, false]);
+    page.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }));
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, true]);
+    await Promise.all(reads.map(read => expect(read).rejects.toMatchObject({ name: "AbortError" })));
+    expect(reportClientError).not.toHaveBeenCalled();
+  });
+
+  it("handles a network rejection arriving just before the pagehide listener", async () => {
+    const page = Object.assign(new EventTarget(), { location: { search: "" } });
+    vi.stubGlobal("window", page);
+    const interrupted = new TypeError("Failed to fetch");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(interrupted));
+    const result = fetchJson("/api/compare");
+    await Promise.resolve();
+    page.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }));
+    await expect(result).rejects.toBe(interrupted);
+    expect(reportClientError).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("checks whether navigation was cancelled before blaming a network failure (cancelled=%s)", async cancelled => {
+    const page = Object.assign(new EventTarget(), { location: { search: "" } });
+    vi.stubGlobal("window", page);
+    const response = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(response.promise));
+    const result = fetchJson("/api/compare");
+    if (cancelled) page.addEventListener("beforeunload", event => event.preventDefault());
+    page.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    response.reject(new TypeError("Failed to fetch"));
+    if (cancelled) {
+      await expect(result).rejects.toThrow("Check your connection");
+      expect(reportClientError).toHaveBeenCalledWith("api_network", expect.objectContaining({ operation: "compare" }));
+    } else {
+      await expect(result).rejects.toThrow("interrupted during navigation");
+      expect(reportClientError).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps a real HTTP failure visible even when a navigation starts", async () => {
+    const page = Object.assign(new EventTarget(), { location: { search: "" } });
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 503 })));
+    const result = fetchJson("/api/compare");
+    page.dispatchEvent(new Event("beforeunload"));
+    await expect(result).rejects.toThrow("temporarily unavailable (503)");
+    expect(reportClientError).toHaveBeenCalledWith("api_response", expect.objectContaining({ status: 503 }));
+  });
+
+  it("detaches the departure listener when the response finishes", async () => {
+    const page = Object.assign(new EventTarget(), { location: { search: "" } });
+    const add = vi.spyOn(page, "addEventListener");
+    const remove = vi.spyOn(page, "removeEventListener");
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ok: true })));
+    await expect(fetchJson("/api/compare")).resolves.toEqual({ ok: true });
+    for (const event of ["beforeunload", "pagehide"]) {
+      const listener = add.mock.calls.find(([name]) => name === event)?.[1];
+      expect(listener).toEqual(expect.any(Function));
+      expect(remove).toHaveBeenCalledWith(event, listener);
+    }
+  });
 
   it("preserves caller-initiated cancellation", async () => {
     vi.stubGlobal("fetch", pendingFetch());

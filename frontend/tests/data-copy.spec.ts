@@ -123,6 +123,40 @@ test("a slow service offers a choice and can recover without downloading the cop
   expect(files).toEqual([]);
 });
 
+test("leaving a pending comparison for the data copy does not report an outage", async ({ page }) => {
+  // Check the outgoing report in the old document. A network observer may
+  // miss requests made while the document is being discarded.
+  await page.addInitScript(() => {
+    const read = window.fetch;
+    window.addEventListener("pagehide", () => sessionStorage.setItem("left-page", "yes"));
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.pathname === "/api/client-errors") {
+        sessionStorage.setItem("unexpected-report", "yes");
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return read(input, init);
+    };
+  });
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/compare?**", async route => {
+    await pending.promise;
+    await route.abort().catch(() => undefined);
+  });
+  try {
+    const comparison = page.waitForRequest("**/api/compare?**");
+    await page.goto("/?level=municipality&metric=population&geoid=3524001");
+    await comparison;
+    await expect(page.getByTestId("detail-panel")).toContainText("Oakville");
+    await page.goto("/?data=copy&level=municipality&metric=population&geoid=3524001");
+    await expect(page.getByTestId("data-copy")).toContainText("Live update checks are off");
+    expect(await page.evaluate(() => sessionStorage.getItem("left-page"))).toBe("yes");
+    expect(await page.evaluate(() => sessionStorage.getItem("unexpected-report"))).toBeNull();
+  } finally {
+    pending.resolve();
+  }
+});
+
 test("a slow comparison offers a copy in the chart space without moving a shared trend", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 690 });
   const pending = Promise.withResolvers<void>();

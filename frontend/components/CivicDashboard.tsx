@@ -42,6 +42,7 @@ import type {
 import dynamic from "next/dynamic";
 
 import { BrandMark } from "./BrandMark";
+import { DetailPanel } from "./DetailPanel";
 
 const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews), { ssr: false });
 const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
@@ -54,10 +55,6 @@ const ComparisonPanel = dynamic(
 );
 const TrendPanel = dynamic(
   () => import("./TrendPanel").then((m) => m.TrendPanel)
-);
-const DetailPanel = dynamic(
-  () => import("./DetailPanel").then((m) => m.DetailPanel),
-  { ssr: false }
 );
 
 import { DataQualityBadge } from "./DataQualityBadge";
@@ -72,6 +69,7 @@ import { TransitCoverageNotice } from "./TransitCoverageNotice";
 import { YearSelector } from "./YearSelector";
 
 const defaultCompareIds = ["3520005", "3521005", "3521010", "3519036", "3519028"];
+const profileRevealMargin = 160;
 
 const geographyLabels: Record<GeographyLevel, { singular: string; plural: string; search: string }> = {
   municipality: {
@@ -260,6 +258,9 @@ export function CivicDashboard() {
   const [urlStateReady, setUrlStateReady] = useState(false);
   const [pendingUrlYear, setPendingUrlYear] = useState<number | null>(null);
   const [pendingUrlGeoid, setPendingUrlGeoid] = useState<string | null>(null);
+  const profileRef = useRef<HTMLElement>(null);
+  const [reservedProfile, setReservedProfile] = useState<Geography | null>(null);
+  const keepProfileSpace = detailsPanelOpen && selected !== null && selected === reservedProfile;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const trendsRef = useRef<HTMLDivElement>(null);
   const cancelTrendJump = useRef<(() => void) | undefined>(undefined);
@@ -301,7 +302,10 @@ export function CivicDashboard() {
 
   const mapRequestKey = `${activeMapKey}:${retryKey}`;
   const summaryRequestKey = `${geographyLevel}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
-  const comparisonRequestKey = `${geographyLevel}:${comparisonIds.join(",")}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
+  // Clearing Toronto can produce a new array with the same default areas.
+  // Preserve both completed and pending reads when the ordered IDs match.
+  const comparisonList = comparisonIds.join(",");
+  const comparisonRequestKey = `${geographyLevel}:${comparisonList}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
   const dataRequestKey = `${mapRequestKey}|${summaryRequestKey}|${comparisonRequestKey}`;
   const mapError = mapFailure?.key === mapRequestKey ? mapFailure.error : null;
   const mapLoading = !hasCachedMapData && !mapError;
@@ -676,21 +680,23 @@ export function CivicDashboard() {
     }
     const controller = new AbortController();
 
-    getComparison(comparisonIds, geographyLevel, controller.signal, isCmhc ? selectedYear : undefined)
+    const requestedIds = comparisonList ? comparisonList.split(",") : [];
+    getComparison(requestedIds, geographyLevel, controller.signal, requestedMapYear)
       .then((comparisonPayload) => {
         if (controller.signal.aborted) return;
         // Only repair shared IDs after a successful response for those same
         // pins. A transient API error must never erase a user's comparison.
-        const valid = pinnedCompareIds.filter(id => comparisonPayload.items.some(item => item.geoid === id));
-        if (valid.length !== pinnedCompareIds.length) {
+        const valid = requestedIds.filter(id => comparisonPayload.items.some(item => item.geoid === id));
+        if (valid.length !== requestedIds.length) {
           const current = parseDashboardUrl(window.location.search);
-          if (current.level !== geographyLevel || current.compareIds?.join() !== pinnedCompareIds.join()) return;
-          setPinnedCompareIds(valid);
-          commitDashboardUrl({ ...current, compareIds: valid }, "replace");
-          setComparisonNotice(valid.length
-            ? "Unavailable areas were removed from the shared comparison."
-            : "No shared areas were found. Default comparison restored.");
-          return;
+          if (current.level === geographyLevel && current.compareIds?.join(",") === comparisonList) {
+            setPinnedCompareIds(valid);
+            commitDashboardUrl({ ...current, compareIds: valid }, "replace");
+            setComparisonNotice(valid.length
+              ? "Unavailable areas were removed from the shared comparison."
+              : "No shared areas were found. Default comparison restored.");
+            return;
+          }
         }
         setComparisonState({ key: comparisonRequestKey, data: comparisonPayload, error: null });
       })
@@ -702,9 +708,22 @@ export function CivicDashboard() {
       });
 
     return () => controller.abort();
-  }, [comparisonIds, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, pinnedCompareIds, selectedYear, urlStateReady]);
+  }, [comparisonList, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, requestedMapYear, urlStateReady]);
 
   const visibleMapData = useMemo(() => applyMetricToMapData(mapData, metric), [mapData, metric]);
+
+  // WebKit can hit-test against the old scroll position for one frame when
+  // an earlier panel grows. Let readers finish interacting with the charts.
+  // Restore the full profile before it comes back into view or gets focus.
+  useEffect(() => {
+    const panel = profileRef.current;
+    if (!keepProfileSpace || !panel) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting || entry.boundingClientRect.top >= 0) setReservedProfile(null);
+    }, { rootMargin: `${profileRevealMargin}px 0px 0px` });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [keepProfileSpace]);
 
   useEffect(() => {
     if (!urlStateReady || !pendingUrlGeoid || !visibleMapData) {
@@ -716,7 +735,12 @@ export function CivicDashboard() {
         (feature) => feature.properties.geoid === pendingUrlGeoid
       );
       if (matchingFeature) {
-        setSelected(geographyFromFeature(matchingFeature.properties));
+        const area = geographyFromFeature(matchingFeature.properties);
+        const profile = profileRef.current?.getBoundingClientRect();
+        const aboveReader = profile && profile.height > 0 && profile.bottom < -profileRevealMargin
+          && window.matchMedia("(width < 80rem)").matches && "IntersectionObserver" in window;
+        setReservedProfile(aboveReader ? area : null);
+        setSelected(area);
         if (!searchEditedRef.current) setSearch(matchingFeature.properties.name);
         setPendingUrlGeoid(null);
         setContextAnnouncement((current) =>
@@ -1249,10 +1273,22 @@ export function CivicDashboard() {
             aria-hidden="true"
           />
           {detailsPanelOpen ? "Hide" : "Show"}{" "}
-          {selected ? `details for ${selected.name}` : loadingArea ? "area details" : "map guidance"}
+          {selected && !detailsPanelOpen ? `details for ${selected.name}` : selected || loadingArea ? "area details" : "map guidance"}
         </button>
 
         <aside
+          ref={profileRef}
+          data-reserve-space={keepProfileSpace || undefined}
+          onFocusCapture={(event) => {
+            if (!keepProfileSpace) return;
+            setReservedProfile(null);
+            // WebKit may attempt to scroll before the profile regains its
+            // full height. Only follow focus if it is still on this control.
+            const control = event.target;
+            requestAnimationFrame(() => {
+              if (document.activeElement === control) control.scrollIntoView({ block: "nearest" });
+            });
+          }}
           id="selected-geography-details"
           aria-label={selected ? `Details for ${selected.name}` : loadingArea ? "Selected area" : "Map guidance"}
           className={`${detailsPanelOpen ? "block" : "hidden xl:block"} order-3 min-w-0 xl:col-start-2 ${selected || loadingArea ? "min-h-[26rem] xl:row-span-2 xl:row-start-1 xl:h-[var(--workspace-panel-height)] xl:min-h-0" : "xl:row-start-2"}`}
@@ -1299,7 +1335,7 @@ export function CivicDashboard() {
             loadingNotice={mapLoading ? null : waitingNotice}
             displayYear={isCmhc ? displayYear : undefined}
             isUserSelection={pinnedCompareIds.length > 0}
-            hasInspectedSelection={Boolean(selectedGeoid)}
+            pendingGeoid={pendingUrlGeoid}
             selectedGeography={selected}
             pinnedIds={pinnedCompareIds}
             onPinnedIdsChange={(ids) => {

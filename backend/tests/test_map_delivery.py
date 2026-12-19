@@ -6,7 +6,7 @@ import json
 import pytest
 import shapely
 from app.services.geojson import compact_geometry
-from app.services.map_boundaries import map_boundary
+from app.services.map_boundaries import map_boundary, matching_display
 
 
 def assert_area_shapes(areas, count):
@@ -17,18 +17,69 @@ def assert_area_shapes(areas, count):
         assert not region.is_empty and region.area > 0 and region.is_valid, geoid
 
 
+def assert_shared_edges(full, display, level):
+    ids = sorted(full)
+    assert ids == sorted(display)
+    original = shapely.from_geojson([json.dumps(full[k]) for k in ids])
+    simple = shapely.from_geojson([json.dumps(display[k]) for k in ids])
+    assert shapely.coverage_is_valid(simple)
+    assert sum(shapely.get_num_coordinates(simple)) < sum(shapely.get_num_coordinates(original)) / 2
+    error = shapely.area(shapely.symmetric_difference(original, simple)) / shapely.area(original)
+    assert max(error) < (0.0001 if level == "municipality" else 0.005), ids[error.argmax()]
+    # Coverage validity alone allows gaps. Check the combined footprint for
+    # new seams, filled lakes or lost islands after rounding and export.
+    footprint = shapely.get_parts(shapely.coverage_union_all(simple))
+    assert len(footprint) == 60
+    assert sum(shapely.get_num_interior_rings(footprint)) == (7 if level == "municipality" else 6)
+
+
 @pytest.mark.parametrize("level,count", [("municipality", 25), ("census_tract", 1338)])
 def test_all_exported_boundaries_remain_valid_after_serialization(client, level, count):
+    layers = {}
     for detail in ("display", "full"):
         result = client.get(f"/api/map-data?detail={detail}&type={level}")
         assert result.status_code == 200
         shapes = {f["properties"]["geoid"]: f["geometry"] for f in result.json()["features"]}
         assert_area_shapes(shapes, count)
+        layers[detail] = shapes
+    assert_shared_edges(layers["full"], layers["display"], level)
     if level == "census_tract":
         # This official ring contains a collapsed return edge. The same
         # repaired area must also be available in the individual profile.
         tract = client.get("/api/geographies/5350017.01").json()["geometry"]
-        assert tract == shapes["5350017.01"]
+        assert tract == layers["full"]["5350017.01"]
+
+
+def test_changed_boundary_invalidates_the_entire_layer(client, db_session):
+    from app.models import Geography
+
+    def polygons(detail):
+        payload = client.get(f"/api/map-data?type=municipality&detail={detail}").json()
+        return {f["properties"]["geoid"]: f["geometry"] for f in payload["features"]}
+
+    published = polygons("display")
+    row = db_session.query(Geography).filter_by(geoid="3520005").one()
+    row.geometry = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]}
+    db_session.flush()
+    updated = polygons("display")
+    assert updated == polygons("full")
+    assert updated[row.geoid] == row.geometry
+    assert updated["3524002"] != published["3524002"]
+    assert matching_display("municipality", {"3520005": "partial"}) == {}
+
+
+@pytest.mark.parametrize("payload", [None, b"damaged"])
+def test_missing_or_damaged_display_layer_falls_back(tmp_path, monkeypatch, payload):
+    from app.services import map_boundaries
+
+    monkeypatch.setattr(map_boundaries, "DISPLAY_DIR", tmp_path)
+    if payload is not None:
+        (tmp_path / "municipality.json.gz").write_bytes(payload)
+    map_boundaries._read_layer.cache_clear()
+    try:
+        assert matching_display("municipality", {"3520005": "current"}) == {}
+    finally:
+        map_boundaries._read_layer.cache_clear()
 
 
 def test_preserve_holes_and_very_small_regions_without_mutating_source():
@@ -40,14 +91,13 @@ def test_preserve_holes_and_very_small_regions_without_mutating_source():
         ]},
     ]}
     before = deepcopy(geometry)
-    for detail in ("full", "display"):
-        shape = map_boundary(geometry, detail, "census_tract")
-        assert shapely.from_geojson(json.dumps(shape)).area == 15
+    shape = map_boundary(geometry)
+    assert shapely.from_geojson(json.dumps(shape)).area == 15
     assert geometry == before
     tiny = {"type": "Polygon", "coordinates": [[[0, 0], [0.000001, 0], [0, 0.000001], [0, 0]]]}
-    assert_area_shapes({"test": map_boundary(tiny, "display", "census_tract")}, 1)
+    assert_area_shapes({"test": map_boundary(tiny)}, 1)
     with pytest.raises(ValueError, match="no valid polygonal area"):
-        map_boundary(geometry["geometries"][0], "display", "census_tract")
+        map_boundary(geometry["geometries"][0])
 
 
 def test_old_dashboard_tabs_receive_only_supported_transit_categories(client):

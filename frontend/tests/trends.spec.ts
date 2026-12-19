@@ -166,6 +166,66 @@ test("a failed comparison explains why history is unavailable and retries withou
   await expect(page).toHaveURL(/compare=3520005/);
 });
 
+for (const [width, back] of [[320, "scroll"], [390, "keyboard"]] as const) {
+  test(`the first trend retry stays in place as a shared profile loads at ${width}px (${back})`, async ({ page }) => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/map-data?**", async route => {
+      await pending;
+      await route.continue();
+    });
+    let requests = 0;
+    await page.route("**/api/history?**", route => ++requests === 1
+      ? route.fulfill({ status: 503, json: { detail: "Temporary error" } }) : route.continue());
+    await page.setViewportSize({ width, height: 820 });
+    const profile = page.locator("#selected-geography-details");
+    const trends = page.getByTestId("historical-trends");
+    const retry = trends.getByRole("button", { name: "Retry historical trends" });
+    const add = page.getByRole("button", { name: "Add selected area to comparison" });
+    const position = () => retry.evaluate(el => [window.scrollY, el.getBoundingClientRect().top]);
+    try {
+      await page.goto(markhamTract);
+      await expect(page.getByTestId("comparison-panel").locator("tbody tr")).toHaveCount(1);
+      await expect(page.getByTestId("comparison-panel")).toContainText("the inspected census tract");
+      await expect(add).toHaveAccessibleDescription(/Keep Markham census tract 0400\.16/);
+      await expect(add).toBeDisabled();
+      await trends.getByRole("button", { name: /Historical trends/ }).press("Enter");
+      await expect(retry).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await retry.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(profile).not.toBeInViewport();
+      await expect(profile.getByText("Loading selected area…")).toBeVisible();
+      const rect = (await retry.boundingBox())!;
+      await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      await page.mouse.down();
+      const before = await position();
+      release();
+      await expect(profile.getByTestId("detail-panel")).toContainText("Markham census tract 0400.16");
+      await expect(add).toBeEnabled();
+      // Native scroll anchoring can keep the button visually still while
+      // WebKit directs the press to the previous document coordinates.
+      expect(await position()).toEqual(before);
+    } finally {
+      release();
+      await page.mouse.up();
+    }
+    await expect(trends.locator("tbody")).toContainText("$1,942");
+    expect(requests).toBe(2);
+
+    const sources = profile.locator("summary").filter({ hasText: "Boundary & source details" });
+    if (back === "keyboard") {
+      await sources.focus();
+      await expect(sources).toBeFocused();
+      await expect(sources).toBeInViewport();
+    } else {
+      await page.getByTestId("details-toggle").scrollIntoViewIfNeeded();
+    }
+    await expect.poll(() => profile.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    await sources.click();
+    await expect(profile.getByText(/Census and CMHC cover different periods/)).toBeVisible();
+  });
+}
+
 test("tract trends load on demand, retry in place and distinguish missing values from zero on mobile", async ({ page }) => {
   let requests = 0;
   await page.route("**/api/history?**", route => ++requests === 1

@@ -21,10 +21,15 @@ test.describe("launch comparison journeys", () => {
     await page.goto("/?campaign=launch#comparison");
     const panel = page.getByTestId("comparison-panel");
     const add = panel.getByRole("button", { name: "Add selected area to comparison" });
+    await expect(add).toBeDisabled();
+    await expect(add).toHaveAccessibleDescription(/Select an area on the map/);
     await selectArea(page, "Oakville");
+    await expect(add).toHaveAccessibleDescription("Start with Oakville only. This replaces the suggested group.");
     await add.click();
     await expect(panel.locator("tbody tr")).toHaveCount(1);
+    await expect(add).toHaveAccessibleDescription(/Oakville is already in your list/);
     await selectArea(page, "Burlington");
+    await expect(add).toHaveAccessibleDescription("Add Burlington as area 2 of 6.");
     await add.click();
     await expect(panel.locator("tbody tr")).toHaveCount(2);
     await expect(panel.locator("tbody")).toContainText("Oakville");
@@ -103,6 +108,22 @@ test.describe("launch comparison journeys", () => {
     await expect(panel.locator("tbody")).toContainText("Oakville");
   });
 
+  test("comparison guidance explains the limit and how to keep a tract at 320px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    const panel = page.getByTestId("comparison-panel");
+    const add = panel.getByRole("button", { name: "Add selected area to comparison" });
+    await page.goto("/?level=municipality&metric=population&geoid=3524001&compare=3524001,3518001,3519036,3521005,3520005,3524015#comparison");
+    await expect(panel.locator("tbody tr")).toHaveCount(6);
+    await expect(add).toBeDisabled();
+    await expect(add).toHaveAccessibleDescription("6 areas added. Remove one to add another.");
+    await panel.getByRole("button", { name: "Remove Oakville from comparison" }).click();
+    await expect(add).toBeEnabled();
+    await expect(add).toHaveAccessibleDescription("Add Oakville as area 6 of 6.");
+    await page.goto("/?level=census_tract&metric=population&geoid=5350400.16#comparison");
+    await expect(add).toHaveAccessibleDescription(/Keep Markham census tract 0400\.16/);
+    expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  });
+
   test("comparison CSV preserves Census period and source for selected areas", async ({ page }) => {
     await page.goto("/?metric=population");
     const panel = page.getByTestId("comparison-panel");
@@ -111,8 +132,10 @@ test.describe("launch comparison journeys", () => {
       await panel.getByRole("button", { name: "Add selected area to comparison" }).click();
     }
     await expect(panel.locator("tbody tr")).toHaveCount(2);
+    const exportButton = panel.getByRole("button", { name: "Export CSV for comparison", exact: true });
+    await expect(exportButton).toHaveText("Export CSV");
     const pending = page.waitForEvent("download");
-    await panel.getByRole("button", { name: "Export comparison data as CSV" }).click();
+    await exportButton.click();
     const download = await pending;
     const path = await download.path();
     expect(path).not.toBeNull();

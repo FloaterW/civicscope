@@ -5,7 +5,7 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 [![CI](https://github.com/FloaterW/civicscope/actions/workflows/ci.yml/badge.svg)](https://github.com/FloaterW/civicscope/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![API Docs](https://img.shields.io/badge/API-OpenAPI%20Docs-009688)](https://civicscope.onrender.com/docs)
-![Next.js](https://img.shields.io/badge/Next.js-16.5.1-black)
+![Next.js](https://img.shields.io/badge/Next.js-16.5.2-black)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.168.1-009688)
 ![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-316192)
 
@@ -226,7 +226,7 @@ npm run dev
 | `GET /api/summary?ids=3520005` | Summary for selected geography IDs. |
 | `GET /api/compare?ids=3520005,3521005` | Compare selected geographies. |
 | `GET /api/map-data?metric=affordability_index` | GeoJSON FeatureCollection for map rendering. |
-| `GET /api/map-data?metric=rent_burden&detail=display` | Map-ready GeoJSON simplified with PostGIS when available. Add `type=census_tract` for tract-level map data. |
+| `GET /api/map-data?metric=rent_burden&detail=display` | Map-ready GeoJSON with shared borders. Add `type=census_tract` for tract-level data. |
 | `GET /api/transit-routes` | Packaged transit-route GeoJSON plus snapshot coverage, agency, timestamp, and checksum metadata. |
 
 Supported metrics:
@@ -453,7 +453,7 @@ SQLite test databases still use SQLAlchemy metadata creation for fast isolated t
 - **Tailwind CSS** compiles utility styles without client-side style injection
 - **GZip compression** on all API responses via Starlette middleware
 - **HTTP caching** — `Cache-Control: public, max-age=3600, stale-while-revalidate=86400` on census data endpoints (2021 data is immutable)
-- **Geometry simplification** — production PostGIS uses `ST_SimplifyPreserveTopology`; SQLite/demo environments use compact rounded GeoJSON
+- **Map boundaries** — SQLite, PostGIS and the dated copy use the same [shared borders](docs/etl.md). A source change restores full resolution until the next build.
 - **PostGIS spatial indexing** — GiST index on `geographies.geom` for efficient spatial queries
 - **Rate limiting** — 60 requests/minute per IP via slowapi
 - **Security headers** — a restrictive Content Security Policy, HSTS, cross-origin opener isolation, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and CORS locked to configured origins

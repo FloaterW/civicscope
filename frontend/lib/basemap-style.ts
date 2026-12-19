@@ -9,7 +9,9 @@ export function fallbackBasemapStyle(dark: boolean): StyleSpecification {
   };
 }
 
-/** Adapt the provider's place labels and guard its administrative boundary filter. */
+const roadShieldLayers = new Set(["highway-shield-non-us", "highway-shield-us-interstate", "road_shield_us"]);
+
+/** Adapt place labels and guard the provider's optional numeric attributes. */
 export function normalizeBasemapStyle(style: StyleSpecification, dark = false): StyleSpecification {
   return {
     ...style,
@@ -27,6 +29,17 @@ export function normalizeBasemapStyle(style: StyleSpecification, dark = false): 
             "text-halo-width": 1.5
           }
         };
+      }
+      if (layer.type === "symbol" && layer.source === "openmaptiles" &&
+          layer["source-layer"] === "transportation_name" && roadShieldLayers.has(layer.id)) {
+        const filter = layer.filter;
+        if (!Array.isArray(filter) || filter[0] !== "all" ||
+            JSON.stringify(filter[1]) !== JSON.stringify(["<=", ["get", "ref_length"], 6])) return layer;
+        // Routes without a numeric length were excluded with a warning.
+        // Use a value above the six-character limit to keep them excluded.
+        const length: ExpressionSpecification = ["number", ["get", "ref_length"], 7];
+        const guarded: FilterSpecification = ["all", ["<=", length, 6], ...filter.slice(2) as ExpressionSpecification[]];
+        return { ...layer, filter: guarded };
       }
       if (layer.id !== "boundary_3" || layer.type !== "line" || layer.source !== "openmaptiles" || layer["source-layer"] !== "boundary") return layer;
       const filter = layer.filter;

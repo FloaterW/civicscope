@@ -87,13 +87,19 @@ Source:
 
 Alembic migrations create the core tables and the native `geographies.geom geometry(GEOMETRY, 4326)` column. The migration backfills `geom` from `geographies.geometry` and adds `ix_geographies_geom` as a GiST index.
 
-`GET /api/map-data` supports:
+Choose an area level and level of detail for `GET /api/map-data`.
 
-- `detail=full`: stored GeoJSON geometry, best for export or debugging.
-- `detail=display`: PostGIS `ST_SimplifyPreserveTopology` output when available, best for interactive map rendering.
-- `type=municipality` or `type=census_tract`: geography level selection for the dashboard map and summaries.
+- `detail=full` returns the current polygon at source resolution, with invalid rings repaired.
+- `detail=display` uses the shared display layer if the source boundaries match.
+- `type=municipality` and `type=census_tract` select the geography level.
 
-The frontend uses `detail=display` by default so the map remains responsive while the database keeps higher-detail municipal and tract boundaries. In SQLite tests, the API falls back to Python GeoJSON compaction.
+### Rebuilding the interactive map
+
+Run `python scripts/build_dashboard_copy.py --write` from the repository root after reviewing a boundary update. It builds the two layers under `backend/app/data/display/` and the dated browser copy from the same Census seed. Rerun without `--write` to check the result. The locked environment supplies Shapely 2.2 and GEOS 3.14.
+
+The builder aligns shared vertices without filling water gaps. It [simplifies adjoining polygons together](https://shapely.readthedocs.io/en/stable/reference/shapely.coverage_simplify.html). A second pass removes interior vertices only where the initial trial keeps changes small. The outer edges and all edges against a protected tract stay fixed. The build rejects invalid coverage and checks the area that belongs to only one of the two outlines, divided by the original area. The limits are 0.01% for municipalities and 0.5% for tracts. A separate check limits maximum tract boundary displacement to 0.00015 degrees.
+
+PostGIS and SQLite compute signatures for the current sorted set of IDs and normalized polygons. A changed signature or missing file makes the entire layer use its full polygons. This keeps the two sides of each border at the same resolution. After changing a layer, update `CORE_DATA_REVISION` in `frontend/lib/api.ts` so clients revalidate immediately.
 
 The map payload includes all relevant values plus a per-metric metadata catalog. The frontend caches one payload per geography/data-family/year and changes metrics in that family locally. A different CMHC year, geography level, or Census/CMHC family triggers a new request.
 

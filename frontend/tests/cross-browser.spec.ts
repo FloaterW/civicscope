@@ -380,7 +380,7 @@ test.describe("critical cross-browser journeys", () => {
       try {
         await page.goto("/");
         await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
-        await expect(panel.getByRole("button", { name: "Export comparison data as CSV" })).toBeDisabled();
+        await expect(panel.getByRole("button", { name: "Export CSV for comparison" })).toBeDisabled();
         await page.evaluate(() => document.fonts.ready);
         await summary.hover();
         const before = (await summary.boundingBox())!;
@@ -1093,6 +1093,41 @@ test.describe("touch search", () => {
     }
   });
 });
+
+for (const pending of [false, true]) {
+  test(`clearing Toronto reuses the ${pending ? "pending" : "completed"} default comparison`, async ({ page }) => {
+    await blockExternalMapAssets(page);
+    await page.setViewportSize({ width: 320, height: 900 });
+    const requests: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/compare?**", async route => {
+      if (route.request().method() === "GET") {
+        requests.push(route.request().url());
+        if (pending) await gate;
+      }
+      await route.continue();
+    });
+    const table = page.getByTestId("comparison-panel").locator("tbody");
+    try {
+      await page.goto("/?level=municipality&metric=population&geoid=3520005");
+      await expect(page.getByTestId("detail-panel")).toContainText("Toronto");
+      await expect.poll(() => requests.length).toBe(1);
+      if (!pending) await expect(table).toContainText("Toronto");
+      const summary = page.waitForResponse(response =>
+        new URL(response.url()).pathname === "/api/summary" && response.request().method() === "GET"
+      );
+      await page.getByRole("button", { name: "Clear selected geography", exact: true }).click();
+      expect((await summary).status()).toBe(200);
+      await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");
+    } finally {
+      release();
+    }
+    await expect(table).toContainText("Toronto");
+    await expect(table.locator("tr")).toHaveCount(5);
+    expect(requests).toHaveLength(1);
+  });
+}
 
 async function pauseDashboardScripts(page: Page) {
   let resume!: () => void;

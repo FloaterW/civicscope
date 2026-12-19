@@ -66,7 +66,7 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 
 If the managed provider requires extensions to be enabled manually, enable PostGIS before running migrations.
 
-The app stores source GeoJSON in `geographies.geometry` and syncs a native PostGIS `geographies.geom` column for spatial indexing and simplified map payloads.
+The app stores source GeoJSON in `geographies.geometry` and syncs the native PostGIS column `geographies.geom` for indexing and boundary checks. Ship both compressed layers in `backend/app/data/display/` with the image. See the [rebuild instructions](etl.md) after a boundary update.
 
 ## Frontend
 
