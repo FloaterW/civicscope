@@ -49,11 +49,16 @@ test.describe("critical cross-browser journeys", () => {
     const toggle = page.getByRole("button", { name: "Dark theme", exact: true });
     const measure = async () => {
       const positions = [];
-      for (const width of [320, 390, 465, 512, 560, 576, 640, 1280]) {
+      // Include each side of the title, subtitle and toolbar breakpoints.
+      for (const width of [320, 390, 465, 512, 560, 575, 576, 607, 608, 639, 640, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         positions.push(await toggle.evaluate(element => ({
           width: window.innerWidth,
-          top: element.getBoundingClientRect().top + window.scrollY
+          top: element.getBoundingClientRect().top + window.scrollY,
+          shortcuts: [...document.querySelectorAll("header nav button")].map(button => {
+            const { left, width } = button.getBoundingClientRect();
+            return { left, width };
+          })
         })));
       }
       return positions;
@@ -86,7 +91,7 @@ test.describe("critical cross-browser journeys", () => {
       await page.addStyleTag({ content: styles });
       await page.evaluate(async () => { await document.fonts.ready; });
 
-      for (const width of [320, 360, 390, 640, 768, 1280, 1600]) {
+      for (const width of [320, 360, 375, 390, 400, 640, 768, 1280, 1600]) {
         await page.setViewportSize({ width, height: 900 });
         const overflow = await page.getByTestId("dashboard-toolbar").evaluate(toolbar => {
           const years = toolbar.querySelector<HTMLSelectElement>('select[aria-label="CMHC data year"]')!;
@@ -118,6 +123,17 @@ test.describe("critical cross-browser journeys", () => {
           }).map(card => card.getAttribute("data-metric"))
         );
         expect.soft(clipped, `Statistics at ${width}px`).toEqual([]);
+        const [income, rent] = await profile.locator('[data-section="census"] .tabular-nums')
+          .evaluateAll(values => values.slice(0, 2).map(value => {
+            const { top, bottom, left } = value.getBoundingClientRect();
+            return { top, bottom, left };
+          }));
+        if (setting === "larger text" && width === 320) {
+          expect.soft(income.bottom).toBeLessThan(rent.top);
+        } else if (setting === "wider spacing" || width >= 400) {
+          expect.soft(income.left).toBeLessThan(rent.left);
+          expect.soft(Math.abs(income.top - rent.top), `Value alignment at ${width}px`).toBeLessThan(1);
+        }
       }
 
       await profile.getByRole("button", { name: "Clear selected geography" }).click();

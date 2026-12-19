@@ -84,7 +84,7 @@ export function TrrebResaleSection({ geoid, view, onViewChange }: { geoid: strin
           <p role="status" className="min-h-5 text-xs font-medium text-civic-ink">
             {!current ? `Loading resale statistics… ${periodLabel}` : current.error ? "Resale statistics are unavailable." : `${data?.source_area} · ${periodLabel}`}
           </p>
-          <dl aria-busy={!current} className="statistic-grid grid auto-rows-fr gap-2 text-sm">
+          <dl aria-busy={!current} className="statistic-grid text-sm">
             <StatisticCard definition label="Median sale price" metricKey="trreb_median_price" className="col-span-full" value={data ? format(data.median_price, true) : "—"} />
             <StatisticCard definition label="Sales" metricKey="trreb_sales" value={data ? format(data.sales) : "—"} />
             <StatisticCard definition label="Days on market" metricKey="trreb_property_days" sourceLabel="Property-based" value={data ? format(data.property_days) : "—"} />

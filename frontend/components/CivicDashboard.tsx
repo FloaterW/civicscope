@@ -48,7 +48,7 @@ const SavedViews = dynamic(() => import("./SavedViews").then(m => m.SavedViews),
 const Reports = dynamic(() => import("./Reports").then(m => m.Reports), { ssr: false });
 // Leave room for both the system font and Public Sans. An auto-sized row
 // can move a neighbouring button under the pointer halfway through a click.
-const navAction = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-0.5 text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:px-1.5 sm:text-sm";
+const navAction = "inline-flex min-h-11 items-center justify-center gap-1 rounded-md text-xs font-medium text-civic-teal hover:bg-civic-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-civic-teal sm:gap-1.5 sm:px-1.5 sm:text-sm";
 const twoWordAction = `${navAction} min-w-24 sm:min-w-32`;
 
 // Render the initial panels with the page. A zero-height chart until the
@@ -970,13 +970,14 @@ export function CivicDashboard() {
                 <FileText className="size-4" aria-hidden="true" />Reports
               </button>
             </nav>
+            {/* Allow for wider fallback fonts until Public Sans is ready. */}
             <h1 className="col-span-full text-xl font-semibold leading-tight text-civic-ink lg:text-2xl lg:leading-8">
               Greater Toronto Housing{" "}
-              <span className="max-[32rem]:block">Affordability Explorer</span>
+              <span className="block @[34rem]/controls:inline">Affordability Explorer</span>
             </h1>
             <p className="col-span-full text-xs text-civic-muted lg:text-sm">
               Explore housing costs, construction and transit{" "}
-              <span className="max-[36rem]:block">in 25 municipalities and 1,338 census tracts.</span>
+              <span className="block @[36rem]/controls:inline">in 25 municipalities and 1,338 census tracts.</span>
             </p>
           </div>
           {/* Firefox restores dynamic disabled states on reload unless autocomplete is off.

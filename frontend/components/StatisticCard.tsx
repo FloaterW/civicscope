@@ -14,11 +14,11 @@ export function StatisticCard({ label, value, metricKey, selected = false, sourc
   const Label = definition ? "dt" : "div";
   const Value = definition ? "dd" : "div";
   return (
-    <div data-metric={metricKey} data-selected-metric={selected || undefined} className={`statistic-card flex min-w-0 rounded-md border px-3 ${selected ? "border-civic-teal bg-[var(--civic-accent-subtle)]" : "border-civic-line bg-civic-panel"} ${className}`}>
+    <div data-metric={metricKey} data-selected-metric={selected || undefined} className={`statistic-card min-w-0 rounded-md border px-3 ${selected ? "border-civic-teal bg-[var(--civic-accent-subtle)]" : "border-civic-line bg-civic-panel"} ${className}`}>
       {/* Reserve two label lines so independent statistic grids share geometry.
           Longer labels can still grow naturally at narrow widths or text zoom. */}
       <Label className="statistic-label flex items-center gap-1 text-xs text-civic-muted">
-        {label}
+        <span>{label}</span>
         {metricKey && <MetricTooltip metricKey={metricKey} />}
         {selected && <span className="sr-only">Selected map metric</span>}
       </Label>
