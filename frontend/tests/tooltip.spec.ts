@@ -89,6 +89,12 @@ test("rent burden definition does not equate the 30% threshold with core housing
 test("transit definition does not claim complete agency coverage", () => {
   const definition = getMetricDefinition("transit_route_count");
   expect(definition?.definition).toContain("packaged agency snapshot");
+  expect(definition?.definition).toContain("passenger stop inside the tract or within 800 metres");
+  expect(definition?.definition).toContain("service week");
   expect(definition?.definition).not.toContain("all GTA transit agencies");
   expect(definition?.source).toContain("missing agencies");
+  const score = getMetricDefinition("transit_score");
+  expect(score?.definition).toContain("0 even with a nearby route");
+  expect(score?.definition).toContain("10th percentile");
+  expect(score?.definition).toContain("90th percentile");
 });

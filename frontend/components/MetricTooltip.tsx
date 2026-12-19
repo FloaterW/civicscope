@@ -132,7 +132,7 @@ const metricDefinitions: Record<string, { term: string; definition: string; sour
   transit_route_count: {
     term: "Transit routes nearby",
     definition:
-      "Each route counts once if it serves at least one passenger stop inside the tract or within 800 metres of its boundary during the service week shown.",
+      "Each route in the packaged agency snapshot counts once if it serves a passenger stop inside the tract or within 800 metres of its boundary during the service week shown.",
     source: "Derived from agency-published GTFS static feeds; included and missing agencies are disclosed beside the map"
   }
 };
