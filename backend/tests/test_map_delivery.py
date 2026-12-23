@@ -1,7 +1,12 @@
 """Guard geometry, cache validation and network-size improvements."""
 
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import gzip
+import hashlib
 import json
+from threading import Barrier
 
 import pytest
 import shapely
@@ -68,6 +73,105 @@ def test_changed_boundary_invalidates_the_entire_layer(client, db_session):
     assert matching_display("municipality", {"3520005": "partial"}) == {}
 
 
+def test_sqlite_display_keeps_full_polygons_unloaded(client, db_session):
+    from sqlalchemy import event, inspect
+    from app.models import Geography
+
+    loaded = []
+
+    def remember_geography(session, instance):
+        if isinstance(instance, Geography):
+            loaded.append(instance)
+
+    event.listen(db_session, "loaded_as_persistent", remember_geography)
+    try:
+        result = client.get("/api/map-data?type=census_tract&detail=display")
+    finally:
+        event.remove(db_session, "loaded_as_persistent", remember_geography)
+
+    assert result.status_code == 200
+    assert len(loaded) == 1338
+    assert all("geometry" in inspect(area).unloaded for area in loaded)
+    assert all(feature["geometry"]["coordinates"] for feature in result.json()["features"])
+
+
+def test_display_rechecks_membership_for_the_current_metric_year(client, db_session):
+    from app.models import Metric
+
+    path = "/api/map-data?type=municipality&detail="
+    published = client.get(path + "display").json()["features"]
+    row = db_session.query(Metric).filter_by(geoid="3520005", year=2021).one()
+    row.year = 2020
+    db_session.flush()
+    updated = client.get(path + "display").json()["features"]
+    assert len(updated) == len(published) - 1
+    assert all(feature["properties"]["geoid"] != "3520005" for feature in updated)
+    assert updated == client.get(path + "full").json()["features"]
+
+
+def test_signature_cache_retains_only_digests_and_evicts_the_least_recent(monkeypatch):
+    from app.services import map_boundaries
+
+    cache = OrderedDict()
+    monkeypatch.setattr(map_boundaries, "_signature_cache", cache)
+    monkeypatch.setattr(map_boundaries, "_SIGNATURE_CACHE_SIZE", 2)
+    polygon = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]}
+    first = json.dumps(polygon)
+    polygon["coordinates"][0].reverse()
+    reversed_ring = json.dumps(polygon, indent=2)
+    polygon["coordinates"][0][1][1] = 2
+    changed = json.dumps(polygon)
+
+    original = map_boundaries.area_signature(first)
+    assert map_boundaries.area_signature(reversed_ring) == original
+    assert map_boundaries.area_signature(first) == original
+    assert map_boundaries.area_signature(changed) != original
+    assert list(cache) == [hashlib.sha256(text.encode()).digest() for text in (first, changed)]
+
+
+def test_concurrent_signatures_share_one_cold_boundary_repair(monkeypatch):
+    from app.services import map_boundaries
+
+    monkeypatch.setattr(map_boundaries, "_signature_cache", OrderedDict())
+    parse = map_boundaries.polygonal_area
+    calls = []
+
+    def counted(source):
+        calls.append(source)
+        return parse(source)
+
+    monkeypatch.setattr(map_boundaries, "polygonal_area", counted)
+    text = json.dumps({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]})
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        results = list(workers.map(map_boundaries.area_signature, [text] * 16))
+    assert len(set(results)) == 1
+    assert calls == [text]
+
+
+def test_concurrent_display_requests_decode_one_layer_and_validate_each_request(tmp_path, monkeypatch):
+    from app.services import map_boundaries
+
+    signatures = {"3520005": "original"}
+    areas = {"3520005": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [0, 1], [0, 0]]]}}
+    layer = {"source": map_boundaries.layer_signature(signatures), "areas": areas}
+    (tmp_path / "municipality.json.gz").write_bytes(gzip.compress(json.dumps(layer).encode()))
+    monkeypatch.setattr(map_boundaries, "DISPLAY_DIR", tmp_path)
+    start = Barrier(4)
+
+    def read(signature):
+        start.wait(timeout=5)
+        return matching_display("municipality", {"3520005": signature})
+
+    map_boundaries._read_layer.cache_clear()
+    try:
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(read, ["original", "changed", "original", "changed"]))
+        assert results == [areas, {}, areas, {}]
+        assert map_boundaries._read_layer.cache_info().misses == 1
+    finally:
+        map_boundaries._read_layer.cache_clear()
+
+
 @pytest.mark.parametrize("payload", [None, b"damaged"])
 def test_missing_or_damaged_display_layer_falls_back(tmp_path, monkeypatch, payload):
     from app.services import map_boundaries
@@ -100,9 +204,13 @@ def test_preserve_holes_and_very_small_regions_without_mutating_source():
         map_boundary(geometry["geometries"][0])
 
 
-def test_old_dashboard_tabs_receive_only_supported_transit_categories(client):
+@pytest.mark.parametrize("revision,unsupported", [
+    ("cmhc-transit-20261213", {"oakville", "up_express", "milton", "yrt"}),
+    ("shared-boundaries-20261218", {"milton", "yrt"}),
+])
+def test_old_dashboard_tabs_receive_only_supported_transit_categories(client, revision, unsupported):
     path = "/api/transit-routes?detail=display"
-    old_path = path + "&data_revision=cmhc-transit-20261213"
+    old_path = path + "&data_revision=" + revision
     latest = client.get(path)
     legacy = client.get(old_path, headers={"If-None-Match": latest.headers["etag"]})
     assert legacy.status_code == 200
@@ -110,6 +218,8 @@ def test_old_dashboard_tabs_receive_only_supported_transit_categories(client):
     assert client.get(old_path, headers={"If-None-Match": legacy.headers["etag"]}).status_code == 304
 
     accepted = {"ttc_subway", "ttc_other", "go_transit", "miway", "brampton", "durham_rt"}
+    if revision == "shared-boundaries-20261218":
+        accepted |= {"oakville", "up_express"}
     previous = legacy.json()
     current = latest.json()
     assert previous["features"] == [
@@ -121,12 +231,18 @@ def test_old_dashboard_tabs_receive_only_supported_transit_categories(client):
     assert {a["name"] for a in previous["metadata"]["included_agencies"]} == {
         f["properties"]["agency"] for f in previous["features"]
     }
-    assert {"oakville", "up_express"} <= set(previous["metadata"]["excluded_agencies"])
+    assert set(previous["metadata"]["excluded_agencies"]) == unsupported
+    assert previous["metadata"]["service_calendar_policy"] == current["metadata"]["service_calendar_policy"]
+    assert {f["properties"]["transit_category"] for f in current["features"]} == accepted | unsupported
+    assert "full service snapshot" in " ".join(previous["metadata"]["notes"])
     assert "artifacts" not in previous["metadata"]
-    for revision in ("cmhc-transit-20261218", "newer", ""):
-        assert client.get(path + "&data_revision=" + revision).content == latest.content
+    for unknown in ("cmhc-transit-20261218", "newer", ""):
+        assert client.get(path + "&data_revision=" + unknown).content == latest.content
     assert current["metadata"]["coverage_status"] == "complete"
-    assert client.get("/api/transit-routes?data_revision=cmhc-transit-20261213").json()["metadata"] == current["metadata"]
+    assert client.get("/api/transit-routes?data_revision=" + revision).json()["metadata"] == current["metadata"]
+    # A legacy request must leave the current response and its validator intact.
+    assert client.get(path, headers={"If-None-Match": legacy.headers["etag"]}).content == latest.content
+    assert client.get(path, headers={"If-None-Match": latest.headers["etag"]}).status_code == 304
 
 
 def test_display_overlay_retains_all_route_ids_properties_and_endpoints(client):

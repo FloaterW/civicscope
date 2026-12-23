@@ -7,7 +7,7 @@ import { downloadFile } from "@/lib/reporting";
 import { reportClientError } from "@/lib/error-reporting";
 
 import {
-  TREND_FREQUENCIES, TREND_METRICS, TREND_SOURCES,
+  TREND_FREQUENCIES, TREND_METRICS, TREND_SOURCES, trendPeriods,
   type TrendArea, type TrendFrequency, type TrendMetric, type TrendSeries, type TrendSource, type TrendView
 } from "@/lib/trend-model";
 import { downloadTrendCsv } from "@/lib/trends";
@@ -105,7 +105,12 @@ export function HistoricalTrends({ view, onChange, areas, level, trrebEnabled, d
               <div className="min-w-0 sm:basis-72">
                 <label htmlFor={`${id}-metric`} className="mb-1 block text-xs text-civic-muted">Trend metric</label>
                 <SelectControl id={`${id}-metric`} label="Trend metric" value={view.metric}
-                  onChange={value => onChange({ ...view, metric: value as TrendMetric })}
+                  onChange={value => {
+                    const metric = value as TrendMetric;
+                    const period = view.period && trendPeriods(source, view.frequency, metric).includes(view.period)
+                      ? view.period : undefined;
+                    onChange({ ...view, metric, period });
+                  }}
                   icon={SlidersHorizontal}>
                   {metrics.filter(key => TREND_METRICS[key].source === source).map(key =>
                     <option key={key} value={key}>{TREND_METRICS[key].label}</option>)}

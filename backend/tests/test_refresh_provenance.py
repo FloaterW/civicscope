@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.services.refresh_provenance import ARTIFACTS, packaged_digest, verified_sources
+from app.services.refresh_provenance import ARTIFACTS, SUPPLEMENTAL, packaged_digest, verified_sources
 from etl.record_source_check import record_check
 from etl.refresh_candidate import digest
 
@@ -136,9 +136,71 @@ def test_unverified_packaged_data_stays_unknown(evidence, fault):
     assert verified_sources(published) == {}
 
 
-def test_packaged_cmhc_evidence_matches_actual_files():
+def test_packaged_evidence_matches_all_release_artifacts():
     from importlib.resources import files
-    assert "cmhc" in verified_sources(files("app.data"))
+    assert set(verified_sources(files("app.data"))) == set(ARTIFACTS) | set(SUPPLEMENTAL)
+
+
+@pytest.mark.parametrize("source", SUPPLEMENTAL)
+def test_supplemental_source_needs_all_matching_artifacts(source, tmp_path):
+    from importlib.resources import files
+    data = files("app.data")
+    for name in (*SUPPLEMENTAL[source], "refresh_manifest.json"):
+        (tmp_path / name).write_bytes(data.joinpath(name).read_bytes())
+    assert set(verified_sources(tmp_path)) == {source}
+    for name in SUPPLEMENTAL[source]:
+        file = tmp_path / name
+        original = file.read_bytes()
+        file.write_bytes(original + b"changed")
+        verified_sources.cache_clear()
+        assert source not in verified_sources(tmp_path)
+        file.write_bytes(original)
+
+
+def test_data_status_has_independent_periods_without_breaking_older_clients(client):
+    standard = client.get("/api/data-status").json()
+    assert [row["source"] for row in standard["sources"]] == ["census", "cmhc", "transit"]
+    response = client.get("/api/data-status?detail=extended")
+    assert response.headers["cache-control"] == "no-store"
+    sources = {row["source"]: row for row in response.json()["sources"]}
+    assert {name: row["observation_year"] for name, row in sources.items()} == {
+        "census": 2021, "cmhc": 2025, "transit": None,
+        "construction": 2025, "rental_survey": 2026, "population": 2025,
+    }
+    for name in SUPPLEMENTAL:
+        assert sources[name]["last_checked_at"]
+        assert sources[name]["check_status"] in {"checked", "overdue"}
+    assert client.get("/api/data-status?detail=invalid").status_code == 422
+
+
+@pytest.mark.parametrize("series", SUPPLEMENTAL)
+def test_supplemental_verification_is_an_explicit_review_step(tmp_path, series):
+    from etl.record_source_check import SCOPES
+    published = tmp_path / "published"
+    candidate = tmp_path / "candidate"
+    for directory in (published, candidate):
+        directory.mkdir()
+        for name in SUPPLEMENTAL[series]:
+            (directory / name).write_text("id,value\n1,0\n")
+    previous = {"sources": {"cmhc": {"last_checked_at": "2025-10-01T00:00:00Z"}}}
+    (published / "refresh_manifest.json").write_text(json.dumps(previous))
+    entry = {
+        "last_checked_at": datetime.now(UTC).isoformat(),
+        "artifacts": {name: {"sha256": digest(candidate / name)} for name in SUPPLEMENTAL[series]},
+    }
+    path = candidate / "refresh_manifest.json"
+    path.write_text(json.dumps({"sources": {series: entry}}))
+    with pytest.raises(ValueError, match="scope"):
+        record_check(series, published, candidate)
+    entry["check_scope"] = SCOPES[series]
+    path.write_text(json.dumps({"sources": {series: entry}}))
+    result = record_check(series, published, candidate)
+    assert result["sources"][series]["check_scope"] == SCOPES[series]
+    assert result["sources"]["cmhc"] == previous["sources"]["cmhc"]
+    assert json.loads((published / "refresh_manifest.json").read_bytes()) == previous
+    (candidate / SUPPLEMENTAL[series][0]).write_text("id,value\n1,1\n")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        record_check(series, published, candidate)
 
 
 def test_hash_is_portable_across_checkout_line_endings(tmp_path):

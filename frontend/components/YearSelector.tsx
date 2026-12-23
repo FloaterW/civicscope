@@ -5,7 +5,7 @@ import { SelectControl } from "./SelectControl";
 
 type Props = {
   id?: string;
-  value: number;
+  value: number | undefined;
   availableYears: number[];
   disabled: boolean;
   label?: string;
@@ -21,8 +21,9 @@ export function YearSelector({
   onChange
 }: Props) {
   return (
-    <SelectControl id={id} label={label} value={value} onChange={value => onChange(Number(value))} disabled={disabled}
+    <SelectControl id={id} label={label} value={value ?? ""} onChange={value => onChange(Number(value))} disabled={disabled || value == null}
       icon={Calendar}>
+        {value == null && <option value="">Latest</option>}
         {availableYears.map((year) => (
           <option key={year} value={year}>
             {year}

@@ -2,6 +2,9 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+# Keep glibc from retaining a separate large allocation arena for each
+# request thread after GeoJSON maps are encoded on memory-limited hosts.
+ENV MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=262144
 
 WORKDIR /app
 

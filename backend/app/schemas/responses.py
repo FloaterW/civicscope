@@ -8,6 +8,9 @@ class MetricResponse(BaseModel):
     median_income: float | None
     median_rent: float | None
     population: int | None
+    population_estimates: dict[int, int] | None = None
+    population_estimate: int | None = None
+    population_estimate_year: int | None = None
     previous_population: int | None
     population_growth_pct: float | None
     renter_households: int | None

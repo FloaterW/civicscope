@@ -1,6 +1,11 @@
-import type { TrendSeries, TrendUnit } from "@/lib/trend-model";
+import type { TrendPoint, TrendSeries, TrendUnit } from "@/lib/trend-model";
 
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Deduplicate complete, independent notices across the selected areas.
+export function periodWarnings(points: (TrendPoint | undefined)[]) {
+  return [...new Set(points.flatMap(point => point?.warning?.split("\n") ?? []))];
+}
 
 export function periodLabel(period: string): string {
   const [year, part] = period.split("-");

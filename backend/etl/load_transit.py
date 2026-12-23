@@ -1,7 +1,6 @@
 """Compute transit accessibility scores from GTFS feeds for GTA census tracts.
 
-Downloads GTFS static feeds from GTA transit agencies (TTC, MiWay, GO Transit,
-Brampton Transit, Durham Region Transit, UP Express and Oakville Transit), parses stop-route relationships, loads
+Downloads GTFS static feeds from the listed GTA transit agencies, parses stop-route relationships, loads
 stops into a temporary PostGIS table, and performs a spatial join to count unique
 active routes with stops inside or within 800m of each tract. Results are normalized
 to a 0-100 score using decile clamping and written to the metrics table.
@@ -37,7 +36,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from etl.transit_calendar import SERVICE_TIMEZONE, select_service_week, service_calendar_policy
+from etl.transit_calendar import SERVICE_TIMEZONE, scheduled_closures, select_service_week, service_calendar_policy
 
 GTFS_CACHE_DIR = PROJECT_ROOT / "app" / "data" / "gtfs_cache"
 
@@ -50,6 +49,10 @@ GTFS_FEEDS: dict[str, str] = {
     "durham": "https://maps.durham.ca/OpenDataGTFS/GTFS_Durham_TXT.zip",
     "up_express": "https://assets.metrolinx.com/raw/upload/Documents/Metrolinx/Open%20Data/UP-GTFS.zip",
     "oakville": "https://www.arcgis.com/sharing/rest/content/items/d78a1c1ad6a940009de8b68839a8f606/data",
+    # Town of Milton catalogue, item 6d91cda9496043a395710d0a73a7699f.
+    "milton": "https://metrolinx.tmix.se/gtfs/gtfs-milton.zip",
+    # Public archive of the agency's official timetable. See docs/phase5-transit.md.
+    "yrt": "https://files.mobilitydatabase.org/mdb-728/latest.zip",
 }
 
 AGENCY_NAMES = {
@@ -60,6 +63,8 @@ AGENCY_NAMES = {
     "durham": "Durham Region Transit",
     "up_express": "UP Express",
     "oakville": "Oakville Transit",
+    "milton": "Milton Transit",
+    "yrt": "York Region Transit",
 }
 
 BUFFER_METERS = 800
@@ -71,6 +76,27 @@ METHOD_VERSION = "routes-within-800m-service-week-v4"
 CANONICAL_SCORES_PATH = PROJECT_ROOT / "app" / "data" / "transit_scores.csv"
 CANONICAL_MANIFEST_PATH = PROJECT_ROOT / "app" / "data" / "transit_manifest.json"
 CANONICAL_ROUTES_PATH = PROJECT_ROOT / "app" / "data" / "transit_routes.geojson"
+
+# Known publication lag at the December 2026 change of timetables. Never
+# extend this window without checking the provider, calendar and file again.
+YRT_DECEMBER_SHA256 = "2dea1c9295dd32835956530217e0b4b6c837ce6a23092014e7b63e28e9e9a09e"
+GO_DECEMBER_SHA256 = "37c384b14ae41f7bb6f7f18d456f619ab54a2a35921c7cd9034990babca71c7b"
+AWAITING_TIMETABLE = 76
+
+
+def awaiting_yrt(path: Path, reference: date) -> bool:
+    return (date(2026, 12, 20) <= reference <= date(2027, 1, 3)
+            and path.is_file() and _sha256(path) == YRT_DECEMBER_SHA256)
+
+
+def checked_service_week(paths: dict[str, Path], reference: date, *, exact: bool):
+    # In the reviewed GO feed, 44 public routes have different IDs on the two
+    # sides of January 2. Use one whole seven-day window still containing the
+    # reference date. An explicit date, different file or missing day must fail.
+    if (not exact and date(2026, 12, 27) <= reference <= date(2027, 1, 1)
+            and "go_transit" in paths and _sha256(paths["go_transit"]) == GO_DECEMBER_SHA256):
+        return select_service_week(paths, date(2026, 12, 26), exact=True)
+    return select_service_week(paths, reference, exact=exact)
 
 
 def download_feed(
@@ -378,14 +404,24 @@ def write_manifest(
             "Scores count unique agency routes with a stop inside or within 800 metres of a census tract.",
             "The score does not measure service frequency or travel time.",
             "Only stops permitting pickup or drop-off count, including those requiring advance arrangements.",
-            "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. All configured agencies serve every date in a complete snapshot.",
+            "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. Reviewed closures contribute no trips.",
             "Coverage is relative to the configured agency list, not all transit operators in the GTA.",
         ],
     }
+    if "milton" in agencies_with_data:
+        payload["notes"].append("Contains information licensed under the Open Government Licence – Milton.")
+        closures = scheduled_closures(GTFS_CACHE_DIR / "milton.zip", service_start)
+        if closures:
+            payload["scheduled_closures"] = {"milton": closures}
+            payload["notes"].append(f"Holiday timetable. Milton Transit had no service on {', '.join(closures)}.")
+    if "yrt" in agencies_with_data:
+        payload["notes"].append(
+            "Contains public transit Information made available under YRT's Open Data Licence."
+        )
     if requested_start and requested_start != service_start:
         payload["notes"].append(
-            f"Schedules did not share a full week starting {requested_start}. "
-            f"The first service date moved to {service_start} to fit all schedule boundaries."
+            f"The requested week starting {requested_start} crossed a timetable boundary. "
+            f"The first service date moved to {service_start} to use a common schedule."
         )
     if routes is not None:
         routes_path, count = routes
@@ -427,6 +463,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Load GTFS transit scores")
     parser.add_argument("--skip-download", action="store_true", help="Use cached GTFS zips")
     parser.add_argument("--refresh", action="store_true", help="Refresh feeds even when cache files are recent")
+    parser.add_argument(
+        "--review-timetables", action="store_true",
+        help="For isolated refresh checks only. Exit 76 without writing a candidate during a verified schedule lag.",
+    )
     parser.add_argument("--generate-csv", action="store_true", help="Write CSV instead of updating DB")
     parser.add_argument("--db-url", default=None, help="Database URL (default: from env/settings)")
     parser.add_argument("--output", type=Path, help="CSV output path (default: packaged transit_scores.csv)")
@@ -442,6 +482,9 @@ def main() -> None:
         help="Allow diagnostic CSV output with missing agencies; requires explicit noncanonical --output.",
     )
     args = parser.parse_args()
+    if args.review_timetables and (not args.generate_csv or not args.refresh or args.skip_download
+                                   or args.service_start or args.allow_partial):
+        parser.error("Timetable review requires a fresh automatic CSV check of all agencies.")
     reference = args.service_start or datetime.now(ZoneInfo(SERVICE_TIMEZONE)).date()
 
     output_path = args.output or CANONICAL_SCORES_PATH
@@ -485,12 +528,20 @@ def main() -> None:
     }
     if not args.allow_partial and set(paths) != set(GTFS_FEEDS):
         raise ValueError(f"Missing required GTFS feeds: {', '.join(sorted(set(GTFS_FEEDS) - set(paths)))}")
-    service_start, agency_services = select_service_week(paths, reference, exact=args.service_start is not None)
+    pending = args.review_timetables and "yrt" in paths and awaiting_yrt(paths["yrt"], reference)
+    if pending:
+        # Diagnose the other agencies in full. No partial candidate can leave
+        # this code path and no omitted operator receives a zero-route score.
+        del paths["yrt"]
+    service_start, agency_services = checked_service_week(paths, reference, exact=args.service_start is not None)
     if reference != service_start:
         print(f"  Adjusting {reference} to fit the common schedule boundaries.")
     print(f"  Toronto service dates: {service_start} to {service_calendar_policy(service_start)['service_end_date']}")
     agencies_with_data: list[str] = []
     for agency in GTFS_FEEDS:
+        if pending and agency == "yrt":
+            print("  yrt: timetable ends December 19, 2026. Awaiting updated service dates.")
+            continue
         stops = parse_gtfs_stop_routes(paths[agency], agency_services[agency]) if agency in paths else {}
         print(f"  {agency}: {len(stops)} stops")
         all_feeds[agency] = stops
@@ -499,7 +550,10 @@ def main() -> None:
 
     # Fail-closed: require minimum agency coverage
     print(f"\n  Agencies with data: {len(agencies_with_data)}/{len(GTFS_FEEDS)}")
-    if len(agencies_with_data) < MIN_AGENCIES:
+    if pending:
+        if set(agencies_with_data) != set(GTFS_FEEDS) - {"yrt"}:
+            raise ValueError("Incomplete transit coverage during timetable review")
+    elif len(agencies_with_data) < MIN_AGENCIES:
         if args.allow_partial:
             print(
                 f"WARNING: Only {len(agencies_with_data)} agencies produced data "
@@ -525,6 +579,19 @@ def main() -> None:
     scores = compute_scores_postgis(merged, db_url)
     if not scores:
         raise ValueError("No scores computed; transit refresh cannot succeed without tract coverage")
+
+    if pending:
+        from etl.transit_routes import route_features
+        seed = json.loads((PROJECT_ROOT / "app/data/demo_seed.json").read_bytes())
+        expected = {g["geoid"] for g in seed["geographies"] if g["type"] == "census_tract"}
+        if set(scores) != expected:
+            raise ValueError("Incomplete transit tract coverage during timetable review")
+        for agency in agencies_with_data:
+            features = route_features(agency, paths[agency], agency_services[agency])
+            if len(features) != len(set().union(*all_feeds[agency].values())):
+                raise ValueError(f"{agency} transit routes and stops differ during timetable review")
+        print("Awaiting the next York Region Transit timetable. No candidate was written.")
+        raise SystemExit(AWAITING_TIMETABLE)
 
     values = [s[0] for s in scores.values()]
     print(f"  Scored {len(scores)} tracts")

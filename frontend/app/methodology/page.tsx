@@ -61,14 +61,18 @@ export default function Methodology() {
             <p>When published burden is missing and both medians are available, CivicScope labels its fallback as estimated. It calculates 18 + 150 × (ratio − 0.20) using the ratio as a fraction, then limits the result to 12%–65%. Treat this approximation cautiously.</p>
             <p>The <strong>affordability index</strong> is 100 × 0.30 ÷ the rent-to-income ratio. For example, $2,000 monthly rent and $100,000 annual income give a ratio of 24% and an index of 125. A higher index indicates greater affordability.</p>
             <p><strong>Population growth</strong> measures total change from 2016 to 2021. Growth from fewer than 100 residents receives a low-confidence flag because small changes can produce extreme percentages.</p>
+            <p><a className={sourceLink} href="https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1710015501">Statistics Canada’s July 1 estimates</a> cover each municipality on 2021 boundaries for 2018–2025. The 2025 estimate is preliminary. The annual change compares consecutive July estimates. Census counts use a different method and reference date.</p>
           </section>
           <section id="cmhc">
             <h2>Rents and construction</h2>
             <p>The <a className={sourceLink} href="https://www03.cmhc-schl.gc.ca/hmip-pimh/en">Canada Mortgage and Housing Corporation (CMHC)</a> October survey measures the purpose-built rental market and includes existing tenants. The rental universe counts units covered by the survey. Some rents or vacancy rates are suppressed even when the unit count is published.</p>
             <p>Published rents and vacancy rates are survey estimates. CMHC gives less reliable observations a grade of D and advises using them with caution. The warning follows the source of each figure, even when the map uses a larger area. A reported 0.0% vacancy rate can reflect rounding or the survey sample. It does not establish that every rental unit was occupied.</p>
-            <p>For 2023–2025 the tract map uses published survey-zone figures for average rent and vacancy where available. Tracts in a zone share the same observation. The panel labels any values taken from the parent municipality, including bedroom rents. Municipal reports for 2018–2020 use 2016 boundaries and those from 2021 onward use 2021 boundaries.</p>
-            <p>CMHC publishes some rental unit counts directly by tract for 2023–2025. Missing counts stay blank. Earlier tract counts are estimates based on the tract’s share of renter households in its municipality.</p>
-            <p>Starts and completions cover the calendar year. Units under construction and unabsorbed units are December snapshots. A split estimate divides a published parent tract’s count among newer tracts. Other estimated counts allocate a municipal total by renter-household share.</p>
+            <p>October rental surveys run from 2018 through 2026. From 2023, the map uses a tract figure where CMHC publishes it, then the survey zone, then the parent municipality. We check each bedroom size and vacancy separately. Earlier tract views use municipal rents and rates. Municipal reports for 2018–2020 use 2016 boundaries and those from 2021 onward use 2021 boundaries.</p>
+            <p>From 2023, missing rental unit counts stay blank. Earlier counts are estimates based on each tract’s share of renter households. <strong>Show selected geography only</strong> restricts CMHC results, comparisons, trends and downloads to direct observations on matching tract boundaries. The map still displays all tracts so you can see gaps.</p>
+            <p>Raw year-over-year rent change compares two survey averages. New buildings or a different mix of units can affect it. The <a className={sourceLink} href="https://www.cmhc-schl.gc.ca/professionals/housing-markets-data-and-research/housing-research/surveys/methods/methodology-rental-market-survey">CMHC same-building measure</a> uses buildings surveyed in both years. A change can be withheld or too uncertain to distinguish from zero. Both cases remain separate from a reported zero.</p>
+            <p>Construction covers complete calendar years from 2018 through 2025. Starts and completions count activity over the year. Units under construction and unabsorbed homes measure December inventory. The four dwelling types are shown only when their published counts add up to the total. The apartment category includes other multi-unit forms.</p>
+            <p>CMHC’s older construction tables use 2016 tracts. We matched 1,194 historical areas by tract ID, municipality and population adjustment. Only 340 also match the current footprint exactly. Older starts and completions for split or unmatched areas may use a reported parent count or a municipal total allocated by renter-household share. Missing inventories and dwelling breakdowns stay blank.</p>
+            <p>In some areas CMHC’s December tract inventories differ from the independently published municipal totals. CivicScope preserves each published number and identifies the difference in the area details. Use the municipal figure for a city-wide comparison.</p>
           </section>
           {TRREB_MODE === "archive" && <section id="trreb">
             <h2>Resales and leases</h2>
@@ -78,9 +82,12 @@ export default function Methodology() {
           <section id="transit">
             <h2>Transit access</h2>
             <p>We count distinct scheduled routes with an eligible stop inside a tract or within 800 m of its boundary during the stated service week. Boarding or alighting must be permitted. The count includes on-request stops. Check the agencies included for that week.</p>
-            <p>Scores scale linearly between the 10th and 90th percentiles across GTA tracts, with 0 and 100 as the limits. A high score describes route choice. It gives no information about walking paths, frequency or travel time.</p>
+            <p>Scores scale linearly between the 10th and 90th percentiles across GTA tracts, with 0 and 100 as the limits. A zero score can include areas with a few routes. A high score describes route choice. It gives no information about walking paths, frequency or travel time.</p>
+            <p>The December 13–19, 2026 service week covers nine providers, including York Region Transit and Milton Transit. “Complete” refers to the configured feeds. It does not establish that every local operator is included. Use agency schedules to plan a trip.</p>
             <p className="border-l-2 border-civic-line pl-4 text-sm leading-6 text-civic-muted">{attribution.metrolinx}</p>
             <p><a className={sourceLink} href={attribution.oakvilleLicense}>{attribution.oakville}</a></p>
+            <p><a className={sourceLink} href={attribution.yrtLicense}>{attribution.yrt}</a></p>
+            <p><a className={sourceLink} href={attribution.miltonLicense}>{attribution.milton}</a></p>
           </section>
           <section id="reports">
             <h2>Trends and reports</h2>

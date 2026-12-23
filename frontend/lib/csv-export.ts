@@ -14,6 +14,7 @@ import {
   transitSnapshotDate
 } from "@/lib/transit";
 
+import { gradeText, inventoryNote, rentSource, type RENTAL_FIELDS } from "@/lib/observation-scope";
 import attribution from "@/data/transit-attribution.json";
 
 export const CSV_HEADERS = ["Metric", "Value", "Period", "Source", "Method", "Status"];
@@ -47,6 +48,7 @@ function censusMethod(key: string, status: MetricFieldStatus | undefined): strin
 
 function rmsSourceLabel(source: CmhcRmsSource | null | undefined, zone?: string | null): string {
   if (source === null) return "CMHC Rental Market Survey";
+  if (source === "official") return "CMHC Rental Market Survey — census tract";
   if (source === "survey_zone") {
     return `CMHC Rental Market Survey — survey zone${zone ? ` (${zone})` : ""}`;
   }
@@ -58,6 +60,7 @@ function rmsSourceLabel(source: CmhcRmsSource | null | undefined, zone?: string 
 
 function rmsMethod(source: CmhcRmsSource | null | undefined): string {
   if (source === null) return "Suppressed or unavailable";
+  if (source === "official") return "Published tract value";
   if (source === "survey_zone") return "Published at survey-zone granularity";
   if (source === "inherited_municipality") return "Inherited from parent municipality";
   return "Published or aggregated at municipality granularity";
@@ -106,10 +109,11 @@ export function buildGeographyExportRows(
     period: string,
     source: string,
     method: string,
-    status: string
+    status: string,
+    whenMissing = "Suppressed or unavailable"
   ) => rows.push([
     label, valueText(value), period, source,
-    value == null ? "Suppressed or unavailable" : method,
+    value == null ? whenMissing : method,
     value == null ? "unavailable" : status
   ]);
 
@@ -133,9 +137,17 @@ export function buildGeographyExportRows(
     );
   }
 
+  if (geographyLevel === "municipality" && metrics.population_estimate_year != null) {
+    const period = metrics.population_estimate_year;
+    add("Population estimate", metrics.population_estimate, `July 1, ${period}`,
+      "Statistics Canada Table 17-10-0155-01", "Population estimate on 2021 boundaries" +
+        (period === 2025 ? " · preliminary" : ""), "official");
+  }
   if (cmhcMetrics) {
-    const year = cmhcYear ?? cmhcMetrics.year;
-    const rmsFields: Array<[string, keyof CmhcMetricValues]> = [
+    const firstCmhc = rows.length;
+    const year = cmhcMetrics.construction_year ?? cmhcYear ?? cmhcMetrics.year;
+    const rentalYear = cmhcMetrics.rental_year ?? year;
+    const rmsFields: Array<[string, typeof RENTAL_FIELDS[number]]> = [
       ["Vacancy rate", "vacancy_rate"],
       ["Availability rate", "availability_rate"],
       ["Average rent", "average_rent_total"],
@@ -146,24 +158,28 @@ export function buildGeographyExportRows(
       ["3-bedroom+ rent", "average_rent_3br_plus"]
     ];
     for (const [label, key] of rmsFields) {
-      const source =
-        key === "vacancy_rate"
-          ? cmhcMetrics.vacancy_rate_source
-          : key === "average_rent_total"
-            ? cmhcMetrics.average_rent_total_source
-            : cmhcMetrics.other_rms_source;
+      const source = cmhcMetrics[key] == null ? null : rentSource(cmhcMetrics, key);
+      const grade = gradeText(cmhcMetrics, key);
       add(
         label,
-        cmhcMetrics[key] as number | null,
-        `October ${year} survey`,
+        cmhcMetrics[key],
+        `October ${rentalYear} survey`,
         rmsSourceLabel(source, cmhcMetrics.survey_zone),
-        rmsMethod(source) + (cmhcMetrics.rms_cautions?.some(field => field === key)
-          ? " · CMHC grade D — use with caution" : ""),
-        source === "inherited_municipality" ? "inherited" : "official"
+        [rmsMethod(source), grade, cmhcMetrics.rms_suppressed?.includes(key) ? "Local figure withheld" : ""].filter(Boolean).join(" · "),
+        source === "inherited_municipality" ? "inherited" : "official",
+        cmhcMetrics.rms_suppressed?.includes(key) ? "Withheld by CMHC" : undefined
       );
     }
 
     const tract = geographyLevel === "census_tract";
+    const change = cmhcMetrics.same_sample_rent_change_status;
+    if (!tract && change) {
+      const value = change === "published" ? cmhcMetrics.same_sample_rent_change_pct : null;
+      const method = change === "not_significant" ? "Not statistically significant" :
+        change === "suppressed" ? "Withheld by CMHC" : gradeText(cmhcMetrics, "same_sample_rent_change_pct");
+      rows.push(["Same-building rent change (%)", valueText(value), `October ${rentalYear - 1} to October ${rentalYear}`,
+        rmsSourceLabel("municipality"), ["Buildings surveyed both years", method].filter(Boolean).join(" · "), change]);
+    }
     const direct = cmhcMetrics.rental_universe_source === "official";
     // Older API deployments allocated all tract stock. Never promote such a
     // count to official based on the observation year or the rent's source.
@@ -172,7 +188,7 @@ export function buildGeographyExportRows(
     add(
       "Rental universe",
       cmhcMetrics.rental_universe,
-      `October ${year} survey`,
+      `October ${rentalYear} survey`,
       tract && (direct || unpublished) ? "CMHC Rental Market Survey — census tract"
         : rmsSourceLabel(allocated ? "inherited_municipality" : "municipality"),
       unpublished ? "Suppressed or unavailable" : allocated
@@ -189,19 +205,41 @@ export function buildGeographyExportRows(
     ]> = [
       ["Housing starts", "housing_starts_total", "annual", cmhcMetrics.starts_source],
       ["Housing completions", "housing_completions", "annual", cmhcMetrics.completions_source],
-      ["Units under construction", "units_under_construction", "december", undefined],
-      ["Unabsorbed units", "unabsorbed_units", "december", undefined]
+      ["Starts, single-detached", "housing_starts_single", "annual", cmhcMetrics.housing_starts_single_source],
+      ["Starts, semi-detached", "housing_starts_semi", "annual", cmhcMetrics.housing_starts_semi_source],
+      ["Starts, row", "housing_starts_row", "annual", cmhcMetrics.housing_starts_row_source],
+      ["Starts, apartment and other", "housing_starts_apartment", "annual", cmhcMetrics.housing_starts_apartment_source],
+      ["Units under construction", "units_under_construction", "december", cmhcMetrics.units_under_construction_source],
+      ["Unabsorbed units", "unabsorbed_units", "december", cmhcMetrics.unabsorbed_units_source]
     ];
     for (const [label, key, periodType, countSource] of supplyFields) {
+      if (cmhcMetrics.construction_year === null) continue;
       const provenance = countProvenance(countSource, geographyLevel, key);
+      if (cmhcMetrics[key] == null) {
+        provenance[0] = provenance[0].split(" — ")[0];
+      } else if (countSource === "official" && cmhcMetrics.construction_boundary_match === false) {
+        provenance[1] += " · 2016 tract boundaries";
+      }
       add(
         label,
         cmhcMetrics[key] as number | null,
         periodType === "annual" ? `Calendar year ${year}` : `December ${year}`,
         provenance[0],
-        provenance[1],
+        [provenance[1], key === "units_under_construction" || key === "unabsorbed_units"
+          ? inventoryNote(cmhcMetrics, key) : ""].filter(Boolean).join(" · "),
         provenance[2]
       );
+    }
+
+    // The comparison file contains just the active metric, so each extracted
+    // method needs to explain empty values even without the footer row.
+    if (cmhcMetrics.local_only) {
+      for (const row of rows.slice(firstCmhc)) {
+        const method = row[4] === "Suppressed or unavailable" ? "No direct tract value" : row[4];
+        row[4] = `${method} · Selected geography only`;
+      }
+      rows.push(["Geography filter", "Selected geography only", "", "CMHC",
+        "Wider-area figures and allocated estimates are hidden", "filtered"]);
     }
   }
 
@@ -240,6 +278,12 @@ export function buildGeographyExportRows(
   }
   if (transitSnapshot?.included_agencies.some(a => a.id === "oakville")) {
     rows.push(["Transit attribution", "", transitPeriod, "Oakville Transit", attribution.oakville, attribution.oakvilleLicense]);
+  }
+  if (transitSnapshot?.included_agencies.some(a => a.id === "yrt")) {
+    rows.push(["Transit attribution", "", transitPeriod, "York Region Transit", attribution.yrt, attribution.yrtLicense]);
+  }
+  if (transitSnapshot?.included_agencies.some(a => a.id === "milton")) {
+    rows.push(["Transit attribution", "", transitPeriod, "Milton Transit", attribution.milton, attribution.miltonLicense]);
   }
   return [CSV_HEADERS, ...rows];
 }

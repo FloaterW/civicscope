@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "packaged_at": "2026-12-18T16:03:32.785631+00:00",
+  "packaged_at": "2026-12-23T14:37:28.997062+00:00",
   "coverage_status": "complete",
   "method_version": "routes-within-800m-service-week-v4",
   "buffer_meters": 800,
@@ -26,57 +26,71 @@
     {
       "id": "miway",
       "name": "MiWay",
-      "feed_retrieved_at": "2026-12-18T15:41:28.754431+00:00",
+      "feed_retrieved_at": "2026-12-18T22:11:32.045436+00:00",
       "feed_sha256": "af0de74e60baccc4256fcf0e82c441ceac8584f718b769823458b17435b4bfc8"
     },
     {
       "id": "go_transit",
       "name": "GO Transit",
-      "feed_retrieved_at": "2026-12-18T15:41:27.930125+00:00",
+      "feed_retrieved_at": "2026-12-18T22:11:32.428437+00:00",
       "feed_sha256": "8892e537cccf26b71c0c6213df87b6ff347aa856585cea022e5d8a3ecbc2118b"
     },
     {
       "id": "brampton",
       "name": "Brampton Transit",
-      "feed_retrieved_at": "2026-12-18T15:41:29.504932+00:00",
+      "feed_retrieved_at": "2026-12-18T22:11:32.891438+00:00",
       "feed_sha256": "cd6277898aea44de8c1ba81dc63ce9fd754338f895b2b53be2ff25c3cbed1db3"
     },
     {
       "id": "durham",
       "name": "Durham Region Transit",
-      "feed_retrieved_at": "2026-12-18T15:41:30.044986+00:00",
+      "feed_retrieved_at": "2026-12-18T22:11:33.346439+00:00",
       "feed_sha256": "536b2ac65f0054bd6f56ca5740945a59704ef853b59b2ff03ff8d92d1fd4b4d8"
     },
     {
       "id": "up_express",
       "name": "UP Express",
-      "feed_retrieved_at": "2026-12-18T15:41:30.599310+00:00",
+      "feed_retrieved_at": "2026-12-18T22:11:33.450439+00:00",
       "feed_sha256": "6dc7216c73f4b75d292a71760081272218e5d56bf9401c3f8e7ee084a4a330bf"
     },
     {
       "id": "oakville",
       "name": "Oakville Transit",
-      "feed_retrieved_at": "2026-12-18T15:52:13.206592+00:00",
-      "feed_sha256": "298c81b44a2b93062e3bab82f09dad5417542f0fc5f396c8536391b41e979a81"
+      "feed_retrieved_at": "2026-12-18T22:11:33.690439+00:00",
+      "feed_sha256": "e51ec5e7fecf7e405dda91f82c4b1d0e90fc4412961052f545aa8d71a4b1da05"
+    },
+    {
+      "id": "milton",
+      "name": "Milton Transit",
+      "feed_retrieved_at": "2026-12-23T14:30:54.115910+00:00",
+      "feed_sha256": "cdf7191a3402e8b434ae43073d1603cdb41ff1a37b9607ea7392c5f3fbbc05cb"
+    },
+    {
+      "id": "yrt",
+      "name": "York Region Transit",
+      "feed_retrieved_at": "2026-12-23T14:32:08.336396+00:00",
+      "feed_sha256": "2dea1c9295dd32835956530217e0b4b6c837ce6a23092014e7b63e28e9e9a09e"
     }
   ],
   "missing_agencies": [],
   "artifacts": {
     "transit_scores.csv": {
-      "sha256": "456c4872e6f0c78e567a836760489df60ba51c748a346a388ea8ed2a54c87842",
+      "sha256": "7268aded3c25e13373406b36054d7509da65e3d4f17de13f5203a586a429a92e",
       "tract_count": 1338
     },
     "transit_routes.geojson": {
-      "sha256": "03c5806ea661dde9d57d04e5b2221f8990264693e161c00bdc5f631bfcd4f250",
-      "feature_count": 485
+      "sha256": "2feae9f989616ba461b58f18f291454559f63fa0a7b9323aa7b17557d953986b",
+      "feature_count": 629
     }
   },
   "notes": [
     "Scores count unique agency routes with a stop inside or within 800 metres of a census tract.",
     "The score does not measure service frequency or travel time.",
     "Only stops permitting pickup or drop-off count, including those requiring advance arrangements.",
-    "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. All configured agencies serve every date in a complete snapshot.",
+    "Each trip must operate on at least one of seven consecutive Toronto service dates after calendar additions and removals. Reviewed closures contribute no trips.",
     "Coverage is relative to the configured agency list, not all transit operators in the GTA.",
+    "Contains information licensed under the Open Government Licence \u2013 Milton.",
+    "Contains public transit Information made available under YRT's Open Data Licence.",
     "The overlay shows the most common shape among active trip records per route. Scores use all active passenger stop-route relationships."
   ]
 }

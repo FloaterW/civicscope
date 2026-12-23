@@ -8,8 +8,11 @@ import json
 from datetime import datetime, UTC
 from pathlib import Path
 
-from etl.refresh_candidate import ARTIFACTS, digest
-from app.services.refresh_provenance import packaged_digest
+from etl.refresh_candidate import SUPPLEMENT_CHECKS, digest
+from app.services.refresh_provenance import ARTIFACTS, SUPPLEMENTAL, packaged_digest
+
+CHECKABLE = ARTIFACTS | SUPPLEMENTAL
+SCOPES = {name: scope for group in SUPPLEMENT_CHECKS.values() for name, (_, scope) in group.items()}
 
 
 def equivalent(name, published, candidate):
@@ -44,7 +47,7 @@ def record_check(source, published, candidate):
         if prior.tzinfo is None or timestamp < prior:
             raise ValueError("Source check cannot replace newer or undated evidence")
     artifacts = {}
-    for name in ARTIFACTS[source]:
+    for name in CHECKABLE[source]:
         actual = digest(candidate / name)
         if evidence["artifacts"][name]["sha256"] != actual:
             raise ValueError(f"Candidate hash mismatch: {name}")
@@ -57,6 +60,12 @@ def record_check(source, published, candidate):
             raise ValueError(f"Candidate changes published data: {name}; review and promote data separately")
         artifacts[name] = pair
     entry = {"last_checked_at": evidence["last_checked_at"], "artifacts": artifacts}
+    # A source is promoted only by an explicit request for that series. The
+    # other checks in the same bundle do not change its verification date.
+    if source in SCOPES:
+        if evidence.get("check_scope") != SCOPES[source]:
+            raise ValueError("Missing or incorrect supplemental verification scope")
+        entry["check_scope"] = SCOPES[source]
     if "correction_snapshot" in previous:
         if any(previous["artifacts"][name]["sha256"] != pair["sha256"] for name, pair in artifacts.items()):
             raise ValueError("Published artifacts changed since the correction snapshot")
@@ -67,7 +76,7 @@ def record_check(source, published, candidate):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", choices=ARTIFACTS, required=True)
+    parser.add_argument("--source", choices=CHECKABLE, required=True)
     parser.add_argument("--published", type=Path, default=Path("app/data"))
     parser.add_argument("--candidate", type=Path, required=True)
     args = parser.parse_args()

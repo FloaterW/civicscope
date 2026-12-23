@@ -25,8 +25,11 @@ import {
   type ResaleViewState
 } from "@/lib/dashboard-url";
 import { isTransitMetric } from "@/lib/transit";
+import {
+  inventoryNote, isRentalMetric, isSurveyMeasure, LATEST_ESTIMATE, localConstruction, POPULATION_YEARS, projectComparison, selectEstimate
+} from "@/lib/observation-scope";
 import { dataCopyDate, dataCopyEnabled, dataCopyUrl, usingDataCopy } from "@/lib/data-copy";
-import { defaultTrend, TREND_METRICS, type TrendView } from "@/lib/trend-model";
+import { defaultTrend, isCmhcTrend, TREND_METRICS, trendPeriods, type TrendView } from "@/lib/trend-model";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import type {
   CmhcMetricValues,
@@ -117,6 +120,7 @@ function commitDashboardUrl(
     level: GeographyLevel;
     metric: MetricKey;
     year?: number;
+    localOnly?: boolean;
     geoid?: string;
     compareIds?: string[];
     resale?: ResaleViewState;
@@ -168,28 +172,40 @@ function alignTrendAnchor(target: HTMLElement) {
   return stop;
 }
 
-function TractRentalNote({ data }: { data: MapData | null }) {
-  const quality = data?.metadata.data_quality;
-  const inherited = quality?.label?.includes("inherited");
-  if (data && !inherited && !quality?.label?.includes("survey-zone")) return null;
-  const tone = !data ? "text-civic-muted" : inherited
-    ? "text-amber-700 dark:text-amber-400"
-    : "text-teal-700 dark:text-teal-400";
+function TractScope({ data, checked, onChange }: {
+  data: MapData | null; checked: boolean; onChange: (active: boolean) => void;
+}) {
+  const metric = data?.metadata.metric;
+  const visible = metric && isCmhcMetric(metric)
+    ? data.features.filter(({ properties: p }) => p.value !== null).length : null;
+  const direct = metric && data && (isSurveyMeasure(metric) || metric === "rental_universe")
+    ? data.features.filter(({ properties: p }) => p.cmhc_metrics?.[`${metric}_source`] === "official").length : null;
+  const total = data?.features.length.toLocaleString("en-CA");
+  const historical = data && metric && isCmhcMetric(metric) && !isRentalMetric(metric)
+    && (data.metadata.cmhc_year ?? 0) < 2023;
+  const exact = historical ? data.features.filter(({ properties }) => {
+    const row = properties.cmhc_metrics;
+    return properties.value !== null && row && localConstruction(row);
+  }).length : null;
+  let note = checked
+    ? "Wider-area figures and allocations are hidden in CMHC results and downloads."
+    : "CMHC results can include survey zones, municipalities and allocations.";
+  if (visible != null) {
+    if (checked) note = visible === 0 ? "No direct values for this year. Clear the filter to see wider-area figures."
+      : `${visible.toLocaleString("en-CA")} of ${total} tracts have direct CMHC data. Gaps stay blank.`;
+    else if (direct != null) note = `${direct.toLocaleString("en-CA")} direct · ${(visible - direct).toLocaleString("en-CA")} ${metric === "rental_universe" ? "estimated" : "wider-area"} · ${((data?.features.length ?? 0) - visible).toLocaleString("en-CA")} unavailable`;
+    else if (exact !== null) note = `2016 tract boundaries · ${exact.toLocaleString("en-CA")} published areas match the map exactly.`;
+    else if (data?.metadata.data_quality.metric_status === "official") note = `${visible.toLocaleString("en-CA")} of ${total} tracts have published counts.`;
+  }
   return (
-    <p className={`border-t border-civic-line px-4 py-2 text-xs leading-5 ${tone}`}>
-      {!data ? (
-        "CMHC reports rents and vacancy rates by survey zone or municipality. Coverage varies by year."
-      ) : inherited ? (
-        "Tracts use their parent municipality’s published value. Areas without a figure show no data."
-      ) : (
-        <>
-          Tracts in the same CMHC survey zone share its value.{" "}
-          {quality?.metric_status === "mixed"
-            ? "Municipal figures fill gaps where available."
-            : "Areas without a published figure show no data."}
-        </>
-      )}
-    </p>
+    <div className="flex flex-wrap items-center gap-x-4 border-t border-civic-line px-4 py-1.5 text-xs leading-5">
+      <label className="flex min-h-9 cursor-pointer items-center gap-2 font-medium text-civic-ink">
+        <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)}
+          aria-describedby="tract-scope-note" className="size-4 shrink-0 accent-civic-teal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-civic-teal" />
+        Show selected geography only
+      </label>
+      <span className="min-w-0 flex-[1_1_240px] text-civic-muted sm:text-right" id="tract-scope-note" role="status">{note}</span>
+    </div>
   );
 }
 
@@ -248,7 +264,10 @@ export function CivicDashboard() {
   const [searchResults, setSearchResults] = useState<Geography[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedYear, setSelectedYear] = useState<number | undefined>(undefined);
-  const [availableYears, setAvailableYears] = useState<number[]>([2021]);
+  const [availableYears, setAvailableYears] = useState<number[]>([]);
+  const [rentalYears, setRentalYears] = useState<number[]>([]);
+  const [localOnly, setLocalOnly] = useState(false);
+  const [estimateYear, setEstimateYear] = useState(LATEST_ESTIMATE);
   const [mapFailure, setMapFailure] = useState<{ key: string; error: string } | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
@@ -271,7 +290,8 @@ export function CivicDashboard() {
   const searchRequestRef = useRef(0);
   const searchEditedRef = useRef(false);
   const requestedEdge = useRef<"first" | "last" | null>(null);
-  const availableYearsRef = useRef<number[]>([2021]);
+  const availableYearsRef = useRef<number[]>([]);
+  const rentalYearsRef = useRef<number[]>([]);
   const cmhcYearsResolvedRef = useRef(false);
   const selectedGeoid = selected?.geoid;
   // A shared selection is already valid URL context while its map feature loads.
@@ -279,18 +299,22 @@ export function CivicDashboard() {
   const shareableGeoid = selectedGeoid ?? pendingUrlGeoid ?? undefined;
   const geographyLabel = geographyLabels[geographyLevel];
   const isCmhc = isCmhcMetric(metric);
+  const estimate = metric === "population_estimate";
+  const isRental = isRentalMetric(metric);
+  const activeYears = isRental && rentalYears.length ? rentalYears : availableYears;
+  const populationYear = estimate ? estimateYear : LATEST_ESTIMATE;
   const isTransit = isTransitMetric(metric);
   const requestedMapYear = isCmhc ? selectedYear : undefined;
   const activeMapKey = mapDataCacheKey(geographyLevel, metric, requestedMapYear);
   const mapData = mapDataByKey[activeMapKey] ?? null;
   const hasCachedMapData = Boolean(mapData);
-  const displayYear = isCmhc
-    ? (selectedYear ?? pendingUrlYear ?? availableYears[availableYears.length - 1])
+  const displayYear = estimate ? populationYear : isCmhc
+    ? (selectedYear ?? pendingUrlYear ?? activeYears.at(-1))
     : 2021;
   const displayedYearOptions =
-    isCmhc && pendingUrlYear !== null && !availableYears.includes(pendingUrlYear)
-      ? [...availableYears, pendingUrlYear].sort((a, b) => a - b)
-      : availableYears;
+    isCmhc && pendingUrlYear !== null && !activeYears.includes(pendingUrlYear)
+      ? [...activeYears, pendingUrlYear].sort((a, b) => a - b)
+      : activeYears;
 
   const comparisonIds = useMemo(() => {
     if (pinnedCompareIds.length) return pinnedCompareIds;
@@ -310,17 +334,23 @@ export function CivicDashboard() {
   const comparisonList = comparisonIds.join(",");
   const comparisonRequestKey = `${geographyLevel}:${comparisonList}:${isCmhc ? selectedYear ?? "latest" : "census"}:${retryKey}`;
   const dataRequestKey = `${mapRequestKey}|${summaryRequestKey}|${comparisonRequestKey}`;
-  const mapError = mapFailure?.key === mapRequestKey ? mapFailure.error : null;
+  // A later successful read (including a cached year alias) supersedes an
+  // earlier failure when the user leaves this map and then comes back.
+  const mapError = !hasCachedMapData && mapFailure?.key === mapRequestKey ? mapFailure.error : null;
   const mapLoading = !hasCachedMapData && !mapError;
   const summary = summaryState?.key === summaryRequestKey ? summaryState.data : null;
   const summaryError = !shareableGeoid && summaryState?.key === summaryRequestKey ? summaryState.error : null;
   const summaryLoading = !shareableGeoid && summaryState?.key !== summaryRequestKey;
-  const comparison = comparisonState?.key === comparisonRequestKey ? comparisonState.data : null;
+  const rawComparison = comparisonState?.key === comparisonRequestKey ? comparisonState.data : null;
+  const comparison = useMemo(() => projectComparison(rawComparison, localOnly, populationYear),
+    [rawComparison, localOnly, populationYear]);
+  const visibleMapData = useMemo(() => applyMetricToMapData(mapData, metric, localOnly, populationYear),
+    [mapData, metric, localOnly, populationYear]);
   const comparisonError = comparisonState?.key === comparisonRequestKey ? comparisonState.error : null;
   const comparisonLoading = comparisonState?.key !== comparisonRequestKey;
   // Shared CMHC years are resolved by the map before comparison can start.
   // A failed map must present a retry here as well, not an endless spinner.
-  const comparisonBlocked = Boolean(mapError && isCmhc && pendingUrlYear !== null && comparisonLoading);
+  const comparisonBlocked = Boolean(mapError && isCmhc && (pendingUrlYear !== null || requestedMapYear === undefined) && comparisonLoading);
   const dataLoading = mapLoading || summaryLoading || comparisonLoading;
   const error = summaryError ?? comparisonError ?? mapError;
   const copy = urlStateReady && usingDataCopy();
@@ -329,16 +359,25 @@ export function CivicDashboard() {
   const slowConnection = !copy && slowConnectionKey === dataRequestKey && dataLoading && !error;
   const offerCopy = dataCopyEnabled && !copy && (Boolean(error) || (slowConnection && delayedRequest === dataRequestKey));
   const selectedFeature = selected
-    ? mapData?.features.find((feature) => feature.properties.geoid === selected.geoid)
+    ? visibleMapData?.features.find((feature) => feature.properties.geoid === selected.geoid)
     : undefined;
+  // Search can resolve before the map. Show the selected July estimate even
+  // during a slow or failed map request instead of the search API's latest.
+  const selectedProfile = selectedFeature?.properties ?? (selected?.metrics
+    ? { ...selected, metrics: selectEstimate(selected.metrics, populationYear) }
+    : selected);
   const selectedCmhcMetrics: CmhcMetricValues | null =
     selectedFeature?.properties.cmhc_metrics ?? null;
   const selectedCmhcYear = selectedFeature?.properties.cmhc_year;
+  const hasInventoryNote = (metric === "units_under_construction" || metric === "unabsorbed_units")
+    && visibleMapData?.features.some(({ properties }) => inventoryNote(properties.cmhc_metrics, metric));
 
   const applyUrlState = useCallback(() => {
     const parsed = parseDashboardUrl(window.location.search);
-    const knownCmhcYears = availableYearsRef.current;
-    const hasResolvedCmhcYears = cmhcYearsResolvedRef.current;
+    const forEstimate = parsed.metric === "population_estimate";
+    const knownCmhcYears = forEstimate ? POPULATION_YEARS
+      : isRentalMetric(parsed.metric) && rentalYearsRef.current.length ? rentalYearsRef.current : availableYearsRef.current;
+    const hasResolvedCmhcYears = cmhcYearsResolvedRef.current || forEstimate;
     const yearIsAvailable =
       parsed.year !== undefined &&
       hasResolvedCmhcYears &&
@@ -350,12 +389,14 @@ export function CivicDashboard() {
       : parsed.year;
 
     setMetric(parsed.metric);
+    setLocalOnly(Boolean(parsed.localOnly));
+    setEstimateYear(forEstimate && parsed.year ? parsed.year : LATEST_ESTIMATE);
     setResaleView(parsed.resale ?? DEFAULT_RESALE_VIEW);
     setTrendView(parsed.trend ?? defaultTrend(parsed.level, TRREB_MODE === "archive"));
     setPinnedCompareIds(parsed.compareIds ?? []);
     setComparisonNotice("");
     setGeographyLevel(parsed.level);
-    setSelectedYear(yearIsAvailable ? parsed.year : undefined);
+    setSelectedYear(isCmhcMetric(parsed.metric) && hasResolvedCmhcYears ? canonicalYear : undefined);
     setPendingUrlYear(hasResolvedCmhcYears ? null : (parsed.year ?? null));
     setPendingUrlGeoid(parsed.geoid ?? null);
     setSelected(null);
@@ -374,7 +415,7 @@ export function CivicDashboard() {
       parsed.adjustedForTransit
         ? "Transit metrics are available by census tract, so this shared view was opened at the census tract level."
         : parsed.year !== undefined && hasResolvedCmhcYears && !yearIsAvailable
-          ? `CMHC data for ${parsed.year} is unavailable. Showing the latest available year instead.`
+          ? `${isRentalMetric(parsed.metric) ? "October rental survey" : "Full-year construction"} data for ${parsed.year} is unavailable. Showing ${canonicalYear}, the latest available year.`
           : ""
     );
     setUrlStateReady(true);
@@ -404,10 +445,11 @@ export function CivicDashboard() {
   }, [applyUrlState]);
 
   function currentShareableYear(): number | undefined {
+    if (estimate) return populationYear;
     return (
       selectedYear ??
       pendingUrlYear ??
-      (cmhcYearsResolvedRef.current ? availableYearsRef.current.at(-1) : undefined)
+      (cmhcYearsResolvedRef.current ? activeYears.at(-1) : undefined)
     );
   }
 
@@ -416,6 +458,7 @@ export function CivicDashboard() {
       level: GeographyLevel;
       metric: MetricKey;
       year: number | undefined;
+      localOnly: boolean;
       geoid: string | undefined;
       compareIds: string[];
       resale: ResaleViewState;
@@ -428,6 +471,7 @@ export function CivicDashboard() {
         level: overrides.level ?? geographyLevel,
         metric: overrides.metric ?? metric,
         year: "year" in overrides ? overrides.year : currentShareableYear(),
+        localOnly: overrides.localOnly ?? localOnly,
         geoid: "geoid" in overrides ? overrides.geoid : shareableGeoid,
         compareIds: overrides.compareIds ?? pinnedCompareIds,
         resale: overrides.resale,
@@ -447,7 +491,14 @@ export function CivicDashboard() {
     };
   }, [copy, dataLoading, dataRequestKey, urlStateReady]);
 
-  function changeTrend(trend: TrendView) {
+  function changeTrend(request: TrendView) {
+    // Never pin the Census year while waiting for the CMHC catalog. With no
+    // dated request the chart chooses the latest period for that measure.
+    const requested = currentShareableYear()?.toString();
+    const trend: TrendView = request.open && !trendView.open && isCmhcTrend(metric)
+      ? { metric, frequency: "annual", open: true,
+          period: requested && trendPeriods("cmhc", "annual", metric).includes(requested) ? requested : undefined }
+      : request;
     setTrendView(trend);
     updateDashboardUrl({ trend });
   }
@@ -484,6 +535,9 @@ export function CivicDashboard() {
       );
       return;
     }
+    const nextMetric = estimate && level === "census_tract" ? "population" : metric;
+    setMetric(nextMetric);
+    setLocalOnly(false);
     setGeographyLevel(level);
     resetUnsupportedTrend(level);
     setPinnedCompareIds([]);
@@ -497,18 +551,29 @@ export function CivicDashboard() {
     setSearchError(null);
     setSearchExpanded(false);
     setDetailsPanelOpen(false);
-    updateDashboardUrl({ level, geoid: undefined, compareIds: [] });
+    updateDashboardUrl({ level, metric: nextMetric, localOnly: false, geoid: undefined, compareIds: [] });
   }
 
   function handleMetricChange(nextMetric: MetricKey) {
     const requiresTracts = isTransitMetric(nextMetric);
-    const nextLevel = requiresTracts ? "census_tract" : geographyLevel;
+    const nextLevel = requiresTracts ? "census_tract" : nextMetric === "population_estimate" ? "municipality" : geographyLevel;
     const changesGeography = nextLevel !== geographyLevel;
 
     setMetric(nextMetric);
-    if (!isCmhc && isCmhcMetric(nextMetric)) setSelectedYear(currentShareableYear());
+    const options = isRentalMetric(nextMetric) && rentalYears.length ? rentalYears : availableYears;
+    const keepYear = isCmhc && selectedYear !== undefined && options.includes(selectedYear)
+      && (isRental === isRentalMetric(nextMetric) || selectedYear !== activeYears.at(-1));
+    const nextYear = nextMetric === "population_estimate" ? estimateYear
+      : !isCmhcMetric(nextMetric) || !cmhcYearsResolvedRef.current ? undefined
+      : keepYear ? selectedYear : options.at(-1);
+    // A shared year is unverified until the first map response. A second
+    // CMHC metric chosen during that window should validate the same request.
+    const pendingYear = isCmhcMetric(nextMetric) && !cmhcYearsResolvedRef.current ? pendingUrlYear : null;
+    setSelectedYear(isCmhcMetric(nextMetric) ? nextYear : undefined);
+    setPendingUrlYear(pendingYear);
     setContextAnnouncement("");
     if (changesGeography) {
+      setLocalOnly(false);
       setGeographyLevel(nextLevel);
       resetUnsupportedTrend(nextLevel);
       setPinnedCompareIds([]);
@@ -522,12 +587,13 @@ export function CivicDashboard() {
       setSearchExpanded(false);
       setDetailsPanelOpen(false);
       setContextAnnouncement(
+        nextLevel === "municipality" ? "Annual population estimates cover municipalities. The tract selection has been cleared." :
         selected
           ? "Transit data is available by census tract, so the view changed to census tracts and the previous selection was cleared."
           : "Transit data is available by census tract, so the view changed to census tracts."
       );
     }
-    updateDashboardUrl({ metric: nextMetric, level: nextLevel, geoid: changesGeography ? undefined : shareableGeoid, compareIds: changesGeography ? [] : pinnedCompareIds });
+    updateDashboardUrl({ metric: nextMetric, level: nextLevel, year: pendingYear ?? nextYear, localOnly: changesGeography ? false : localOnly, geoid: changesGeography ? undefined : shareableGeoid, compareIds: changesGeography ? [] : pinnedCompareIds });
   }
 
   function retryRequests() {
@@ -543,11 +609,24 @@ export function CivicDashboard() {
     getMapData(metric, geographyLevel, controller.signal, requestedMapYear)
       .then((mapPayload) => {
         if (controller.signal.aborted) return;
+        // Vercel and the API can switch releases at different times. The
+        // previous catalog would otherwise silently rewrite a 2026 link to
+        // 2025 and label older allocations as direct observations. Switch
+        // the entire page to one dated snapshot, never individual fields.
+        const metadata = mapPayload.metadata;
+        if (dataCopyEnabled && !usingDataCopy() && metadata.metric_catalog?.housing_starts_total &&
+            !metadata.metric_catalog.population_estimate && !metadata.rental_years && !metadata.population_years) {
+          window.location.replace(dataCopyUrl(window.location.href, true));
+          return;
+        }
         const catalogYears = [
           ...new Set((mapPayload.metadata.available_years ?? []).filter(isPlausibleDataYear))
         ].sort((a, b) => a - b);
         const knownYears = cmhcYearsResolvedRef.current ? availableYearsRef.current : [];
-        const years = catalogYears.length ? catalogYears : knownYears;
+        const fullYears = catalogYears.length ? catalogYears : knownYears;
+        const surveys = [...new Set((mapPayload.metadata.rental_years ?? []).filter(isPlausibleDataYear))].sort((a, b) => a - b);
+        const reviewedRentals = surveys.length ? surveys : fullYears;
+        const years = isRentalMetric(metric) ? reviewedRentals : fullYears;
         const payloadCmhcYear = firstPlausibleDataYear(
           mapPayload.metadata.cmhc_year,
           isCmhc ? mapPayload.metadata.year : undefined
@@ -570,9 +649,11 @@ export function CivicDashboard() {
                 ? selectedYear
                 : latestYear;
 
-          availableYearsRef.current = years;
+          availableYearsRef.current = fullYears;
+          rentalYearsRef.current = reviewedRentals;
           cmhcYearsResolvedRef.current = true;
-          setAvailableYears(years);
+          setAvailableYears(fullYears);
+          setRentalYears(reviewedRentals);
 
           if (isCmhc && resolvedUrlYear !== undefined) {
             setSelectedYear(resolvedUrlYear);
@@ -582,7 +663,7 @@ export function CivicDashboard() {
             setPendingUrlYear(null);
             if (!requestedYearIsAvailable && latestYear !== undefined) {
               setContextAnnouncement(
-                `CMHC data for ${pendingUrlYear} is unavailable. Showing ${latestYear}, the latest available year.`
+                `${isRentalMetric(metric) ? "October rental survey" : "Full-year construction"} data for ${pendingUrlYear} is unavailable. Showing ${latestYear}, the latest available year.`
               );
             }
           }
@@ -647,6 +728,11 @@ export function CivicDashboard() {
       })
       .catch((requestError: Error) => {
         if (controller.signal.aborted) return;
+        if (dataCopyEnabled && !usingDataCopy() && metric === "population_estimate" &&
+            requestError.message === "Unsupported metric: population_estimate") {
+          window.location.replace(dataCopyUrl(window.location.href, true));
+          return;
+        }
         setMapFailure({ key: mapRequestKey, error: requestError.message });
       });
 
@@ -656,7 +742,7 @@ export function CivicDashboard() {
   useEffect(() => {
     // Only the regional overview displays the summary. Selected areas already
     // have their complete profile in the map or search response.
-    if (!urlStateReady || shareableGeoid || (isCmhc && pendingUrlYear !== null)) {
+    if (!urlStateReady || shareableGeoid || (isCmhc && (pendingUrlYear !== null || selectedYear === undefined))) {
       return;
     }
     const controller = new AbortController();
@@ -678,7 +764,7 @@ export function CivicDashboard() {
   }, [geographyLevel, isCmhc, pendingUrlYear, shareableGeoid, selectedYear, summaryRequestKey, urlStateReady]);
 
   useEffect(() => {
-    if (!urlStateReady || (isCmhc && pendingUrlYear !== null)) {
+    if (!urlStateReady || (isCmhc && (pendingUrlYear !== null || requestedMapYear === undefined))) {
       return;
     }
     const controller = new AbortController();
@@ -713,7 +799,6 @@ export function CivicDashboard() {
     return () => controller.abort();
   }, [comparisonList, comparisonRequestKey, geographyLevel, isCmhc, pendingUrlYear, requestedMapYear, urlStateReady]);
 
-  const visibleMapData = useMemo(() => applyMetricToMapData(mapData, metric), [mapData, metric]);
 
   // WebKit can hit-test against the old scroll position for one frame when
   // an earlier panel grows. Let readers finish interacting with the charts.
@@ -945,7 +1030,7 @@ export function CivicDashboard() {
   return (
     <main
       data-testid="dashboard-root"
-      data-selected-year={selectedYear ?? ""}
+      data-selected-year={estimate ? populationYear : selectedYear ?? ""}
       data-pending-year={pendingUrlYear ?? ""}
       data-url-state-ready={urlStateReady ? "true" : "false"}
       className="min-h-screen bg-civic-surface"
@@ -984,7 +1069,23 @@ export function CivicDashboard() {
               Let the validated URL state, not native form restoration, own these controls. */}
           <form autoComplete="off" aria-label="Dashboard controls" onSubmit={event => event.preventDefault()} data-testid="dashboard-toolbar" className="grid grid-cols-[minmax(0,1fr)_2.75rem] items-end gap-3 @[38rem]/controls:grid-cols-[repeat(2,minmax(0,1fr))_2.75rem] @[76rem]/controls:grid-cols-[minmax(0,1fr)_17.5rem_minmax(0,1fr)_7.5rem_2.75rem]">
             <div className="col-span-2 min-w-0 @[38rem]/controls:col-span-1">
-              <label htmlFor="geography-search" className="mb-1 block text-xs font-medium text-civic-muted">Find an area</label>
+              <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium">
+                <label htmlFor="geography-search" className="text-civic-muted">Find an area</label>
+                {selected && (
+                  <button type="button" aria-controls="selected-geography-details"
+                    className="-my-1 min-h-6 rounded-xs text-civic-teal underline underline-offset-2 focus-visible:outline-2 xl:hidden"
+                    onClick={() => {
+                      setDetailsPanelOpen(true);
+                      setReservedProfile(null);
+                      requestAnimationFrame(() => {
+                        profileRef.current?.focus({ preventScroll: true });
+                        profileRef.current?.scrollIntoView({ block: "start" });
+                      });
+                    }}>
+                    View details
+                  </button>
+                )}
+              </div>
             <div
               ref={searchContainerRef}
               className="relative w-full"
@@ -1130,19 +1231,20 @@ export function CivicDashboard() {
             </div>
             <div className="flex min-w-0 flex-col gap-1 @[38rem]/controls:col-start-2 @[38rem]/controls:row-start-2 @[76rem]/controls:col-start-auto @[76rem]/controls:row-start-auto">
               <span className="text-xs font-medium text-civic-muted">
-                {isTransit ? "Transit period" : isCmhc ? "CMHC year" : "Census year"}
+                {isTransit ? "Transit period" : estimate ? "Estimate year" : isRental ? "Survey year" : isCmhc ? "CMHC year" : "Census year"}
               </span>
               {isTransit ? (
                 <div className="flex h-11 items-center rounded-md border border-civic-line bg-civic-subtle px-3 text-sm text-civic-muted">GTFS snapshot</div>
               ) : (
               <YearSelector
                 value={displayYear}
-                availableYears={isCmhc ? displayedYearOptions : [2021]}
-                disabled={!urlStateReady || !isCmhc || pendingUrlYear !== null}
-                label={isCmhc ? "CMHC data year" : "Census data year"}
+                availableYears={estimate ? POPULATION_YEARS : isCmhc ? displayedYearOptions : [2021]}
+                disabled={!urlStateReady || (!estimate && !isCmhc) || pendingUrlYear !== null}
+                label={estimate ? "Population estimate year" : isCmhc ? "CMHC data year" : "Census data year"}
                 onChange={(year) => {
                   setPendingUrlYear(null);
-                  setSelectedYear(year);
+                  if (estimate) setEstimateYear(year);
+                  else setSelectedYear(year);
                   updateDashboardUrl({ year });
                 }}
               />
@@ -1230,8 +1332,8 @@ export function CivicDashboard() {
               )}
               <div className="ml-auto rounded-md border border-civic-line px-2 py-1 text-xs text-civic-muted">
                 {isCmhc
-                  ? `CMHC ${visibleMapData?.metadata.cmhc_year ?? displayYear}`
-                  : isTransit
+                  ? `CMHC ${isRental ? "Oct " : metric === "units_under_construction" || metric === "unabsorbed_units" ? "Dec " : ""}${visibleMapData?.metadata.cmhc_year ?? displayYear ?? "—"}`
+                  : estimate ? `July ${populationYear}` : isTransit
                     ? "Transit snapshot"
                     : `Census ${visibleMapData?.metadata.year ?? 2021}`}
               </div>
@@ -1253,16 +1355,26 @@ export function CivicDashboard() {
               <div className="absolute inset-0 z-10 grid place-items-center bg-civic-panel p-3">{waitingNotice}</div>
             )}
           </div>
+          {hasInventoryNote && (
+            <p role="note" className="border-t border-civic-line px-4 py-2 text-xs text-amber-800 dark:text-amber-300">
+              In some municipalities, CMHC’s tract counts differ from the published total. Select an area for details.
+            </p>
+          )}
           {/* Keep the map and its controls above longer source notes. */}
           {isTransit && !mapError && (
             <div className="px-4 pb-3">
               <TransitCoverageNotice loading={!visibleMapData && mapLoading} snapshot={visibleMapData?.metadata.transit_snapshot} />
             </div>
           )}
-          {geographyLevel === "census_tract" && !mapError &&
-            (metric === "vacancy_rate" || metric === "average_rent_total") && (
-              <TractRentalNote data={visibleMapData} />
-            )}
+          {geographyLevel === "census_tract" && !mapError && (
+            <TractScope data={visibleMapData} checked={localOnly} onChange={active => {
+              setLocalOnly(active);
+              updateDashboardUrl({ localOnly: active });
+              setContextAnnouncement(active
+                ? "Showing only direct tract observations for CMHC measures, including trends and downloads."
+                : "Wider-area figures and allocations restored.");
+            }} />
+          )}
         </section>
 
         <button
@@ -1284,6 +1396,7 @@ export function CivicDashboard() {
 
         <aside
           ref={profileRef}
+          tabIndex={-1}
           data-reserve-space={keepProfileSpace || undefined}
           onFocusCapture={(event) => {
             if (!keepProfileSpace) return;
@@ -1307,7 +1420,7 @@ export function CivicDashboard() {
                 setResaleView(view);
                 updateDashboardUrl({ resale: view });
               }}
-              geography={selected}
+              geography={selectedProfile}
               metric={metric}
               geographyLevel={geographyLevel}
               cmhcMetrics={selectedCmhcMetrics}
@@ -1339,7 +1452,7 @@ export function CivicDashboard() {
             loading={comparisonLoading && !comparison}
             pendingRowCount={comparisonIds.length || 6}
             loadingNotice={mapLoading ? null : waitingNotice}
-            displayYear={isCmhc ? displayYear : undefined}
+            displayYear={isCmhc || estimate ? displayYear : undefined}
             isUserSelection={pinnedCompareIds.length > 0}
             pendingGeoid={pendingUrlGeoid}
             selectedGeography={selected}
@@ -1361,6 +1474,7 @@ export function CivicDashboard() {
             comparisonLoading={comparisonLoading && !comparisonBlocked}
             retryComparison={comparisonError || comparisonBlocked ? retryRequests : undefined}
             view={trendView}
+            localOnly={localOnly}
             onChange={changeTrend}
           />
         </div>
@@ -1380,11 +1494,16 @@ export function CivicDashboard() {
             .
           </p>
           <p>
-            Tract CMHC values use survey zones and published tract construction counts where
-            available; inherited or allocated fallbacks are labeled per value.
+            CMHC values use direct tract observations where available. Each wider-area figure identifies its source.
+            {" "}Municipal population estimates come from{" "}
+            <ExternalFooterLink href="https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1710015501">
+              Statistics Canada table 17-10-0155-01
+            </ExternalFooterLink>.
           </p>
           <p>{attribution.metrolinx}</p>
           <p><ExternalFooterLink href={attribution.oakvilleLicense}>{attribution.oakville}</ExternalFooterLink></p>
+          <p><ExternalFooterLink href={attribution.yrtLicense}>{attribution.yrt}</ExternalFooterLink></p>
+          <p><ExternalFooterLink href={attribution.miltonLicense}>{attribution.milton}</ExternalFooterLink></p>
           <DataStatus />
           <nav aria-label="Project documentation" className="flex flex-wrap gap-x-4 gap-y-1">
             <Link className="font-medium text-civic-teal underline underline-offset-2" href="/methodology">Data methodology</Link>

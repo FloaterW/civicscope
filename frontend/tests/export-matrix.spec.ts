@@ -4,8 +4,8 @@ import { download } from "./report-files";
 // The dashboard suite runs this full matrix once in Chromium. The shorter
 // reporting suite also exercises the file formats in Firefox and WebKit.
 for (const { level, geoid, area, width, count } of [
-  { level: "municipality", geoid: "3520005", area: "Toronto", width: 1344, count: 10 },
-  { level: "census_tract", geoid: "5350400.16", area: "Markham", width: 320, count: 12 }
+  { level: "municipality", geoid: "3520005", area: "Toronto", width: 1344, count: 22 },
+  { level: "census_tract", geoid: "5350400.16", area: "Markham", width: 320, count: 23 }
 ]) {
   test(`${level}: every map metric produces the right area PDF, map and comparison`, async ({ page }, info) => {
     test.setTimeout(240_000);
@@ -28,8 +28,10 @@ for (const { level, geoid, area, width, count } of [
       const { value, label } = option as HTMLOptionElement;
       return { value, label };
     }));
-    // Switching to transit clears a municipal selection and changes level.
-    const metrics = options.filter(o => level === "census_tract" || !o.value.startsWith("transit_"));
+    // Annual estimates are municipal. Transit is tract-only. Exclude only
+    // options that change geography and intentionally clear this selection.
+    const metrics = options.filter(o => level === "census_tract"
+      ? o.value !== "population_estimate" : !o.value.startsWith("transit_"));
     expect(metrics).toHaveLength(count);
     const trigger = page.getByRole("button", { name: "Reports", exact: true });
     const panel = page.getByTestId("detail-panel");

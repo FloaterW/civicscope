@@ -2,32 +2,32 @@
   "schema_version": 1,
   "sources": {
     "transit": {
-      "last_checked_at": "2026-12-18T15:54:31.444606+00:00",
+      "last_checked_at": "2026-12-23T14:40:47+00:00",
       "artifacts": {
         "transit_scores.csv": {
-          "sha256": "456c4872e6f0c78e567a836760489df60ba51c748a346a388ea8ed2a54c87842",
-          "candidate_sha256": "464888e250c0c11ce893597ff6912aa558d0f10f20cbd84477a69aeeff53f34a"
+          "sha256": "7268aded3c25e13373406b36054d7509da65e3d4f17de13f5203a586a429a92e"
         },
         "transit_routes.geojson": {
-          "sha256": "03c5806ea661dde9d57d04e5b2221f8990264693e161c00bdc5f631bfcd4f250",
-          "candidate_sha256": "d5bdc4beef1b268dd8b6f9bba89d3bbfd070ece14a6e53aa94c221bfde723e46"
+          "sha256": "2feae9f989616ba461b58f18f291454559f63fa0a7b9323aa7b17557d953986b"
         },
         "transit_manifest.json": {
-          "sha256": "1f9e0542a75aa4efc8fae56f040647d0641592ee2b96d90dbdfe75b94c26d798",
-          "candidate_sha256": "447b2ef3fa57fc6aed33ac168ae7aeeebb13ef9605b6ccb59548708047b82fde"
+          "sha256": "774c9bd65be83747aac46d3204129e7517d8c3a7648f37e17a23ddf3a07894d8"
         }
       },
       "review": {
         "archived_ttc_workflow": "https://github.com/FloaterW/civicscope/actions/runs/47916211716",
-        "reviewed_at": "2026-12-18",
-        "method": "Checked seven current feeds in isolated PostGIS. The December 20–26 holiday candidate is retained for comparison. For December 13–19, used the verified prior TTC timetable and six current archives. Independent processing matched all 1,338 score pairs in each week, 485 published route shapes and 445 comparison shapes. See docs/transit-review-2026-12-18.md."
+        "legacy_workflow": "https://github.com/FloaterW/civicscope/actions/runs/50399017623",
+        "milton": "mdb-759-202612100001",
+        "yrt": "mdb-728-202612010028",
+        "reviewed_at": "2026-12-23",
+        "method": "Matched 629 route shapes and 1,338 tract score pairs in an independent replay for December 13–19. All nine timetables cover the same full week. The archived York timetable ends December 19."
       }
     },
     "cmhc": {
-      "last_checked_at": "2026-12-18T16:24:10+00:00",
+      "last_checked_at": "2026-12-23T15:27:44.319988+00:00",
       "artifacts": {
         "cmhc_seed.json": {
-          "sha256": "41dca5a876146a53267dd36d7f585248f5ee9ac4cbdc1670acbdcf396c46ff30"
+          "sha256": "d2c5ee02c578470f9dedc26c812e05aa95fed65e8c2115101947d7e33a2e7cad"
         },
         "cmhc_ct_metrics.csv": {
           "sha256": "8393a9c9a8aab18db1fb652a663db82ee0bd0a5b3c535578570058cae93550bd"
@@ -52,10 +52,11 @@
         "tract_checked_at": "2026-12-18T16:56:52+00:00",
         "monthly_snapshot_sha256": "2ae998016443d6df203a9c5db34cdc14dc0fc0c72f4a5029d1e9e43d67945164",
         "migration_snapshot_sha256": "20e32547c9dfa6bfddffaa165282c1c99c6fba6d6d71adf3b589028a4df2ece7"
-      }
+      },
+      "check_scope": "Rechecked 200 CMHC municipal rows and the full published series for 2018–25. The starts histories match the December 18 annual totals."
     },
     "census": {
-      "last_checked_at": "2026-12-18T16:08:10.961537+00:00",
+      "last_checked_at": "2026-12-23T15:16:08.654050+00:00",
       "artifacts": {
         "demo_seed.json": {
           "sha256": "cd77ce2654da16ce95de43d3eb52e9e164fa41ef80982964eb0643dbb62ac918",
@@ -67,10 +68,66 @@
         }
       },
       "review": {
-        "prior_workflow_run": "https://github.com/FloaterW/civicscope/actions/runs/49457941046",
-        "reviewed_at": "2026-12-18",
-        "method": "Compared the December 14 workflow and a fresh SDMX extract. All original 1,359 geography records and 1,334 CSV rows matched. All four shoreline tracts matched separate Census Profile requests and reviewed Statistics Canada boundaries. Retained explicit source and coverage metadata."
+        "reviewed_at": "2026-12-23",
+        "method": "Fresh SDMX retrieval matched all 25 municipalities and 1,338 tracts. A separate parser verified 20,445 raw fields including 61 blanks. The seed candidate differed only in metadata.source. The tract metrics CSV was identical."
       }
+    },
+    "population": {
+      "last_checked_at": "2026-12-23T15:16:08.071652+00:00",
+      "artifacts": {
+        "statcan_population.csv": {
+          "sha256": "3cc97f6f320b0ff366d5d7cee7dce4f6b567013fedf35f43a46f49cf525fe1f5"
+        }
+      },
+      "review": {
+        "reviewed_at": "2026-12-23",
+        "method": "All 200 July estimates in Statistics Canada table 17-10-0155-01 matched the WDS vectors for the same municipalities, reference dates and units. July 2025 is preliminary."
+      },
+      "check_scope": "All July estimates against the table and WDS vectors"
+    },
+    "rental_survey": {
+      "last_checked_at": "2026-12-23T15:26:32.801018+00:00",
+      "artifacts": {
+        "cmhc_rms_observations.csv": {
+          "sha256": "06a8aa3243e6a00476dc7dc74c425de01c134ffd53b979dcd8324f333db16cf9"
+        },
+        "cmhc_tract_zone_crosswalk.csv": {
+          "sha256": "2c650f708f30b34feb6a407f411bdc10b21656c3b75fad3d6d5a892963cd967a"
+        }
+      },
+      "review": {
+        "reviewed_at": "2026-12-23",
+        "method": "Verified 225 municipal, 136 zone and 2,890 tract rows across October 2018–2026. Independently repeated the live October 2026 comparison. See docs/phase5-rentals.md."
+      },
+      "check_scope": "Latest October survey and geography checks, packaged history validation"
+    },
+    "construction": {
+      "last_checked_at": "2026-12-23T15:27:43.228788+00:00",
+      "artifacts": {
+        "cmhc_tract_construction.csv": {
+          "sha256": "af08b99a5eef2f3e646bddd498743043d9da12577dbb3e9aa1fc5ae259c602ba"
+        },
+        "cmhc_legacy_starts.csv": {
+          "sha256": "8237c70c434f777a9d6ffc939d5f3144ec23e270e2be6ec5eef5522ddcc7c00b"
+        },
+        "cmhc_construction_geography_20261223.csv": {
+          "sha256": "c14d7e0eb1d07447128b605d50f589f293d77eb0848fe75b8dc95cee70a05ceb"
+        },
+        "cmhc_inventory_discrepancies_20261223.csv": {
+          "sha256": "0b75510d9b31dfeb9950c694010033f66fe5ef53e7f0661da5694150694ee9d7"
+        },
+        "cmhc_inventory_20261223.csv": {
+          "sha256": "9e85e58551a5430d0907bad71ae5f8fee34bd0317c2de6beeba6caddd7418820"
+        },
+        "cmhc_start_controls_20261223.csv": {
+          "sha256": "b52e14362a2fccbe42215fcc8c6fdd76bfcf90953bec584fece8b71744f502ae"
+        }
+      },
+      "review": {
+        "reviewed_at": "2026-12-23",
+        "method": "Reproduced 4,014 recent and 5,970 historical tract-years. Rechecked metro starts and inventories and the affected municipal histories. Retained 169 differences in monthly comparisons with official municipal totals, including nine in December. See docs/phase5-construction.md."
+      },
+      "check_scope": "Metro controls, affected municipalities and packaged tract consistency"
     }
   }
 }

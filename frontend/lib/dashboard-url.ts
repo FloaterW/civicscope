@@ -1,5 +1,6 @@
 import { isCmhcMetric, metricOptions } from "@/lib/api";
 import { isTransitMetric } from "@/lib/transit";
+import { LATEST_ESTIMATE, POPULATION_YEARS } from "@/lib/observation-scope";
 import { TREND_FREQUENCIES, TREND_METRICS, trendPeriods, validResalePeriod, type TrendMetric, type TrendView } from "@/lib/trend-model";
 import { TRREB_MODE } from "@/lib/trreb-mode";
 import type { GeographyLevel, MetricKey } from "@/types";
@@ -25,7 +26,7 @@ function parseTrend(params: URLSearchParams, level: GeographyLevel): TrendView |
   const allowed = TREND_FREQUENCIES[source];
   const frequency = allowed.find(f => f === params.get("trend_frequency")) ?? allowed[0];
   const period = params.get("trend_period");
-  return { open: true, metric, frequency, ...(period && trendPeriods(source, frequency).includes(period) ? { period } : {}) };
+  return { open: true, metric, frequency, ...(period && trendPeriods(source, frequency, metric).includes(period) ? { period } : {}) };
 }
 
 export type DashboardUrlState = {
@@ -36,6 +37,7 @@ export type DashboardUrlState = {
   compareIds?: string[];
   resale?: ResaleViewState;
   trend?: TrendView;
+  localOnly?: boolean;
   adjustedForTransit: boolean;
 };
 
@@ -76,7 +78,8 @@ export function parseDashboardUrl(search: string): DashboardUrlState {
     ? (params.get("level") as GeographyLevel)
     : DEFAULT_DASHBOARD_LEVEL;
   const adjustedForTransit = isTransitMetric(metric) && requestedLevel !== "census_tract";
-  const level: GeographyLevel = adjustedForTransit ? "census_tract" : requestedLevel;
+  const level: GeographyLevel = metric === "population_estimate" ? "municipality" : adjustedForTransit ? "census_tract" : requestedLevel;
+  const estimateYear = parseYear(params.get("year"));
   const requestedGeoid = params.get("geoid")?.trim();
   const compareIds = normalizeCompareIds((params.get("compare") ?? "").split(","), level);
   const resale = parseResaleView(params);
@@ -85,7 +88,9 @@ export function parseDashboardUrl(search: string): DashboardUrlState {
   return {
     level,
     metric,
-    year: isCmhcMetric(metric) ? parseYear(params.get("year")) : undefined,
+    ...(level === "census_tract" && params.get("scope") === "local" ? { localOnly: true } : {}),
+    year: metric === "population_estimate" ? (estimateYear && POPULATION_YEARS.includes(estimateYear) ? estimateYear : LATEST_ESTIMATE)
+      : isCmhcMetric(metric) ? parseYear(params.get("year")) : undefined,
     geoid:
       requestedGeoid && isGeoidForLevel(requestedGeoid, level) ? requestedGeoid : undefined,
     adjustedForTransit,
@@ -124,7 +129,11 @@ export function buildDashboardUrl(
   if (compareIds.length) url.searchParams.set("compare", compareIds.join(","));
   else url.searchParams.delete("compare");
 
-  if (isCmhcMetric(state.metric) && state.year !== undefined) {
+  if (state.level === "census_tract" && (state.localOnly ?? (url.searchParams.get("scope") === "local"))) {
+    url.searchParams.set("scope", "local");
+  } else url.searchParams.delete("scope");
+
+  if ((isCmhcMetric(state.metric) || state.metric === "population_estimate") && state.year !== undefined) {
     url.searchParams.set("year", String(state.year));
   } else {
     url.searchParams.delete("year");

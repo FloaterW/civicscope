@@ -16,11 +16,12 @@ function loadViews() {
 }
 
 function description(href: string) {
-  const { level, metric, year, geoid, compareIds, trend, resale } = parseDashboardUrl(href.slice(1).split("#")[0]);
+  const { level, metric, year, geoid, compareIds, trend, resale, localOnly } = parseDashboardUrl(href.slice(1).split("#")[0]);
   const labels = [
     year ? `${getMetricLabel(metric)} (${year})` : getMetricLabel(metric),
     level === "municipality" ? "Municipalities" : "Census tracts"
   ];
+  if (localOnly) labels.push("Selected geography only");
   if (geoid) labels.push(geoid);
   if (compareIds?.length) labels.push(`${compareIds.length} pinned`);
   if (trend) {

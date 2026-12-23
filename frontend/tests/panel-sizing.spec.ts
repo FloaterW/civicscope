@@ -16,7 +16,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 1440, height: 900
     const comparisonTop = () => page.getByTestId("comparison-panel").evaluate(el => el.getBoundingClientRect().top + window.scrollY);
     const originalComparisonTop = await comparisonTop();
     for (const topic of ["population", "rental", "construction", "transit", "sources"]) {
-      await panel.locator(`[data-topic="${topic}"] summary`).click();
+      await panel.locator(`[data-topic="${topic}"] > summary`).click();
       await expect(panel.locator(`[data-topic="${topic}"]`)).toHaveAttribute("open", "");
       expect((await map.boundingBox())!.height).toBeCloseTo(originalMap!.height, 0);
       expect((await panel.boundingBox())!.height).toBeCloseTo(originalMap!.height, 0);
@@ -46,7 +46,7 @@ test("mobile topics use normal page flow without stretching the map", async ({ p
   const mapHeight = (await page.getByTestId("map-panel").boundingBox())!.height;
   const panelHeight = (await panel.boundingBox())!.height;
   for (const topic of ["population", "rental", "construction"]) {
-    await panel.locator(`[data-topic="${topic}"] summary`).click();
+    await panel.locator(`[data-topic="${topic}"] > summary`).click();
   }
   expect((await panel.boundingBox())!.height).toBeGreaterThan(panelHeight);
   expect((await page.getByTestId("map-panel").boundingBox())!.height).toBeCloseTo(mapHeight, 0);

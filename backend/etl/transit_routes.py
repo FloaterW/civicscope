@@ -12,7 +12,7 @@ from etl.load_transit import AGENCY_NAMES, GTFS_CACHE_DIR
 ROUTE_COLORS = {
     "ttc_subway": "#C23030", "ttc_other": "#888888", "go_transit": "#5C8A4D",
     "miway": "#8C7356", "durham_rt": "#7A6B8C", "brampton": "#A36343", "up_express": "#006B73",
-    "oakville": "#30589C",
+    "oakville": "#30589C", "milton": "#8F4B78", "yrt": "#20699C",
 }
 
 

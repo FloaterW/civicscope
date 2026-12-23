@@ -96,9 +96,6 @@ export type ChoroplethScale = {
  * keeps count and currency legend labels aligned with the values users see.
  */
 export function buildChoroplethScale(data: MapData): ChoroplethScale {
-  const availableValues = data.features
-    .map((feature) => feature.properties.value)
-    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   const domainMin = data.metadata.domain?.min;
   const domainMax = data.metadata.domain?.max;
   const trustedDomain =
@@ -109,15 +106,21 @@ export function buildChoroplethScale(data: MapData): ChoroplethScale {
     domainMin <= domainMax
       ? { min: domainMin, max: domainMax }
       : null;
-  // The API deliberately excludes low-confidence values from metadata.domain.
-  // Keep those values visible on the map, but do not let them distort the
-  // quantile boundaries used for every other geography.
-  const values = availableValues
-    .filter(
-      (value) => !trustedDomain || (value >= trustedDomain.min && value <= trustedDomain.max)
-    )
-    .sort((a, b) => a - b);
-  const noDataCount = data.features.length - availableValues.length;
+  // A tiny 2016 base can produce a growth rate inside the trusted range.
+  // Keep it visible and counted, but exclude it from the quantile sample.
+  const values: number[] = [];
+  let availableCount = 0;
+  for (const { properties } of data.features) {
+    const { value, metrics } = properties;
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    availableCount++;
+    if (data.metadata.metric === "population_growth_pct" &&
+        metrics?.data_quality?.population_growth_pct === "low_confidence") continue;
+    if (trustedDomain && (value < trustedDomain.min || value > trustedDomain.max)) continue;
+    values.push(value);
+  }
+  values.sort((a, b) => a - b);
+  const noDataCount = data.features.length - availableCount;
 
   if (values.length === 0) {
     return {
@@ -125,7 +128,7 @@ export function buildChoroplethScale(data: MapData): ChoroplethScale {
       min: null,
       max: null,
       flat: false,
-      availableCount: availableValues.length,
+      availableCount,
       noDataCount
     };
   }
@@ -138,7 +141,7 @@ export function buildChoroplethScale(data: MapData): ChoroplethScale {
       min,
       max,
       flat: true,
-      availableCount: availableValues.length,
+      availableCount,
       noDataCount
     };
   }
@@ -180,7 +183,7 @@ export function buildChoroplethScale(data: MapData): ChoroplethScale {
     min,
     max,
     flat: false,
-    availableCount: availableValues.length,
+    availableCount,
     noDataCount
   };
 }

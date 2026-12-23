@@ -48,8 +48,8 @@ documents the monthly replacement series, the independent checks and the
 limits on earlier years.
 
 **October 2026 rentals.** CMHC [released the rental report on December 8](https://www.cmhc-schl.gc.ca/professionals/housing-markets-data-and-research/news-releases-reports-calendar).
-The full 2026 construction year is still in progress. The dashboard keeps the
-2018–25 range so the four series cover the same years. The following checks
+The full 2026 construction year was still in progress. The Phase 4 dashboard
+used 2018–25 for all four series. The following checks
 used the Row / Apartment universe from `2.1.26.6` and the independently
 requested survey-zone summary from `2.1.31.3`.
 
@@ -61,8 +61,8 @@ requested survey-zone summary from `2.1.31.3`.
 
 All 44 survey zones reconciled. These totals include areas outside CivicScope.
 The 727 matching IDs include one shoreline tract omitted in the earlier
-review. October 2026 remains a pilot until the full construction year is
-available and the municipal data can be checked together.
+review. [Phase 5](phase5-rentals.md) verified and released October 2026
+rentals independently of the full construction year.
 
 **Municipal rental coverage.** The [December 18 review](cmhc-source-review-2026-12-18.md)
 checked all 40 additional zone-year observations for Whitby, Clarington,

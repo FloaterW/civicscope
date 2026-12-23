@@ -24,6 +24,7 @@ import attribution from "@/data/transit-attribution.json";
 import type { CompareResponse, Geography, GeographyLevel, MetricKey, TransitSnapshot } from "@/types";
 import { MetricTooltip } from "./MetricTooltip";
 
+import { inventoryNote } from "@/lib/observation-scope";
 import { exportMetricLabel, provenanceLabel } from "@/lib/reporting";
 
 type Props = {
@@ -182,9 +183,13 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
       ? geographyLevel === "municipality" ? "the inspected municipality and default GTA peers" : "the inspected census tract"
       : defaultComparisonNouns[geographyLevel];
   const comparisonYear = displayYear ?? comparison?.year ?? 2021;
+  const inventoryNotes = [...new Set(comparison?.items.map(item => {
+    const note = inventoryNote(item.cmhc_metrics, metric);
+    return note ? `${item.type === "census_tract" ? item.county : item.name} · ${note}` : "";
+  }).filter(Boolean))];
 
   const handleExportCsv = useCallback(() => {
-    if (!comparison) return;
+    if (!comparison || (isTransit && !transitSnapshot)) return;
     const metricLabel = getMetricLabel(metric);
     const transitHeaders = isTransit
       ? ["Transit coverage", "Included agencies", "Missing agencies", "Snapshot date", "Transit attribution"]
@@ -219,7 +224,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               transitAgencyNames(transitSnapshot?.included_agencies),
               transitAgencyNames(transitSnapshot?.missing_agencies),
               transitSnapshotDate(transitSnapshot),
-              [attribution.metrolinx, attribution.oakville, attribution.oakvilleLicense].join(" ")
+              [attribution.metrolinx, attribution.oakville, attribution.oakvilleLicense,
+                attribution.yrt, attribution.yrtLicense, attribution.milton, attribution.miltonLicense].join(" ")
             ]
           : []),
         ...(showsRentRatio ? [item.metrics.rent_to_income_ratio != null ? String(item.metrics.rent_to_income_ratio) : ""] : [])
@@ -264,7 +270,8 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
           {(hasRows || loading) && (
             <button
               type="button"
-              disabled={!hasRows}
+              disabled={!hasRows || (isTransit && !transitSnapshot)}
+              aria-describedby={isTransit && !transitSnapshot ? "transit-export-note" : undefined}
               onClick={handleExportCsv}
               className={actionClass}
               aria-label="Export CSV for comparison"
@@ -273,12 +280,18 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
               Export CSV
             </button>
           )}
+          {isTransit && !transitSnapshot && hasRows && (
+            <span className="text-xs text-civic-muted" id="transit-export-note">CSV requires transit dates and sources from the map.</span>
+          )}
           <span className="rounded-md border border-civic-line px-2 py-1 text-xs text-civic-muted">
             {isTransit ? transitPeriodLabel : comparisonYear}
           </span>
         </div>
       </div>
 
+      {inventoryNotes.map(note => (
+        <p key={note} role="note" className="mb-2 text-xs text-amber-800 dark:text-amber-300">{note}</p>
+      ))}
       {onPinnedIdsChange && <div className="mb-4 space-y-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" disabled={!selectedGeography || addArea.disabled} aria-describedby={hintId}

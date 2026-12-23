@@ -255,10 +255,12 @@ def test_map_data_cmhc_vacancy_rate(client):
     assert payload["type"] == "FeatureCollection"
     assert payload["metadata"]["metric"] == "vacancy_rate"
     assert payload["metadata"]["data_quality"]["label"] == "CMHC Rental Market Survey"
-    assert "available_years" in payload["metadata"]
-    assert isinstance(payload["metadata"]["available_years"], list)
+    assert payload["metadata"]["year"] == 2026
+    assert payload["metadata"]["available_years"] == list(range(2018, 2026))
+    assert payload["metadata"]["rental_years"] == list(range(2018, 2027))
     features_with_data = [f for f in payload["features"] if f["properties"]["value"] is not None]
-    assert len(features_with_data) >= 1
+    assert len(features_with_data) == 16
+    assert payload["metadata"]["metric_catalog"]["housing_starts_total"]["data_quality"]["metric_status"] == "unavailable"
 
 
 def test_map_data_cmhc_housing_starts(client):
@@ -266,12 +268,13 @@ def test_map_data_cmhc_housing_starts(client):
     assert response.status_code == 200
     payload = response.json()
     assert payload["metadata"]["metric"] == "housing_starts_total"
+    assert payload["metadata"]["year"] == 2025
 
 
 def test_map_data_cmhc_metric_with_non_census_year(client):
     """CMHC metrics should return features even for years with no census data.
 
-    Census data only exists for 2021, but CMHC data spans 2018-2025.
+    Census data only exists for 2021. The construction series covers 2018–25.
     Requesting year=2022 must still produce features (using census 2021
     geometry with CMHC 2022 values).
     """
@@ -329,26 +332,54 @@ def test_recent_census_tract_completions_use_published_observations(client):
         assert metrics["starts_source"] == "official"
 
 
-def test_census_tract_compare_allocation(client):
-    """Compare endpoint allocates CMHC count metrics for census tracts."""
-    # Use a Toronto tract (geoid starts with 535) — Toronto has RMS coverage
-    response = client.get("/api/map-data?metric=vacancy_rate&type=census_tract")
+def test_latest_rental_map_matches_compare_and_retains_separate_construction_dates(client):
+    params = {"type": "census_tract", "detail": "display", "metric": "vacancy_rate"}
+    response = client.get("/api/map-data", params=params)
     assert response.status_code == 200
-    toronto_tracts = [
-        f for f in response.json()["features"]
-        if f["properties"].get("county") == "Toronto"
-    ]
-    assert len(toronto_tracts) >= 1
-    tract_geoid = toronto_tracts[0]["properties"]["geoid"]
-    response = client.get(f"/api/compare?ids={tract_geoid}&type=census_tract")
+    payload = response.json()
+    assert payload["metadata"]["year"] == 2026
+    uid = "5350004.00"
+    tract = next(f["properties"] for f in payload["features"] if f["properties"]["geoid"] == uid)
+    assert tract["county"] == "Toronto"
+    response = client.get(f"/api/compare?ids={uid}&type=census_tract&year=2026")
     assert response.status_code == 200
-    items = response.json()["items"]
-    assert len(items) == 1
-    cmhc = items[0]["cmhc_metrics"]
-    assert cmhc is not None
-    assert cmhc["allocated"] is True
-    assert cmhc["vacancy_rate"] is not None
-    assert cmhc["housing_starts_total"] is not None
+    current = response.json()
+    assert [item["geoid"] for item in current["items"]] == [uid]
+    latest = current["items"][0]["cmhc_metrics"]
+    assert latest == tract["cmhc_metrics"]
+    assert latest["vacancy_rate"] == tract["value"] == 3.2
+    assert latest["average_rent_total"] == 1502
+    assert latest["vacancy_rate_source"] == latest["average_rent_total_source"] == "official"
+    assert latest["rental_year"] == 2026 and latest["construction_year"] is None
+    assert latest["housing_starts_total"] is latest["units_under_construction"] is None
+    assert latest["inventory_discrepancies"] == []
+    assert latest["allocated"] is False
+
+    previous = client.get(f"/api/compare?ids={uid}&type=census_tract&year=2025").json()["items"][0]["cmhc_metrics"]
+    assert previous["rental_year"] == previous["construction_year"] == 2025
+    assert previous["average_rent_total"] == 1460
+    assert previous["vacancy_rate"] == 1.5
+    assert previous["housing_starts_total"] is not None
+    pinned = client.get(f"/api/compare?ids={uid}&type=census_tract&year=2025&latest_rentals=true")
+    assert pinned.json()["items"][0]["cmhc_metrics"] == previous
+
+    defaults = client.get(f"/api/compare?ids={uid}&type=census_tract&latest_rentals=true").json()
+    combined = defaults["items"][0]["cmhc_metrics"]
+    assert combined["rental_year"] == 2026
+    assert combined["construction_year"] == 2025
+    for key in ("average_rent_total", "vacancy_rate", "rental_universe", "rms_grades", "rms_suppressed"):
+        assert combined[key] == latest[key]
+    for key in ("housing_starts_total", "housing_completions", "units_under_construction", "unabsorbed_units"):
+        assert combined[key] == previous[key]
+
+
+def test_survey_only_summary_uses_published_municipality_once(client):
+    city = client.get("/api/summary?type=municipality&ids=3520005&year=2026").json()
+    tracts = client.get("/api/summary?type=census_tract&ids=5350004.00,5350017.01&year=2026").json()
+    assert (city["region_count"], tracts["region_count"]) == (1, 2)
+    for summary in (city, tracts):
+        assert (summary["vacancy_rate"], summary["average_rent_total"]) == (3.5, 1906)
+        assert summary["housing_starts_total"] is summary["housing_completions"] is summary["unabsorbed_units"] is None
 
 
 def test_municipality_cmhc_not_allocated(client):
@@ -365,7 +396,7 @@ def test_municipality_cmhc_not_allocated(client):
     "metric_key",
     ["rental_universe", "housing_starts_single", "units_under_construction", "unabsorbed_units"],
 )
-def test_allocated_tract_counts_conserve_municipal_totals(client, metric_key):
+def test_published_tract_totals_account_for_all_reviewed_municipal_differences(client, metric_key):
     municipal = client.get(
         f"/api/map-data?metric={metric_key}&type=municipality&year=2024"
     ).json()
@@ -385,12 +416,36 @@ def test_allocated_tract_counts_conserve_municipal_totals(client, metric_key):
         if county in parent_totals and value is not None:
             tract_totals[county] = tract_totals.get(county, 0) + value
 
-    assert tract_totals
-    assert {
-        county: total
+    assert len(tract_totals) == (22 if metric_key == "rental_universe" else 23)
+    differences = {
+        county: (total, parent_totals[county])
         for county, total in tract_totals.items()
         if total != parent_totals[county]
-    } == {}
+    }
+    if metric_key in ("rental_universe", "housing_starts_single"):
+        assert not differences
+        return
+    # CMHC publishes some December inventories differently in the municipal
+    # and tract tables. Differences must be explicit, including their signs.
+    expected = {}
+    for feature in municipal["features"]:
+        props = feature["properties"]
+        for record in props["cmhc_metrics"]["inventory_discrepancies"]:
+            if record["metric"] != metric_key:
+                continue
+            assert record["level"] == "CSD" and record["geoid"] == props["geoid"]
+            assert (record["year"], record["month"]) == (2024, 12)
+            assert record["difference"] == record["tract_sum"] - record["published_total"]
+            assert props["name"] not in expected
+            expected[props["name"]] = (record["tract_sum"], record["published_total"])
+    assert differences == expected
+    if metric_key == "units_under_construction":
+        assert expected == {
+            "Vaughan": (9188, 9197), "Markham": (3333, 3245),
+            "Richmond Hill": (1688, 1776), "Toronto": (60476, 60467),
+        }
+    else:
+        assert not expected
 
 
 def test_municipalities_use_their_own_counts_and_keep_suppression(client):
@@ -459,7 +514,8 @@ def test_tract_rms_values_expose_per_field_granularity(client):
     # In 2023 the rental and vacancy surveys have different suppression.
     # Test genuine municipal fallback separately from missing observations.
     assert len(cmhc_rows) == 1338
-    assert sum(row["vacancy_rate_source"] == "inherited_municipality" for row in cmhc_rows) == 44
+    assert sum(row["vacancy_rate_source"] == "inherited_municipality" for row in cmhc_rows) == 38
+    assert sum(row["vacancy_rate_source"] == "official" for row in cmhc_rows) == 174
     assert any(row["vacancy_rate_source"] == "survey_zone" for row in cmhc_rows)
     assert any(row["average_rent_total_source"] == "survey_zone" and
                row["vacancy_rate_source"] == "inherited_municipality" for row in cmhc_rows)

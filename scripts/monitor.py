@@ -9,7 +9,15 @@ import urllib.request
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-SOURCES = ("census", "cmhc", "transit")
+# Keep one incident per refresh job. A family can recover only once each
+# independently reviewed series has current evidence in the deployed API.
+SOURCE_GROUPS = {
+    "census": ("census", "population"),
+    "cmhc": ("cmhc", "rental_survey", "construction"),
+    "transit": ("transit",),
+}
+SOURCES = tuple(SOURCE_GROUPS)
+SERIES = tuple(name for members in SOURCE_GROUPS.values() for name in members)
 EXPECTED_GEOGRAPHIES = 25 + 1338
 SLOW_SECONDS = 5
 
@@ -27,7 +35,7 @@ def source_checks(payload):
     rows = payload.get("sources")
     rows = rows if isinstance(rows, list) else []
     checks = []
-    for name in SOURCES:
+    for name in SERIES:
         matches = [row for row in rows if isinstance(row, dict) and row.get("source") == name]
         record = matches[0] if len(matches) == 1 else {}
         status = record.get("check_status")
@@ -67,7 +75,7 @@ def check(api, frontend):
         ("api_health", api + "/health"),
         ("frontend", frontend),
         ("data", api + "/api/summary?type=municipality"),
-        ("freshness", api + "/api/data-status"),
+        ("freshness", api + "/api/data-status?detail=extended"),
         ("trreb_archive", frontend + "/api/trreb-archive/resale/3520005?year=2025"),
     ]:
         origin = urlsplit(url)[:2]
@@ -87,8 +95,14 @@ def check(api, frontend):
                         raise ValueError("Expected an API object")
                     if label == "api_health" and payload.get("status") != "ok":
                         raise ValueError("Database health is degraded")
-                    if label == "data" and (type(payload.get("population")) is not int or payload["population"] <= 0):
-                        raise ValueError("Summary has no population data")
+                    if label == "data":
+                        if type(payload.get("population")) is not int or payload["population"] <= 0:
+                            raise ValueError("Summary has no population data")
+                        # The default summary uses the latest complete year. A
+                        # verified package alone cannot prove the DB was loaded.
+                        for field in ("housing_starts_total", "housing_completions"):
+                            if type(payload.get(field)) is not int or payload[field] < 0:
+                                raise ValueError("Summary has invalid or missing construction totals")
                     if label == "freshness" and payload.get("geography_count") != EXPECTED_GEOGRAPHIES:
                         raise ValueError("Expected 25 municipalities and 1,338 tracts")
                     if label == "trreb_archive":
@@ -144,18 +158,23 @@ def report(results):
     """Separate availability from each source's independently recoverable incident."""
     availability_failed = any("error" in result for result in results)
     freshness = next((result for result in results if result["check"] == "freshness"), {})
-    # An unavailable API cannot establish recovery of a previous freshness incident.
-    freshness_result = "unknown" if not freshness or "error" in freshness else "failure" if freshness.get("freshness_warning") else "success"
-    checks = {entry["source"]: source_verified(entry) for entry in freshness.get("source_checks", [])}
-    source_results = {
-        name: "unknown" if freshness_result == "unknown" else "success" if checks.get(name) else "failure"
-        for name in SOURCES
-    }
+    # An unavailable endpoint cannot establish recovery. A reachable endpoint
+    # missing a review, including an old deployment, cannot vouch for it either.
+    available = bool(freshness) and "error" not in freshness
+    evidence = freshness.get("source_checks", []) if available else []
+    checks = {entry["source"]: source_verified(entry) for entry in evidence}
+    source_results = dict.fromkeys(SOURCES, "unknown")
+    freshness_result = "unknown"
+    if available:
+        for name, members in SOURCE_GROUPS.items():
+            source_results[name] = "success" if all(checks.get(member) for member in members) else "failure"
+        freshness_result = "failure" if "failure" in source_results.values() else "success"
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as stream:
             stream.write(f"freshness_result={freshness_result}\n")
             stream.write(f"source_results={json.dumps(source_results, separators=(',', ':'))}\n")
+            stream.write(f"source_checks={json.dumps(evidence, separators=(',', ':'))}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as stream:
@@ -171,9 +190,13 @@ def report(results):
                 else:
                     state = "SLOW" if result.get("slow") else "OK"
                 stream.write(f"- {result['check']} — {state} in {result.get('total_seconds', 0)} seconds total\n")
-            stream.write(f"\nSource verification: {freshness_result}. See structured log for source details.\n")
+            stream.write(f"\nSource verification: {freshness_result}.\n")
             for name, state in source_results.items():
                 stream.write(f"- {name}: {state}\n")
+                for row in evidence:
+                    if row["source"] in SOURCE_GROUPS[name]:
+                        coverage = f" ({row.get('coverage') or 'unknown'} coverage)" if name == "transit" else ""
+                        stream.write(f"  - {row['source']}: {row['status']}{coverage}\n")
     return int(availability_failed)
 
 

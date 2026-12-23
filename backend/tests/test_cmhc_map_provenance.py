@@ -14,6 +14,8 @@ from app.main import create_app
 from app.models import CmhcMetric, CmhcTractMetric, Geography, Metric
 
 
+DWELLING_TYPES = ("housing_starts_single", "housing_starts_semi", "housing_starts_row", "housing_starts_apartment")
+INVENTORY = ("units_under_construction", "unabsorbed_units")
 SOURCE_FIELDS = {
     "housing_starts_total": "starts_source",
     "housing_completions": "completions_source",
@@ -52,7 +54,29 @@ def test_packaged_construction_quality_tracks_selected_year(client, metric, year
         assert set(sources) == {"official", "estimated", "estimated_parent"}
     else:
         assert sources == {status: 1338}
-    print(f"{year} {metric}: {dict(sources)}")
+    if metric == "housing_starts_total":
+        _check_breakdowns(payload, year)
+
+
+def _check_breakdowns(payload, year):
+    matched = exact = 0
+    for feature in payload["features"]:
+        row = feature["properties"]["cmhc_metrics"]
+        parts = [row[field] for field in DWELLING_TYPES]
+        if None in parts:
+            assert year < 2023
+            assert all(row[f"{field}_source"] is row[field] is None for field in (*DWELLING_TYPES, *INVENTORY))
+        else:
+            assert all(row[f"{field}_source"] == "official" for field in DWELLING_TYPES)
+            assert row["starts_source"] == "official"
+            assert all(row[field] is not None and row[f"{field}_source"] == "official" for field in INVENTORY)
+            assert sum(parts) == row["housing_starts_total"]
+            matched += 1
+        if year < 2023:
+            exact += int(row["construction_boundary_match"])
+    assert matched == (1338 if year >= 2023 else 1194)
+    if year < 2023:
+        assert exact == 340
 
 
 def test_census_map_catalog_uses_latest_construction_coverage(client):
@@ -206,3 +230,72 @@ def test_quality_uses_non_null_field_provenance(
     if status == "unavailable":
         assert quality["label"] == "No CMHC tract values"
         assert payload["metadata"]["domain"] == {"min": None, "max": None}
+
+
+def test_year_end_inventory_and_housing_starts_are_distinct_and_keep_zeroes(client):
+    ids = "5350017.01,5350400.16,5320001.00"
+    response = client.get(f"/api/compare?type=census_tract&year=2025&ids={ids}")
+    assert response.status_code == 200
+    toronto, markham, oshawa = [item["cmhc_metrics"] for item in response.json()["items"]]
+    for row, under, unsold in ((toronto, 3272, 17), (markham, 0, 0), (oshawa, 0, 0)):
+        assert (row["units_under_construction"], row["unabsorbed_units"]) == (under, unsold)
+        assert row["units_under_construction_source"] == row["unabsorbed_units_source"] == "official"
+    assert toronto["housing_starts_total"] == markham["housing_starts_total"] == 0
+    assert all(markham[field] == toronto[field] == 0 for field in DWELLING_TYPES)
+
+
+def test_earlier_geography_match_is_separate_from_the_reported_identifier(client):
+    ids = "5350065.01,5350004.00,5350194.01,5350017.01"
+    response = client.get(f"/api/compare?type=census_tract&year=2022&ids={ids}")
+    assert response.status_code == 200
+    same, different, adjusted, split = [item["cmhc_metrics"] for item in response.json()["items"]]
+    assert same["construction_boundary_match"] is True
+    assert sum(same[f] for f in DWELLING_TYPES) == same["housing_starts_total"] == 1261
+    assert (same["units_under_construction"], same["unabsorbed_units"]) == (1261, 0)
+    assert different["construction_boundary_match"] is False
+    assert all(different[f] == 0 for f in (*DWELLING_TYPES, *INVENTORY))
+    for row in (same, different):
+        assert all(row[f"{f}_source"] == "official" for f in (*DWELLING_TYPES, *INVENTORY))
+    assert adjusted["housing_starts_total"] == 0
+    assert split["starts_source"] == "estimated_parent"
+    for row in (adjusted, split):
+        assert row["construction_boundary_match"] is False
+        assert all(row[f] is row[f"{f}_source"] is None for f in (*DWELLING_TYPES, *INVENTORY))
+
+
+def test_edited_headline_cannot_be_paired_with_stale_published_types(client, db_session):
+    uid = "5350017.01"
+    db_session.query(CmhcTractMetric).filter_by(geoid=uid, year=2025).update({"housing_starts_total": 99})
+    db_session.commit()
+    response = client.get(f"/api/compare?type=census_tract&year=2025&ids={uid}")
+    assert response.status_code == 200
+    row = response.json()["items"][0]["cmhc_metrics"]
+    assert row["housing_starts_total"] == 99
+    assert all(row[f] is row[f"{f}_source"] is None for f in DWELLING_TYPES)
+    assert row["units_under_construction"] == 3272
+
+
+def test_municipal_inventory_differences_keep_both_published_values_and_year(client):
+    expected = {"3519036": (3481, 3369, 112), "3519038": (2287, 2399, -112)}
+    for year in (2023, 2025):
+        response = client.get("/api/compare", params={
+            "type": "municipality", "year": year, "ids": ",".join(expected),
+        })
+        assert response.status_code == 200
+        items = response.json()["items"]
+        assert [item["geoid"] for item in items] == list(expected)
+        for item in items:
+            uid = item["geoid"]
+            row = item["cmhc_metrics"]
+            differences = row["inventory_discrepancies"]
+            if year == 2025:
+                assert differences == []
+                continue
+            total, published, difference = expected[uid]
+            assert row["units_under_construction"] == published
+            assert row["units_under_construction_source"] == "official"
+            assert [d for d in differences if d["metric"] == "units_under_construction"] == [{
+                "level": "CSD", "geoid": uid, "year": 2023, "month": 12,
+                "metric": "units_under_construction", "tract_sum": total,
+                "published_total": published, "difference": difference,
+            }]

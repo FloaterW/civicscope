@@ -7,7 +7,10 @@ export type ReportArea = CompareResponse["items"][number];
 export type ReportContext = { map: MapData; areas: ReportArea[] };
 
 export function exportMetricLabel(metric: MetricKey): string {
-  if (metric === "average_rent_2br") return "2-bedroom rent";
+  if (metric === "housing_starts_single") return "Starts, single-detached";
+  if (metric === "housing_starts_semi") return "Starts, semi-detached";
+  if (metric === "housing_starts_row") return "Starts, row";
+  if (metric === "housing_starts_apartment") return "Starts, apartment and other";
   if (metric === "rental_universe") return "Rental universe";
   if (metric === "units_under_construction") return "Units under construction";
   if (metric === "unabsorbed_units") return "Unabsorbed units";
@@ -15,22 +18,32 @@ export function exportMetricLabel(metric: MetricKey): string {
 }
 
 function sourceName(row?: string[]): string {
+  if (row?.[4].startsWith("Withheld by CMHC")) return "Withheld by CMHC";
+  if (row?.[4].startsWith("No direct tract value")) return "No direct tract value";
   if (!row || row[5] === "unavailable") return "Unavailable";
   if (row[5] === "estimated_parent") return "Estimated from parent tract";
   if (row[5] === "estimated") return "Estimated";
   if (row[5] === "low_confidence") return "low confidence";
+  if (row[4].includes("2016 tract boundaries")) return "2016 tract boundaries";
+  if (row[4].includes("Published tract")) return "CMHC tract";
+  if (row[4].includes("preliminary")) return "Preliminary estimate";
   if (row[4].includes("Inherited")) return "Parent municipality";
   if (row[4].includes("survey-zone")) return "Survey-zone value";
   return row[5].replaceAll("_", " ");
 }
 
 export function provenanceLabel(row?: string[]): string {
-  return sourceName(row) + (row?.[4].includes("CMHC grade D") ? " · use with caution" : "");
+  const grade = row?.[4].match(/grade ([A-D])\b/i)?.[1];
+  return sourceName(row) + (grade === "D" ? " · use with caution" : grade ? ` · Grade ${grade}` : "");
 }
 
 export function mapPeriod({ metadata }: MapData) {
   if (isTransitMetric(metadata.metric)) {
     return transitServicePeriod(metadata.transit_snapshot) ?? `Snapshot ${transitSnapshotDate(metadata.transit_snapshot)}`;
+  }
+  if (metadata.metric === "population_estimate") return `July 1, ${metadata.year}${metadata.year === 2025 ? " (preliminary)" : ""}`;
+  if (metadata.metric === "units_under_construction" || metadata.metric === "unabsorbed_units") {
+    return `December ${metadata.cmhc_year ?? metadata.year}`;
   }
   if (isCmhcMetric(metadata.metric)) {
     return `${metadata.metric.startsWith("housing_") ? "Calendar year" : "October"} ${metadata.cmhc_year ?? metadata.year}`;
@@ -60,6 +73,8 @@ export function coherentComparison(map: MapData, comparison: CompareResponse | n
     const match = features.get(item.geoid);
     return match && match.type === item.type && match.metrics.year === item.metrics.year &&
       match.cmhc_metrics?.year === item.cmhc_metrics?.year &&
+      match.cmhc_metrics?.rental_year === item.cmhc_metrics?.rental_year &&
+      match.metrics.population_estimate_year === item.metrics.population_estimate_year &&
       match.value === metricCell(item, map, map.metadata.metric).value;
   // Use a single map snapshot for every indicator in the file. A cached
   // comparison response may predate a correction to a non-selected metric.

@@ -13,6 +13,16 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 SERVICE_TIMEZONE = "America/Toronto"
 SERVICE_DAYS = 7
 
+# Scheduled closures listed by Milton Transit and observed in its GTFS
+# calendar. Absence alone is never evidence of a closure. Extend only after
+# checking the agency schedule and verifying the corresponding feed dates.
+# https://www.milton.ca/parking-transportation/transit/schedules/
+MILTON_CLOSURES = frozenset({
+    date(2026, 12, 25), date(2026, 12, 26), date(2027, 1, 1),
+    date(2027, 2, 15), date(2027, 3, 26), date(2027, 5, 24),
+    date(2027, 7, 1), date(2027, 8, 2), date(2027, 9, 6),
+})
+
 
 def service_calendar_policy(start: date) -> dict:
     return {
@@ -38,6 +48,7 @@ class _Schedule:
     route_dates: dict[str, set[date]]
     duplicate_names: list[set[str]]
     timezones: list[str]
+    closures: frozenset[date] = frozenset()
 
     def services(self, start: date | None) -> set[str] | None:
         """Validate the selected week, or diagnose the whole feed without filtering."""
@@ -72,7 +83,9 @@ class _Schedule:
         return selected
 
     def coverage(self) -> set[date]:
-        return set().union(*self.service_dates.values())
+        # A scheduled day without service completes the calendar only. It
+        # never activates a trip, a stop or a route on that date.
+        return set(self.closures).union(*self.service_dates.values())
 
 
 def _week(start: date) -> set[date]:
@@ -147,13 +160,33 @@ def _load_schedule(path: Path, *, identities_only: bool = False) -> _Schedule:
             raise ValueError("GTFS trips need service-calendar evidence")
         dates = {rid: set().union(*(service_dates[service] for service in route_services[rid]))
                  for rid in route_ids}
-        zones = [agency.get("agency_timezone", "") for agency in rows("agency.txt")]
-        return _Schedule(path.stem, service_dates, dates, groups, zones)
+        operators = list(rows("agency.txt"))
+        zones = [agency.get("agency_timezone", "") for agency in operators]
+        closures = frozenset()
+        if path.stem in {"milton", "yrt"}:
+            expected = {"milton": "Milton Transit", "yrt": "York Region Transit"}[path.stem]
+            if [a.get("agency_name") for a in operators] != [expected]:
+                raise ValueError(f"Wrong GTFS operator for {path.stem}")
+            info = list(rows("feed_info.txt"))
+            if len(info) != 1:
+                raise ValueError(f"{path.stem} requires dated GTFS feed information")
+            first = _date(info[0].get("feed_start_date", ""))
+            last = _date(info[0].get("feed_end_date", ""))
+            active = set().union(*service_dates.values())
+            if not active or min(active) < first or max(active) > last:
+                raise ValueError(f"{path.stem} GTFS service outside published dates")
+            if path.stem == "milton":
+                closures = frozenset(day for day in MILTON_CLOSURES if first <= day <= last and day not in active)
+        return _Schedule(path.stem, service_dates, dates, groups, zones, closures)
 
 
 def validate_route_identity_periods(path: Path, start: date | None = None) -> set[str] | None:
     """Reject disjoint schedule versions, checking only active routes when dated."""
     return _load_schedule(path, identities_only=start is None).services(start)
+
+
+def scheduled_closures(path: Path, start: date) -> list[str]:
+    return sorted(d.isoformat() for d in _load_schedule(path).closures & _week(start))
 
 
 def select_service_week(

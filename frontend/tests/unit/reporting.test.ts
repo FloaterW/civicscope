@@ -28,7 +28,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it("uses the active map year and preserves the difference between missing, published zero and estimated counts", () => {
   expect(mapPeriod(map)).toBe("Calendar year 2025");
-  expect(metricCell(area, map, "housing_starts_total")).toMatchObject({ value: 0, status: "official", display: "0" });
+  expect(metricCell(area, map, "housing_starts_total")).toMatchObject({ value: 0, status: "CMHC tract", display: "0" });
   expect(metricCell(area, map, "housing_completions").status).toBe("Estimated from parent tract");
   expect(metricCell(area, map, "average_rent_total").status).toBe("Survey-zone value");
   expect(metricCell(area, map, "average_rent_2br").status).toBe("Parent municipality");
@@ -76,9 +76,10 @@ it("keeps a survey caution on the exact observation, including a published zero"
     { year: 2024, vacancy_rate: 0, vacancy_rate_source: "municipality", rms_cautions: ["vacancy_rate"] },
     { year: 2025, vacancy_rate: 1.2, vacancy_rate_source: "municipality" }
   ] }] }, [area], "municipality", { metric: "vacancy_rate", open: true, frequency: "annual" })[0].points;
-  expect(points.at(-2)?.warning).toContain("with caution");
-  expect(points.at(-1)?.warning).toContain("prior year");
-  expect(points.at(-1)?.source).not.toContain("grade D");
+  expect(points.find(point => point.period === "2024")?.warning).toContain("with caution");
+  expect(points.find(point => point.period === "2025")?.warning).toContain("prior year");
+  expect(points.find(point => point.period === "2025")?.source).not.toContain("grade D");
+  expect(points.at(-1)).toMatchObject({ period: "2026", value: null, yoy: null });
 });
 
 it("reports one source per field and never requests TRREB data for tracts", async () => {

@@ -103,6 +103,10 @@ PostGIS and SQLite compute signatures for the current sorted set of IDs and norm
 
 The map payload includes all relevant values plus a per-metric metadata catalog. The frontend caches one payload per geography/data-family/year and changes metrics in that family locally. A different CMHC year, geography level, or Census/CMHC family triggers a new request.
 
+## Statistics Canada annual estimates
+
+Run `python -m etl.verify_population` from `backend`. It verifies all 200 July 1 estimates for the 25 municipalities against the bulk table and individual Web Data Service vectors in [table 17-10-0155-01](https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1710015501). These are annual estimates on 2021 boundaries, independent of the 2021 Census count. No tract-level estimate is allocated. The 2025 estimates are preliminary.
+
 ## CMHC tract verification
 
 Run these commands from `backend` with the backend dependencies installed.
@@ -113,7 +117,8 @@ application database and packaged files unchanged.
 python etl/load_cmhc.py --update-seed --output ../out/reviewed-cmhc.json
 python etl/load_cmhc_tracts.py --generate-csv --output ../out/reviewed-scss.csv
 python -m etl.verify_cmhc_zones
-python -m etl.pilot_cmhc_rms_tracts --year 2026 --output ../out/rms-2026-pilot
+python -m etl.verify_cmhc_rms --live --latest
+python -m etl.verify_cmhc_construction --check-live
 ```
 
 The municipal loader checks subdivision codes and uses CMHC's published
@@ -130,10 +135,9 @@ the correct metropolitan area and an independent control. The archived
 Scheduled refreshes verify the evidence digest and all 108 monthly totals
 against three live metro exports. A revision stops the refresh.
 
-The normal CMHC candidate refresh needs 403 requests before retries.
-This includes 298 municipal survey tables, 78 annual tract and control
-tables, three completion controls, 18 rental stock and zone tables, and
-six geographic directory requests. A full monthly review is separate.
+The base download covers 298 municipal survey tables, 78 annual tract and control tables, three completion controls, 18 rental stock and zone tables, and six geographic directory requests. The weekly candidate also checks the latest October survey against 35 reports and rechecks construction controls and affected municipalities. The base tables and each supplemental series have separate evidence records.
+
+The [rental review](phase5-rentals.md) gives the full 309-report replay and the treatment of withheld cells. The [construction review](phase5-construction.md) covers dwelling types, December inventories, revision checks and historical boundaries. Both verifiers run offline without the live flags. Re-run the full reviews before accepting a revision. The October 2026 survey does not imply a completed 2026 construction series.
 
 For a full monthly review, use a new cache outside the application data.
 This checks the 1,524 tract identifiers and fetches 1,523 covered
@@ -163,17 +167,12 @@ publication thresholds and migration behavior.
 
 ## Publication Safety
 
-Canonical seed refreshes are fail-closed and atomic. Census tract geometry and metric
-loaders reject missing, unexpected, duplicate, or wrong-vintage identifiers before
-mutating the database or seed. CMHC tract slices must reconcile to their published CMA
-totals. A partial network result can only be written with `--allow-partial` to an explicit,
-noncanonical diagnostic output path; it cannot update the database or overwrite a
-packaged seed.
+The loaders reject missing, unexpected, duplicate or wrong-vintage identifiers before updating the database or seed. CMHC tract slices must reconcile to published metro totals. Nine December differences in municipal inventory are recorded with both published values. A new difference or a changed control stops the check. A partial result from a loader that supports `--allow-partial` can only go to an explicit diagnostic path outside the packaged files.
 
 ## Transit Loader
 
 `backend/etl/load_transit.py` builds route and tract-score artifacts from the configured
-TTC, MiWay, GO Transit, Durham Region Transit, Brampton Transit, UP Express and Oakville Transit GTFS feeds. Canonical
+TTC, MiWay, GO Transit, Durham Region Transit, Brampton Transit, UP Express, Oakville Transit, Milton Transit and York Region Transit GTFS feeds. Canonical
 publication requires all configured feeds. Downloads are refreshed after 24 hours (or
 with `--refresh`), are staged atomically, and never replace a usable cached feed on a
 failed request. `--skip-download` is the explicit offline-cache mode.
@@ -193,7 +192,7 @@ before publishing. To replay an exact week offline, use
 ZIPs. Keep the original retrieval timestamps. The selected service week runs
 through the sixth day after the start date, inclusive.
 
-Each configured agency must have a scheduled trip on every service date.
+Each agency must have a scheduled trip on each service date except for explicitly reviewed closures inside a valid service calendar. A known expired York timetable during the holiday window can produce an `awaiting-timetable` diagnostic without a candidate. The published week and its verification date remain unchanged.
 The importer applies weekday schedules, added dates and cancellations before
 selecting trips for both the route overlay and the scores. An active route must
 have stops with valid coordinates and a representative shape. Stops with
@@ -202,8 +201,7 @@ at least one passenger stop. Two active route
 IDs with the same operator, short name, long name and mode in disjoint schedule
 periods hold the refresh for review. No route names are merged. Score
 normalization includes all tracts, including tracts with zero routes.
-See the [December 18 review](transit-review-2026-12-18.md) for reproduction,
-coverage limits and promotion checks.
+See the [transit review](phase5-transit.md) for reproduction, time-limited calendar checks, coverage exclusions and promotion checks.
 
 ## Isolated refreshes and incident handling
 

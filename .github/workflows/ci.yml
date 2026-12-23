@@ -61,6 +61,11 @@ jobs:
 
       - name: Rebuild and compare the dashboard data copy using a fresh local database
         run: python scripts/build_dashboard_copy.py
+      - name: Reconcile CMHC observations and check dwelling totals
+        working-directory: backend
+        run: |
+          python -m etl.verify_cmhc_rms
+          python -m etl.verify_cmhc_construction
 
       - name: Run backend tests
         working-directory: backend

@@ -92,11 +92,16 @@ describe("buildGeographyExportRows", () => {
     expect(rows.find((row) => row[0] === "Rental universe")?.[3]).toContain("CMHC Rental Market Survey");
   });
 
-  it("explains the December construction inventory and how tract estimates are assigned", () => {
+  it("explains historical boundaries and distinguishes published December inventory from legacy allocations", () => {
     const definition = getMetricDefinition("units_under_construction");
     expect(definition?.source).toBe("CMHC Starts and Completions Survey (SCSS)");
     expect(definition?.definition).toContain("end of December");
-    expect(definition?.definition).toContain("renter households");
+    expect(definition?.definition).toContain("earlier tract boundaries");
+    expect(definition?.definition).not.toContain("renter households");
+    const official = buildGeographyExportRows("census_tract", metrics, {
+      ...cmhc, units_under_construction_source: "official", units_under_construction: 0
+    }, 2023).find(row => row[0] === "Units under construction");
+    expect(official?.slice(1)).toEqual(["0", "December 2023", "CMHC Starts & Completions Survey — census tract", "Published tract value", "official"]);
     const row = buildGeographyExportRows("census_tract", metrics, cmhc, 2023)
       .find(row => row[0] === "Units under construction");
     expect(row?.[2]).toBe("December 2023");
@@ -108,7 +113,8 @@ describe("buildGeographyExportRows", () => {
     expect(definition?.source).toBe("CMHC Market Absorption Survey (MAS)");
     expect(definition?.definition).toContain("not yet been sold");
     expect(definition?.definition).toContain("December inventory");
-    expect(definition?.definition).toContain("allocated estimates");
+    expect(definition?.definition).toContain("earlier tract boundaries");
+    expect(definition?.definition).not.toContain("allocated estimates");
   });
 
   it("exports explicit periods, methods, and statuses", () => {

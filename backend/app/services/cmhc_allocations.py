@@ -4,7 +4,8 @@ from collections import defaultdict
 from math import floor
 from typing import Any, Mapping, Sequence
 
-from app.services.cmhc_rentals import TRACT_RENTAL_YEARS, load_tract_rentals
+from app.services.cmhc_rentals import load_tract_rentals
+from app.services.cmhc_rms import DIRECT_YEARS, tract_rental
 from app.services.metric_calculations import metric_value
 
 TRACT_RENTALS = load_tract_rentals()
@@ -25,6 +26,15 @@ CMHC_COUNT_METRICS = frozenset(
 )
 
 CMHC_REAL_TRACT_METRICS = frozenset({"housing_starts_total", "housing_completions", "rental_universe"})
+
+
+START_TYPES = (
+    "housing_starts_single", "housing_starts_semi", "housing_starts_row", "housing_starts_apartment",
+)
+INVENTORY = ("units_under_construction", "unabsorbed_units")
+# Allocating each dwelling type separately broke the identity between the
+# published total and its components. Only publish a documented decomposition.
+ALLOCATABLE_COUNTS = CMHC_COUNT_METRICS.difference(START_TYPES, INVENTORY)
 
 
 def allocate_integer_total(
@@ -65,7 +75,7 @@ def build_tract_count_allocations(
     cmhc_by_geoid: Mapping[str, Any],
     real_tract_cmhc: Mapping[str, Any],
     *,
-    metric_keys: frozenset[str] = CMHC_COUNT_METRICS,
+    metric_keys: frozenset[str] = ALLOCATABLE_COUNTS,
 ) -> dict[str, dict[str, int | None]]:
     """Resolve the requested tract CMHC counts once for consistent API serialization.
 
@@ -87,14 +97,13 @@ def build_tract_count_allocations(
         if parent is None:
             continue
 
-        for metric_key in metric_keys:
-            if metric_key == "rental_universe" and parent.year in TRACT_RENTAL_YEARS:
+        for metric_key in metric_keys & ALLOCATABLE_COUNTS:
+            if metric_key == "rental_universe" and parent.year in DIRECT_YEARS:
                 # The published rows exhaust the municipal stock. Never turn
                 # an omitted tract into a measured or estimated zero.
                 for geography, _ in tract_records:
-                    allocations[geography.geoid][metric_key] = TRACT_RENTALS.get(
-                        (geography.geoid, parent.year)
-                    )
+                    row = tract_rental(geography.geoid, parent.year)
+                    allocations[geography.geoid][metric_key] = row.rental_universe if row else None
                 continue
             parent_value = metric_value(metric_key, parent)
             fixed: dict[str, int] = {}

@@ -3,11 +3,13 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from sqlalchemy import func
 from app.models import CmhcMetric, ETLRun, Geography, Metric
+from app.services import population
+from app.services.cmhc_rms import RENTAL_YEARS
 from app.services.transit_provenance import load_transit_manifest
 from app.services.refresh_provenance import verified_sources
 
 
-def build_data_status(db):
+def build_data_status(db, *, extended=False):
     sources = verified_sources(files("app.data"))
     transit = load_transit_manifest()
     periods = {
@@ -16,6 +18,10 @@ def build_data_status(db):
         "transit": None,
     }
     limits = {"census": 180, "cmhc": 45, "transit": 14}
+    if extended:
+        periods.update(population=population.LATEST, rental_survey=RENTAL_YEARS[-1],
+                       construction=periods["cmhc"])
+        limits.update(population=180, rental_survey=45, construction=45)
     status = []
     for name, period in periods.items():
         checked = sources.get(name, {}).get("last_checked_at")

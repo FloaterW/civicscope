@@ -9,6 +9,7 @@ import type {
 import { reportClientError } from "@/lib/error-reporting";
 import { apiErrorContext } from "@/lib/error-context";
 import { usingDataCopy } from "@/lib/data-copy";
+import { isRentalMetric, LATEST_ESTIMATE, localTract, selectEstimate } from "@/lib/observation-scope";
 import {
   isTransitFeatureCollection,
   type TransitFeatureCollection
@@ -18,7 +19,7 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:8000";
 // Bump when a packaged data/schema correction must bypass previously cached
 // core payloads. Revalidate too: frontend and API deployments are not atomic.
-export const CORE_DATA_REVISION = "shared-boundaries-20261218";
+export const CORE_DATA_REVISION = "official-observations-20261223";
 const DEFAULT_API_TIMEOUT_MS = 60_000;
 
 export function normalizeApiTimeout(value: number): number {
@@ -36,10 +37,22 @@ export const metricOptions: Array<{ key: MetricKey; label: string; shortLabel: s
   { key: "median_rent", label: "Median rent", shortLabel: "Rent", group: "Census Profile" },
   { key: "population", label: "Population", shortLabel: "Pop.", group: "Census Profile" },
   { key: "population_growth_pct", label: "Population growth", shortLabel: "Growth", group: "Census Profile" },
+  { key: "population_estimate", label: "Population estimate", shortLabel: "Estimate", group: "Statistics Canada · July 1" },
   { key: "vacancy_rate", label: "Vacancy rate", shortLabel: "Vacancy", group: "CMHC Rental Market" },
   { key: "average_rent_total", label: "Average rent (CMHC)", shortLabel: "CMHC Rent", group: "CMHC Rental Market" },
+  { key: "rental_universe", label: "Rental units", shortLabel: "Rental units", group: "CMHC Rental Market" },
+  { key: "average_rent_bachelor", label: "Bachelor rent", shortLabel: "Bachelor", group: "CMHC Rent by Bedroom" },
+  { key: "average_rent_1br", label: "1-bedroom rent", shortLabel: "1-bedroom", group: "CMHC Rent by Bedroom" },
+  { key: "average_rent_2br", label: "2-bedroom rent", shortLabel: "2-bedroom", group: "CMHC Rent by Bedroom" },
+  { key: "average_rent_3br_plus", label: "3-bedroom+ rent", shortLabel: "3-bedroom+", group: "CMHC Rent by Bedroom" },
   { key: "housing_starts_total", label: "Housing starts", shortLabel: "Starts", group: "CMHC Construction" },
   { key: "housing_completions", label: "Completions", shortLabel: "Compl.", group: "CMHC Construction" },
+  { key: "units_under_construction", label: "Under construction", shortLabel: "In progress", group: "CMHC Construction" },
+  { key: "unabsorbed_units", label: "Unabsorbed units", shortLabel: "Unabsorbed", group: "CMHC Construction" },
+  { key: "housing_starts_single", label: "Single-detached starts", shortLabel: "Single", group: "CMHC Starts by Type" },
+  { key: "housing_starts_semi", label: "Semi-detached starts", shortLabel: "Semi", group: "CMHC Starts by Type" },
+  { key: "housing_starts_row", label: "Row house starts", shortLabel: "Row", group: "CMHC Starts by Type" },
+  { key: "housing_starts_apartment", label: "Apartment and other starts", shortLabel: "Apt. and other", group: "CMHC Starts by Type" },
   { key: "transit_score", label: "Transit access score", shortLabel: "Transit", group: "Transit Access" },
   { key: "transit_route_count", label: "Transit routes nearby", shortLabel: "Routes", group: "Transit Access" },
 ];
@@ -62,7 +75,9 @@ export function hasCmhcMapData(data: MapData, year: number): boolean {
     Boolean(data.metadata.available_years?.includes(year)) &&
     metricOptions.every(({ key }) => !isCmhcMetric(key) || Boolean(catalog?.[key]?.data_quality && catalog[key]?.source)) &&
     data.features.some(({ properties }) => properties.cmhc_metrics?.year === year) &&
-    data.features.every(({ properties }) => !properties.cmhc_metrics || properties.cmhc_metrics.year === year);
+    data.features.every(({ properties }) => !properties.cmhc_metrics || (
+      properties.cmhc_metrics.year === year && (properties.cmhc_metrics.rental_year ?? year) === year
+    ));
 }
 
 export function mapDataCacheKey(
@@ -70,7 +85,7 @@ export function mapDataCacheKey(
   metric: MetricKey,
   year?: number
 ): string {
-  const family = isCmhcMetric(metric) ? `cmhc:${year ?? "latest"}` : "census";
+  const family = isCmhcMetric(metric) ? `cmhc:${year ?? (isRentalMetric(metric) ? "october" : "latest")}` : "census";
   return `${geographyLevel}:${family}`;
 }
 
@@ -219,6 +234,7 @@ export function getMapData(metric: MetricKey, geographyLevel: GeographyLevel, si
   if (year !== undefined) {
     params.set("year", String(year));
   }
+  if (!isCmhcMetric(metric)) params.set("latest_rentals", "true");
   return fetchJson<MapData>(`/api/map-data?${params.toString()}`, signal);
 }
 
@@ -241,6 +257,7 @@ export function getComparison(ids: string[], geographyLevel: GeographyLevel, sig
   if (year !== undefined) {
     params.set("year", String(year));
   }
+  if (year === undefined) params.set("latest_rentals", "true");
   return fetchJson<CompareResponse>(`/api/compare?${params.toString()}`, signal);
 }
 
@@ -264,7 +281,7 @@ export function formatMetric(metric: MetricKey, value: number | null | undefined
     }).format(value);
   }
   if (
-    metric === "population" ||
+    metric === "population" || metric === "population_estimate" ||
     metric === "rental_universe" ||
     metric.startsWith("housing_starts") ||
     metric === "housing_completions" ||
@@ -289,7 +306,9 @@ export function getMetricLabel(metric: MetricKey): string {
   return metricOptions.find((option) => option.key === metric)?.label ?? metric;
 }
 
-export function applyMetricToMapData(data: MapData | null, metric: MetricKey): MapData | null {
+export function applyMetricToMapData(
+  data: MapData | null, metric: MetricKey, localOnly = false, estimateYear = LATEST_ESTIMATE
+): MapData | null {
   if (!data) {
     return null;
   }
@@ -298,7 +317,10 @@ export function applyMetricToMapData(data: MapData | null, metric: MetricKey): M
   let min = Infinity;
   let max = -Infinity;
   const features = data.features.map(feature => {
-    const { metrics, cmhc_metrics } = feature.properties;
+    const props = feature.properties;
+    const metrics = selectEstimate(props.metrics, estimateYear);
+    const cmhc_metrics = localOnly && props.type === "census_tract" && props.cmhc_metrics
+      ? localTract(props.cmhc_metrics) : props.cmhc_metrics;
     const fields = (cmhc ? cmhc_metrics : metrics) as Partial<Record<MetricKey, unknown>> | null;
     const raw = fields?.[metric];
     const value = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
@@ -307,18 +329,27 @@ export function applyMetricToMapData(data: MapData | null, metric: MetricKey): M
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
-    return { ...feature, properties: { ...feature.properties, metric, value } };
+    return { ...feature, properties: { ...props, metrics, cmhc_metrics, metric, value } };
   });
 
   const catalogEntry = data.metadata.metric_catalog?.[metric];
+  const local = localOnly && data.metadata.geography_type === "census_tract";
+  const quality: MapData["metadata"]["data_quality"] = local && cmhc
+    ? Number.isFinite(min)
+      ? { metric_status: "official", label: "CMHC tract data only",
+          description: "Only CMHC observations for these tracts are shown." }
+      : { metric_status: "unavailable", label: "No direct tract data",
+          description: "No direct observations are available for this measure and year." }
+    : catalogEntry?.data_quality ?? data.metadata.data_quality;
   return {
     ...data,
     metadata: {
       ...data.metadata,
       metric,
-      data_quality: catalogEntry?.data_quality ?? data.metadata.data_quality,
+      data_quality: quality,
+      ...(local ? { local_only: true } : {}),
       source: catalogEntry?.source ?? data.metadata.source,
-      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : data.metadata.year,
+      year: cmhc ? data.metadata.cmhc_year ?? data.metadata.year : metric === "population_estimate" ? estimateYear : data.features[0]?.properties.metrics.year ?? data.metadata.year,
       domain: { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null }
     },
     features

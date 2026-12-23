@@ -1,11 +1,13 @@
-import { formatMetric, getMetricLabel } from "@/lib/api";
+import { formatMetric, getMetricLabel, isCmhcMetric } from "@/lib/api";
+import { inventoryNote, isConstruction, isRentalMetric, isSurveyMeasure, rentSource } from "@/lib/observation-scope";
 import { buildChoroplethScale, NULL_COLOR } from "@/lib/colors";
 import { formatLegendClass } from "@/lib/legend";
 import { mapPeriod, metricCell, type ReportContext } from "@/lib/reporting";
 import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 import { isTransitMetric, transitAgencyNames, transitCoverageLabel } from "@/lib/transit";
-import { TREND_METRICS, type TrendSeries, type TrendView } from "@/lib/trend-model";
-import { periodLabel, trendRows, valueLabel } from "@/components/trends/presentation";
+import { isCmhcTrend, TREND_METRICS, type TrendSeries, type TrendView } from "@/lib/trend-model";
+import { cmhcMethod } from "@/lib/trends";
+import { changeLabel, periodLabel, periodWarnings, trendRows, valueLabel } from "@/components/trends/presentation";
 import type { MapData } from "@/types";
 import attribution from "@/data/transit-attribution.json";
 
@@ -71,11 +73,19 @@ function credits(pen: Pen, notes: string[]) {
 function mapCredits(map: MapData) {
   const { metric, data_quality, transit_snapshot } = map.metadata;
   if (isTransitMetric(metric)) {
-    return [`GTFS · ${transitCoverageLabel(transit_snapshot)} · ${transitAgencyNames(transit_snapshot?.included_agencies)}`, attribution.metrolinx, attribution.oakville];
+    return [`GTFS · ${transitCoverageLabel(transit_snapshot)} · ${transitAgencyNames(transit_snapshot?.included_agencies)}`, attribution.metrolinx, attribution.oakville, attribution.yrt, attribution.milton];
   }
-  if (metric.startsWith("housing_") || metric === "average_rent_total" || metric === "vacancy_rate") {
-    return [`CMHC · ${metric.startsWith("housing_") ? "Starts and Completions Survey" : "Rental Market Survey"} · ${data_quality.label}`,
-      ...(map.metadata.geography_type === "census_tract" ? [data_quality.description] : [])];
+  if (metric === "population_estimate") {
+    return ["Statistics Canada · Table 17-10-0155-01 · Municipal population estimates on 2021 boundaries."];
+  }
+  if (isCmhcMetric(metric)) {
+    const survey = metric === "unabsorbed_units" ? "Market Absorption Survey"
+      : isRentalMetric(metric) ? "Rental Market Survey" : "Starts and Completions Survey";
+    const scope = map.metadata.geography_type === "census_tract" ? ` · ${data_quality.label}` : "";
+    return [`CMHC · ${survey}${scope}`,
+      ...(map.metadata.geography_type === "census_tract" ? [data_quality.description] : []),
+      ...(map.features.some(({ properties }) => inventoryNote(properties.cmhc_metrics, metric))
+        ? ["CMHC tract sums and municipal totals differ in some areas. See the area profile for details."] : [])];
   }
   return [`Statistics Canada · 2021 Census Profile   /   ${data_quality.label}`];
 }
@@ -87,6 +97,19 @@ function panel(map: MapData, kind: string) {
 }
 
 type Position = [number, number];
+
+// A single image can show observations from several geographic levels.
+// Label each value so a zone or allocated count cannot pass for a tract figure.
+function tractSource(method?: string | null, earlierBoundary = false) {
+  switch (method) {
+    case "official": return earlierBoundary ? "2016 tract" : "Tract";
+    case "survey_zone": return "Survey zone";
+    case "inherited_municipality": return "Municipality";
+    case "estimated": return "Municipal est.";
+    case "estimated_parent": return "Split tract est.";
+    default: return "";
+  }
+}
 
 // During staggered deployments or cache revalidation a repaired boundary
 // can still include collapsed line segments alongside polygons. Draw the
@@ -188,10 +211,23 @@ export function mapArtwork({ map, areas }: ReportContext) {
   });
   const cells = areas.map(area => metricCell(area, map, map.metadata.metric));
   if (areas.length) {
-    label(pen, "Outlined areas", 796, 446, 19, 350, ink, 680);
+    const { metric } = map.metadata;
+    const tags = areas.map(({ type, cmhc_metrics: row }, index) => {
+      if (type !== "census_tract" || !row || !isCmhcTrend(metric) || cells[index].value === null) return "";
+      const method = isSurveyMeasure(metric) ? rentSource(row, metric) : cmhcMethod(row, metric);
+      return tractSource(method, isConstruction(metric) && row.construction_boundary_match === false);
+    });
+    const labelled = tags.some(Boolean);
+    label(pen, "Outlined areas", 796, 446, 19, 194, ink, 680);
+    if (labelled) {
+      label(pen, "Source", 1075, 446, 15, 85, muted, 650, "right");
+      label(pen, "Value", 1156, 446, 15, 72, muted, 650, "right");
+    }
     areas.forEach((area, i) => {
-      label(pen, area.name, 796, 475 + 27*i, 16, 242);
-      label(pen, cells[i].display + (cells[i].caution ? "*" : ""), 1156, 475 + 27*i, 16, 104, teal, 700, "right");
+      const y = 475 + 27*i;
+      label(pen, area.name, 796, y, labelled ? 14 : 16, labelled ? 188 : 242);
+      if (tags[i]) label(pen, tags[i], 1075, y, 14, 82, muted, 500, "right");
+      label(pen, cells[i].display + (cells[i].caution ? "*" : ""), 1156, y, 16, labelled ? 72 : 104, teal, 700, "right");
     });
   }
   credits(pen, ["Boundaries · Statistics Canada, 2021 Census cartographic files. Simplified for display." +
@@ -238,7 +274,9 @@ export function trendArtwork(view: TrendView, data: TrendSeries[]) {
   const x = (i: number) => 184 + 925 * i / Math.max(1, rows.length - 1);
   const y = (v: number) => hi === lo ? 333 : 456 - 252 * (v - lo) / (hi - lo);
   if (values.length) {
-    const ticks = hi === lo ? [lo] : [...new Set([lo, (hi + lo) / 2, hi].map(v => unit === "count" || unit === "days" ? Math.round(v) : v))];
+    const middle = (hi + lo) / 2;
+    const ticks = [...new Set([lo, unit === "percent" ? middle : Math.round(middle), hi])]
+      .filter(tick => tick >= lo && tick <= hi);
     for (const tick of ticks) {
       label(pen, valueLabel(tick, unit), 163, y(tick) + 6, 17, 127, muted, 500, "right");
       line(pen, 184, y(tick), 1109, y(tick));
@@ -247,15 +285,28 @@ export function trendArtwork(view: TrendView, data: TrendSeries[]) {
     pen.setLineDash([4, 5]);
     line(pen, x(index), 189, x(index), 466, muted, 1.5);
     pen.setLineDash([]);
-    const count = Math.min(8, rows.length);
+    const count = Math.min(view.frequency === "annual" ? 10 : 8, rows.length);
     for (let i = 0; i < count; i++) {
       const j = Math.round(i * (rows.length - 1) / Math.max(1, count - 1));
       label(pen, periodLabel(rows[j].period), x(j), 490, 17, 106, muted, 500, "center");
     }
   } else {
-    label(pen, "No published values in this period", 600, 335, 26, 1000, muted, 650, "center");
+    label(pen, data.some(area => area.localOnly) ? "No direct tract observations for this range" : "No published values in this period",
+      600, 335, 26, 1000, muted, 650, "center");
   }
-  label(pen, `Values for ${periodLabel(selected.period)}`, 44, 532, 18, 920, ink, 650);
+  const matched = selected.points.some(point => point?.sameSample);
+  if (matched) {
+    // Use the same two changes as the dashboard. A grade belongs only to
+    // its own estimate, and a non-significant change is never a zero.
+    for (const left of data.length > 1 ? [44, 624] : [44]) {
+      label(pen, `Oct ${selected.period}`, left, 530, 17, 172, ink, 650);
+      label(pen, "Rent", left + 297, 530, 16, 90, muted, 650, "right");
+      label(pen, "Raw YoY", left + 392, 530, 16, 90, muted, 650, "right");
+      label(pen, "Same buildings", left + 530, 530, 16, 133, muted, 650, "right");
+    }
+  } else {
+    label(pen, `Values for ${periodLabel(selected.period)}`, 44, 532, 18, 920, ink, 650);
+  }
   data.forEach((area, i) => {
     const [color, dash] = styles[i];
     pen.setLineDash(dash);
@@ -280,20 +331,44 @@ export function trendArtwork(view: TrendView, data: TrendSeries[]) {
       pen.fillStyle = color;
       pen.fill();
     });
-    label(pen, area.name, left + 48, top + 6, 17, 325);
     const value = selected.values[i];
-    const caution = selected.points[i]?.caution;
-    label(pen, value === null ? "—" : valueLabel(value, unit) + (caution ? " (D)" : ""), left + 525, top + 6, 18, 135, ink, 700, "right");
+    const point = selected.points[i];
+    const amount = value === null ? "—" : valueLabel(value, unit);
+    if (matched) {
+      const grade = point?.grade;
+      const same = point?.sameSample;
+      const change = same?.change != null ? changeLabel(same.change, unit) + (same.grade ? ` (${same.grade})` : "")
+        : same?.status === "not_significant" ? "Not significant" : same?.status === "suppressed" ? "Withheld" : "—";
+      label(pen, area.name, left + 48, top + 6, 16, 142);
+      label(pen, amount + (grade && value !== null ? ` (${grade})` : ""), left + 297, top + 6, 16, 100, ink, 700, "right");
+      label(pen, point?.yoy == null ? "—" : changeLabel(point.yoy, unit), left + 392, top + 6, 16, 87, ink, 500, "right");
+      label(pen, change, left + 530, top + 6, 16, 129, ink, 500, "right");
+    } else {
+      const tag = value === null ? "" : tractSource(point?.cmhcMethod, point?.earlierBoundary);
+      const grade = point?.grade ?? (point?.caution ? "D" : undefined);
+      label(pen, area.name, left + 48, top + 6, 17, tag ? 238 : 325);
+      if (tag) label(pen, tag, left + 404, top + 6, 15, 108, muted, 500, "right");
+      label(pen, amount + (grade && value !== null ? ` (${grade})` : ""), left + 525, top + 6, 18, tag ? 110 : 135, ink, 700, "right");
+    }
   });
   const p = selected.points.find(point => point?.sourceUrl);
   const pages = new Set(selected.points.flatMap(point => point?.page ? [point.page] : []));
   const methods = new Set(selected.points.flatMap(point => point?.source.split(" · ")[1] ?? []));
   const notes = source === "cmhc"
-    ? [`CMHC · ${view.metric.startsWith("housing_") ? "Starts and Completions Survey (calendar year)" : "Rental Market Survey (October)"}.`,
-       ...(methods.size ? [`Selected period · ${[...methods].join(", ")}`] : [])]
+    ? [`CMHC · ${view.metric === "unabsorbed_units" ? "Market Absorption Survey (December)"
+        : view.metric === "units_under_construction" ? "Starts and Completions Survey (December)"
+        : isRentalMetric(view.metric) ? "Rental Market Survey (October)" : "Starts and Completions Survey (calendar year)"}.`,
+       ...(matched ? ["Raw YoY compares all surveyed rents. Same buildings compares properties in both surveys. CMHC grades range from A to D."] :
+       methods.size ? [`Selected period · ${[...methods].join(", ")}`] : [])]
     : [`Toronto Regional Real Estate Board · ${source === "lease" ? "Rental Market Report" : "Market Watch"} · Reporting areas may differ from census boundaries.`,
        ...(p ? [`${p.sourceUrl}   /   p. ${[...pages].join(", ")}`] : [])];
-  const warnings = [...new Set(selected.points.flatMap(p => p?.warning ? [`${periodLabel(p.period)} · ${p.warning}`] : []))];
+  const inventoryYears = new Map(selected.points.flatMap(point =>
+    point?.inventoryWarnings?.map(({ year, message }) => [message, year] as const) ?? []));
+  const warnings = [...new Set(periodWarnings(selected.points).map(message => {
+    const year = inventoryYears.get(message);
+    return year === undefined ? `${periodLabel(selected.period)} · ${message}`
+      : `December ${year} · CMHC tract sums differ from published totals in some areas.`;
+  }))];
   credits(pen, [...notes, "Gaps indicate missing values. See the trend CSV for sources, methods and warnings for all periods.", ...warnings]);
   return pen.canvas;
 }

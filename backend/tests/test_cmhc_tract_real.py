@@ -59,15 +59,12 @@ def test_covered_tract_serves_real_starts_labeled_official(client):
     ).json()
     f = _feature(payload, "5350017.01")
     assert f is not None
-    # Real CMHC value, not an allocation estimate.
     assert f["properties"]["value"] == 2304
     cmhc = f["properties"]["cmhc_metrics"]
     assert cmhc["housing_starts_total"] == 2304
-    # Per-metric provenance: starts is the real published value.
     assert cmhc["starts_source"] == "official"
-    # (The record's overall `allocated` flag still reflects that RATE metrics
-    # like vacancy/rent are inherited for this tract — the per-metric
-    # *_source keys are the authoritative signal for the count metrics.)
+    # A wider-area rent can coexist with entirely published counts.
+    assert cmhc["allocated"] is False
 
 
 def test_previously_mismatched_tract_reverts_to_estimate_when_unsupported(client):
@@ -78,6 +75,7 @@ def test_previously_mismatched_tract_reverts_to_estimate_when_unsupported(client
     assert f is not None
     cmhc = f["properties"]["cmhc_metrics"]
     assert cmhc["starts_source"] == "estimated"
+    assert cmhc["allocated"] is True
 
 
 def test_zero_parent_tract_is_served_as_official_zero(client):
@@ -130,11 +128,16 @@ def test_correct_metro_area_is_used_for_construction_and_rent(client):
     for item in current["items"]:
         metric = item["cmhc_metrics"]
         assert (metric["housing_starts_total"], metric["average_rent_total"], metric["vacancy_rate"]) == {
-            "5320001.00": (6, 1743, 4.7), "5370206.00": (3, 1977, 2.0),
+            "5320001.00": (6, 1743, 4.7), "5370206.00": (3, 1751, 0.7),
         }[item["geoid"]]
         assert metric["housing_completions"] == {"5320001.00": 6, "5370206.00": 0}[item["geoid"]]
         assert metric["starts_source"] == metric["completions_source"] == "official"
-        assert metric["average_rent_total_source"] == metric["vacancy_rate_source"] == "survey_zone"
+        expected_source = {"5320001.00": "survey_zone", "5370206.00": "official"}[item["geoid"]]
+        assert metric["average_rent_total_source"] == metric["vacancy_rate_source"] == expected_source
+        if expected_source == "official":
+            assert metric["rms_grades"]["average_rent_total"] == metric["rms_grades"]["vacancy_rate"] == "B"
+        else:
+            assert {"average_rent_total", "vacancy_rate"}.issubset(metric["rms_suppressed"])
 
 
 def test_compare_serves_real_tract_value_consistent_with_map(client):

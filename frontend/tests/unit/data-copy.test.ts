@@ -88,16 +88,24 @@ if (process.env.CIVICSCOPE_CHECK_LOCAL_COPY === "1") {
       // Avoid rendering many megabytes in CI when a layer differs.
       expect(isDeepStrictEqual(copy, live), path).toBe(true);
     };
-    for (const [type, ids] of [["municipality", "3524001,3520005,3518039"], ["census_tract", "5350400.16,5350403.16"]]) {
-      for (let year = 2018; year <= 2025; year++) {
+    for (const [type, ids] of [["municipality", "3524001,3520005,3518039"], ["census_tract", "5350400.16,5350403.16,5350004.00,5370206.00"]]) {
+      for (let year = 2018; year <= 2026; year++) {
         const selection = "?type=" + type + "&year=" + year;
-        await compare("/api/map-data" + selection + "&detail=display&metric=housing_completions");
+        const metric = year === 2026 ? "average_rent_total" : "housing_completions";
+        await compare("/api/map-data" + selection + "&detail=display&metric=" + metric);
         await compare("/api/summary" + selection);
         await compare("/api/compare" + selection + "&ids=" + ids);
       }
       await compare("/api/map-data?type=" + type + "&detail=display&metric=population_growth_pct");
       await compare("/api/compare?type=" + type);
+      await compare("/api/map-data?type=" + type + "&detail=display&metric=average_rent_total");
+      await compare("/api/map-data?type=" + type + "&detail=display&metric=population&latest_rentals=true");
+      await compare("/api/compare?type=" + type + "&latest_rentals=true&ids=" + ids);
+      if (type === "municipality") {
+        await compare("/api/map-data?type=municipality&detail=display&metric=population_estimate&year=2019&latest_rentals=true");
+      }
       await compare("/api/history?type=" + type + "&ids=" + ids);
+      await compare("/api/history?detail=extended&type=" + type + "&ids=" + ids);
       await compare("/api/geographies?type=" + type + "&search=Toronto");
     }
     await compare("/api/transit-routes?detail=display");

@@ -5,20 +5,16 @@ from importlib.resources import files
 from typing import Any
 
 
-_routes_cache: dict[str, Any] | None = None
 _manifest_cache: dict[str, Any] | None = None
 
 
 def load_transit_routes() -> dict[str, Any]:
-    global _routes_cache
-    if _routes_cache is None:
-        path = files("app.data").joinpath("transit_routes.geojson")
-        _routes_cache = (
-            json.loads(path.read_text(encoding="utf-8"))
-            if path.is_file()
-            else {"type": "FeatureCollection", "features": []}
-        )
-    return _routes_cache
+    # The API caches the two encoded responses. Retaining the decoded
+    # coordinates as well keeps more than a million Python objects alive.
+    path = files("app.data").joinpath("transit_routes.geojson")
+    if not path.is_file():
+        return {"type": "FeatureCollection", "features": []}
+    return json.loads(path.read_bytes())
 
 
 def load_transit_manifest() -> dict[str, Any]:

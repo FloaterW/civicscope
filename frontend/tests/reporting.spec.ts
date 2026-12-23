@@ -98,7 +98,8 @@ test("reports and graphics work with keyboard navigation and real data", async (
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("radio", { name: /Area profile.*Toronto/ })).toBeChecked();
   await expect(dialog).toContainText("Q4 2024");
-  await expect(dialog).toContainText("CMHC 2024");
+  await expect(dialog).toContainText("CMHC rentals Oct 2024");
+  await expect(dialog).toContainText("Construction 2024");
   await accessible(page, "dialog");
   await download(page, "Download PDF", "toronto.pdf", info);
   await dialog.getByRole("radio", { name: /Comparison.*Oakville/ }).check();
