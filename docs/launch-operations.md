@@ -30,7 +30,12 @@ On December 18, 2026 the [Render incident](https://status.render.com/incidents/l
 caused rapid HTTP 503 responses when a free instance tried to wake up. A
 browser may see only a connection error because a gateway response can omit
 cross-origin headers. The dashboard offers a [dated copy](https://civicscope-gold.vercel.app/?data=copy)
-after a core failure or ten seconds of waiting. It never switches automatically.
+after a core failure or ten seconds of waiting. In an ordinary outage the
+visitor chooses whether to switch. During a staggered deployment, the new
+dashboard can recognize the previous API catalog or its rejection of the
+population estimate metric. Where the copy is enabled, it then opens the
+whole view on the dated copy, preserving the requested geography and year.
+Use the live-data button to reconnect after both releases are ready.
 The health and deployment checks continue to require a working API.
 Release verification also opens the dated copy directly, loads a municipality,
 a tract and transit, and checks a survey warning. The browser must retrieve the
