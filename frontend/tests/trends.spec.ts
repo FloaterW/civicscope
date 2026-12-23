@@ -209,7 +209,7 @@ for (const [width, back] of [[320, "scroll"], [390, "keyboard"]] as const) {
       release();
       await page.mouse.up();
     }
-    await expect(trends.locator("tbody")).toContainText("$1,942");
+    await expect(trends.locator("tbody")).toContainText("$1,764");
     expect(requests).toBe(2);
 
     const sources = profile.locator("summary").filter({ hasText: "Boundary & source details" });
@@ -242,8 +242,10 @@ test("tract trends load on demand, retry in place and distinguish missing values
   await panel.getByRole("button", { name: "Retry historical trends" }).click();
   await expect(panel.getByLabel("Trend source")).toHaveCount(0);
   const row = panel.getByRole("row").filter({ hasText: "Markham" });
-  await expect(row).toContainText("$1,942");
+  await expect(row).toContainText("$1,764");
   await panel.getByLabel("Trend metric").selectOption("vacancy_rate");
+  await expect(row.getByRole("cell").first()).toContainText("3.2%");
+  await panel.getByLabel("Trend period", { exact: true }).selectOption("2025");
   await expect(row.getByRole("cell").first()).toContainText("Not available");
   await panel.getByLabel("Trend metric").selectOption("housing_starts_total");
   await expect(row.getByRole("cell").first()).toHaveText("0");
@@ -281,7 +283,11 @@ test("annual resale, monthly resale and quarterly apartment lease reports stay d
   await expect(panel.getByRole("link", { name: /Q3 2026 report/ }).first()).toHaveAttribute("href", /rental_report_Q3-2026\.pdf#page=2$/);
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await panel.getByLabel("Trend source").selectOption("cmhc");
-  await expect(period).toHaveValue("2025");
+  await expect(period).toHaveValue("2026");
+  await expect(row).toContainText("$1,906");
+  await expect(row).toContainText("-0.5%");
+  await expect(row).toContainText("+1.0%");
+  await period.selectOption("2025");
   await expect(row).toContainText("$1,916");
   await expect(panel.getByText(/MLS® apartment leases/)).toHaveCount(0);
 });

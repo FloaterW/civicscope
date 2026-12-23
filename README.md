@@ -24,7 +24,7 @@ A geospatial analytics dashboard for exploring housing affordability, income, an
 
 CivicScope is a full-stack project for public-sector analytics. The backend is FastAPI with a SQLAlchemy data model on Postgres/PostGIS (Docker), packaged GTA seed data, tested API endpoints, and repeatable Statistics Canada and CMHC ETL scripts. The frontend is a Next.js dashboard with an interactive MapLibre map, municipality/census-tract switching, summary cards, a comparison chart, search, and a detail panel.
 
-Municipal geometries use Statistics Canada 2021 cartographic census subdivision boundaries. Metric values use official Statistics Canada 2021 Census Profile characteristics for the selected GTA municipalities.
+Municipal geometries use Statistics Canada 2021 cartographic census subdivision boundaries. Housing and household characteristics come from the 2021 Census Profile. Annual population estimates, rental surveys, construction and resale each have their own reporting dates.
 
 Use **View trends** to compare up to six areas over time, inspect the same
 period a year earlier and download the selected series. The [history guide](docs/phase4-analytics.md)
@@ -35,19 +35,19 @@ areas. Save the map or chart as a PNG. **Saved views** keeps up to 30 named
 dashboard links in the current browser. Explore the [methodology](https://civicscope-gold.vercel.app/methodology)
 for data definitions or read the [reporting guide](docs/phase5-reporting.md) for examples.
 
-- **CMHC** covers October rent and vacancy and calendar-year starts and
-  completions for 2018–2025 at both geographic levels.
+- **Population** includes the 2021 Census and annual July 1 municipal estimates from 2018 to 2025. The 2025 estimates are preliminary.
+- **CMHC** covers October rent, vacancy and rental units for 2018–2026. Starts by dwelling type, completions and December inventories cover 2018–2025. Each observation identifies its geographic scope. Select **Show selected geography only** to exclude wider-area and allocated tract figures.
 - **TRREB resale** covers January 2020 through November 2026 and six revised
   year-end tables for 2020–2025. The **Resale market — TRREB** detail panel
   lets users inspect monthly or full-year figures for one municipal area.
-- **TRREB leases** covers quarterly MLS apartment transactions and monthly
+- **TRREB leases** cover quarterly MLS apartment transactions and monthly
   lease rents by bedroom type from Q1 2020 through Q3 2026.
 
 Vercel serves the reviewed TRREB aggregates. TRREB figures stay at the
 municipal reporting level, with source links and coverage warnings.
 See [archive operations](docs/trreb-vercel-archive.md) for updates and rollback.
 
-Census tract geometries use Statistics Canada 2021 cartographic census tract boundaries filtered to the selected GTA municipalities. Tract-level metrics are official Statistics Canada 2021 Census Profile values fetched via the SDMX DF_CT dataflow.
+Census tracts use Statistics Canada 2021 cartographic boundaries and Census Profile characteristics fetched via the SDMX DF_CT dataflow.
 
 ### Data provenance
 
@@ -56,37 +56,32 @@ The app tracks where every value comes from instead of silently filling gaps:
 - Source labels distinguish published figures, calculations, estimates, lower-confidence results and missing observations. A published figure may describe a survey zone or parent municipality. Check the geography on the label.
 - The Census file preserves suppressed observations. A missing rent burden may have a labeled estimate in the dashboard when the necessary inputs are available.
 - Tracts with a tiny 2016 base population have their growth rate flagged low-confidence, since a near-empty base turns ordinary growth into an absurd percentage.
-- CMHC construction counts are checked against independently published metro totals. Each tract shows whether the value came from a published count, a split parent tract or a municipal allocation. Rental observations distinguish survey zones, parent municipalities, direct tract counts and missing data.
+- The [construction review](docs/phase5-construction.md) checks published tract figures against independent totals. The dashboard flags nine year-end discrepancies. The [rental review](docs/phase5-rentals.md) distinguishes direct rents and vacancies from survey zones and municipalities, and records which cells CMHC withheld.
 
 ## Screenshots
 
-Demo video:
+[Watch the dashboard walkthrough](docs/demo/civicscope-demo.webm) or [open the October 2026 rental map](https://civicscope-gold.vercel.app/?level=census_tract&metric=average_rent_total&year=2026&geoid=5350004.00&scope=local).
 
-[CivicScope demo walkthrough](docs/demo/civicscope-demo.webm)
+**Show selected geography only** keeps direct CMHC average rents for 197 of 1,338 tracts. The other tracts appear in grey. Clear the filter to see wider-area figures where available.
 
-Overview dashboard with GTA municipal rent burden:
+![Toronto tract 0004.00 with an October 2026 average rent of $1,502 and the direct observation filter enabled](docs/screenshots/direct-tract-rents.png)
 
-![CivicScope overview dashboard](docs/screenshots/overview-dashboard.png)
-
-Selected municipality drilldown:
+<details>
+<summary>View the municipal profile, reports, population growth, census tracts and mobile layout</summary>
 
 ![Selected Toronto municipality](docs/screenshots/selected-toronto.png)
 
 ![Area report options](docs/screenshots/area-report.png)
 
-### Population growth
-
 ![Population growth metric view](docs/screenshots/population-growth.png)
-
-Census tract map layer:
 
 ![Census tract map layer](docs/screenshots/census-tracts.png)
 
-Responsive mobile overview:
-
 ![CivicScope mobile overview](docs/screenshots/mobile-overview.png)
 
-Regenerate screenshots from the running app:
+</details>
+
+To regenerate the screenshots from the running app, use the following commands.
 
 ```bash
 cd frontend
@@ -115,7 +110,8 @@ See [docs/case-study.md](docs/case-study.md) for the full project narrative.
 
 - [docs/architecture.md](docs/architecture.md): system design and component overview.
 - [docs/data-dictionary.md](docs/data-dictionary.md): every column, metric, provenance status, and fallback formula.
-- [CMHC source review](docs/cmhc-source-review-2026-12-18.md) explains geographic matching, coverage and independent checks.
+- [Phase 5 reporting guide](docs/phase5-reporting.md) covers filters, period choices, source grades, comparisons and downloads.
+- [Source checks](docs/etl.md) explain how to replay and reconcile the files.
 - [docs/etl.md](docs/etl.md): ETL workflows and data refresh.
 - [docs/tract-metric-upgrade.md](docs/tract-metric-upgrade.md): tract-metric upgrade notes and follow-ups.
 
@@ -228,6 +224,8 @@ npm run dev
 | `GET /api/map-data?metric=affordability_index` | GeoJSON FeatureCollection for map rendering. |
 | `GET /api/map-data?metric=rent_burden&detail=display` | Map-ready GeoJSON with shared borders. Add `type=census_tract` for tract-level data. |
 | `GET /api/transit-routes` | Packaged transit-route GeoJSON plus snapshot coverage, agency, timestamp, and checksum metadata. |
+| `GET /api/history?type=municipality&ids=3520005&detail=extended` | All 15 CMHC series, methods, survey grades and inventory notes. |
+| `GET /api/data-status?detail=extended` | Independent verification dates for six series. |
 
 Supported metrics:
 
@@ -236,17 +234,19 @@ Supported metrics:
 - `rent_burden_pct`
 - `population`
 - `population_growth_pct`
+- `population_estimate` (municipalities only)
 - `affordability_index`
 - `rent_to_income_ratio`
 - `vacancy_rate`
-- `average_rent_total`
-- `housing_starts_total`
+- `average_rent_total`, `average_rent_bachelor`, `average_rent_1br`, `average_rent_2br`, `average_rent_3br_plus`
+- `housing_starts_total`, `housing_starts_single`, `housing_starts_semi`, `housing_starts_row`, `housing_starts_apartment`
 - `housing_completions`
 - `units_under_construction`
 - `unabsorbed_units`
 - `rental_universe`
+- `transit_score` and `transit_route_count` (tracts only)
 
-Aliases such as `rent_burden`, `income`, `rent`, and `growth` are accepted by the backend. CMHC metrics accept a `year` query parameter (2018–2025); census metrics are a single 2021 vintage and ignore `year`.
+The backend accepts aliases such as `rent_burden`, `income`, `rent` and `growth`. Use `year` for October surveys (2018–2026), annual construction and July estimates (2018–2025). The single 2021 Census vintage ignores `year`. Use `latest_rentals=true` on a Census map to include the latest October survey alongside the last completed construction year.
 
 ## Data Sources
 
@@ -260,11 +260,11 @@ The packaged seed covers GTA lower/single-tier municipalities:
 
 The [1,338 census tracts](docs/tract-metric-upgrade.md) cover 23 municipalities with 6,677,837 residents in 2021. Brock and Scugog add 34,148 residents at the municipality level. Statistics Canada cartographic boundaries and Census Profile values are matched by identifier. Missing observations remain blank in the source tables.
 
-The [CMHC source review](docs/cmhc-source-review-2026-12-18.md) documents how coverage varies by field.
+The [data dictionary](docs/data-dictionary.md) describes definitions and reporting periods.
 
-- **Housing construction** uses published starts and completions for all 1,338 tracts in 2023–25. For 2018–22, each year has 1,213 direct or parent-tract matches. The API labels split-parent and residual municipal allocations separately.
-- **Rent and vacancy** come from municipal survey tables for 24 of the 25 municipalities, subject to suppression. For tracts, 34 survey zones supply October 2023–25 observations. Each missing zone value can use a labeled municipal figure where available. Rents by bedroom always refer to the municipality.
-- **Rental units** use CMHC's published tract counts for 716 tracts in 2023, 722 in 2024 and 725 in 2025. Other counts in those years remain missing. Earlier estimates are labeled.
+- **Housing construction** uses published type and inventory counts for all 1,338 mapped tracts in 2023–25. Earlier breakdowns cover 1,194 historical matches. The direct-only filter keeps the 340 whose footprints also match. Older headline starts and completions may include labeled estimates.
+- **Rent and vacancy** use direct published observations first, then a labeled survey zone or parent municipality when available. October 2026 has direct average rents in 197 tracts and vacancy rates in 164. Each bedroom group has its own coverage. The same-building change compares properties surveyed in both years.
+- **Rental units** use CMHC’s published counts in 716 tracts in 2023, 722 in 2024, 725 in 2025 and 727 in 2026. Other counts for these years remain unavailable. Earlier allocations are labeled.
 
 > **Note:** Turnover rate and availability rate are defined in the CMHC schema but CMHC's RMS summary export does not include values for them. These metrics are not exposed in the UI and contain no data. They may be populated in a future release if CMHC makes this data available.
 
@@ -273,8 +273,8 @@ Current and planned sources:
 - Statistics Canada Census Profile Web Data Service/downloads for income, shelter costs, population, renters, and affordability indicators.
 - Statistics Canada 2021 Cartographic Boundary Files for census subdivisions and census tracts.
 - Ontario GeoHub municipal boundaries for provincial municipal layers.
-- Optional CMHC rental market data for rent context.
-- [Scheduled transit service](docs/transit-review-2026-12-18.md) for December 13–19, 2026, from TTC, GO Transit, MiWay, Brampton Transit, Durham Region Transit, UP Express and Oakville Transit. Only these seven operators contribute. The count includes stops where passengers can board or alight.
+- CMHC Housing Market Information Portal for rental, construction and absorption observations.
+- [Scheduled transit service](docs/phase5-transit.md) for December 13–19, 2026, covers 629 routes from TTC, GO Transit, MiWay, Brampton Transit, Durham Region Transit, UP Express, Oakville Transit, Milton Transit and York Region Transit. Burlington Transit is outside this release.
 
 ## Metric Definitions
 
@@ -361,6 +361,9 @@ construction CSV and leaves packaged data unchanged.
 docker compose exec backend python etl/load_cmhc_tracts.py --self-test
 docker compose exec backend python etl/load_cmhc_tracts.py --generate-csv --output /tmp/reviewed-scss.csv
 docker compose exec backend python -m etl.verify_cmhc_zones
+docker compose exec backend python -m etl.verify_cmhc_rms
+docker compose exec backend python -m etl.verify_cmhc_construction
+docker compose exec backend python -m etl.verify_population
 ```
 
 The [ETL guide](docs/etl.md#cmhc-tract-verification) covers the complete
@@ -465,7 +468,7 @@ SQLite test databases still use SQLAlchemy metadata creation for fast isolated t
 - Packaged seed data remains available for offline demos even though the database can refresh boundaries and metrics from Statistics Canada and CMHC.
 - The native PostGIS `geom` column is currently backfilled from stored GeoJSON; a future migration can make it the canonical geometry store.
 - Census tract boundaries and metrics use official Statistics Canada 2021 Census Profile values (SDMX DF_CT). A small number of tracts have source-suppressed values, surfaced as "Not available".
-- Earlier tract coverage is incomplete. The [CMHC review](docs/cmhc-source-review-2026-12-18.md) identifies remaining estimates, including construction inventory, and explains why unavailable 2023–25 rental counts stay blank.
+- Earlier tract boundaries can differ from the mapped areas. Some construction totals and older rental counts are allocated. The [CMHC geography checks](docs/phase5-construction.md#historical-geography) explain which historical figures can be compared directly.
 - Dissemination areas and parcel-level workflows remain planned expansion paths.
 - Transit access counts distinct routes scheduled during the selected service week with a stop inside or within 800 m of each tract. Scores include tracts with zero routes. Frequency, walking distance and travel time are outside this measure.
 

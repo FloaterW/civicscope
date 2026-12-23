@@ -100,7 +100,11 @@ export function Reports({ map, comparison, selectedId, mapError, comparisonError
           <div className="space-y-2">
             <h3 className="flex items-center gap-2 font-semibold"><FileText className="size-4 text-civic-teal" aria-hidden="true" />Housing report</h3>
             <p className="text-civic-muted">Key figures, a regional map and a chart showing {TREND_METRICS[context.view.metric].label.toLowerCase()} over time.</p>
-            <p className="text-xs leading-5 text-civic-muted">2021 Census · CMHC {map.metadata.cmhc_year}
+            <p className="text-xs leading-5 text-civic-muted">2021 Census
+              {map.features[0]?.properties.metrics.population_estimate_year && ` · July ${map.features[0].properties.metrics.population_estimate_year} population estimate`}
+              {` · CMHC rentals Oct ${map.features[0]?.properties.cmhc_metrics?.rental_year ?? map.metadata.cmhc_year}`}
+              {map.features[0]?.properties.cmhc_metrics?.construction_year !== null && ` · Construction ${map.metadata.cmhc_year}`}
+              {map.metadata.local_only && " · Selected geography only"}
               {context.archive && ` · TRREB resales ${periodLabel(context.salePeriod)} · Apartment leases ${periodLabel(context.leasePeriod)}`}</p>
             <button type="button" className={primaryAction} disabled={!!busy || !ready} onClick={() => save("pdf")}>
               <Download className="size-4" aria-hidden="true" />Download PDF

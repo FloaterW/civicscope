@@ -12,7 +12,7 @@ a green check as current. Run the workflow manually to verify recovery.
 
 The Production health checks workflow checks frontend content, database health, a positive population count, all 1,363 geographies and the numeric values and hashes of a public TRREB record. It records the first failure, one possible retry and total latency. HTTP error reports omit response bodies. A persistent failure opens one GitHub incident. Recovery closes the bot-created incident. Slow responses are reported separately. GitHub notification delivery depends on repository preferences.
 
-Each Census, CMHC or transit source can have a separate verification incident. A missing or overdue source check opens one. Recovery requires valid evidence for that source. An unavailable API cannot establish recovery. Observation years and verification dates have separate meanings. The workflow has a 16-minute budget for the five endpoint checks and incident reporting.
+Each source family can have a separate verification incident. The monitor reads the six records at `/api/data-status?detail=extended`. Census includes the July population series. CMHC includes the October survey and detailed construction. Transit has its own record. An overdue or missing check opens an incident for the corresponding family. Only current, complete evidence can resolve it. The workflow has a 16-minute budget for the five endpoint checks and incident reporting.
 
 The frontend sends fixed error categories, operation names, timing ranges and connectivity state to a same-origin endpoint. It excludes URLs, search terms, names, payloads and stack traces. Reports are deduplicated per browser load and per server instance. For a slow 502, 503 or 504 from the core API, the dashboard may retry a read once within its original deadline. It honours an exposed `Retry-After` header and skips retries on rate limits or cancellation. Review Vercel runtime logs and structured API events for diagnosis.
 
@@ -30,7 +30,12 @@ On December 18, 2026 the [Render incident](https://status.render.com/incidents/l
 caused rapid HTTP 503 responses when a free instance tried to wake up. A
 browser may see only a connection error because a gateway response can omit
 cross-origin headers. The dashboard offers a [dated copy](https://civicscope-gold.vercel.app/?data=copy)
-after a core failure or ten seconds of waiting. It never switches automatically.
+after a core failure or ten seconds of waiting. In an ordinary outage the
+visitor chooses whether to switch. During a staggered deployment, the new
+dashboard can recognize the previous API catalog or its rejection of the
+population estimate metric. Where the copy is enabled, it then opens the
+whole view on the dated copy, preserving the requested geography and year.
+Use the live-data button to reconnect after both releases are ready.
 The health and deployment checks continue to require a working API.
 Release verification also opens the dated copy directly, loads a municipality,
 a tract and transit, and checks a survey warning. The browser must retrieve the
@@ -53,26 +58,21 @@ in this mode. The copy date records when the public files were prepared.
 
 ## Transit during a release
 
-Open tabs running the December 13 dashboard reject the entire route layer
-if it contains an unfamiliar operator. Only their display requests with
-`data_revision=cmhc-transit-20261213` receive the compatible five-operator
-subset with a separate cache validator and a partial coverage label in the
-response. Reload the dashboard to see Oakville Transit and UP Express.
-Tract scores, the full route download and current displays use all seven.
+Tabs running the December 13 and December 18 dashboards reject unfamiliar operators. The older `cmhc-transit-20261213` and `shared-boundaries-20261218` display requests receive five and seven operators respectively, with separate cache validators and partial coverage labels. Reload for the full nine-operator layer. Tract scores and the full download use all nine.
 
 ## Data refresh
 
-The weekly Validate data refresh workflow fetches Census, CMHC and transit into isolated temporary directories. Transit uses a disposable local PostGIS database, never the production database. Failed or partial candidates are rejected and raise a source-specific GitHub issue. Validated candidate artifacts are retained for 30 days. Production data is not automatically replaced.
+The weekly Validate data refresh workflow stages Census, CMHC and transit in isolated directories. The Census job verifies annual population estimates. The CMHC job also checks rental and construction supplements. Transit uses a disposable local PostGIS database. Failed or partial candidates are rejected and raise a source-specific GitHub issue. The [holiday schedule check](phase5-transit.md#holiday-refresh-handling) can hold a known expired timetable and report a warning without generating a candidate or clearing an existing incident. Candidate retention is 30 days. Publication requires review.
 
 To promote a candidate:
 
 1. Review source coverage, observation years, changed values, route geometry and the manifest hashes. A successful download is not proof that upstream values are correct.
 2. Merge only the relevant source artifacts into `backend/app/data`. If promoting multiple candidates, merge their source entries in `refresh_manifest.json`; do not overwrite one source's history with another candidate's manifest.
 3. From the root, run `python scripts/build_dashboard_copy.py` with the locked backend development environment. If the approved public data changed, regenerate with `--write` and review the date, coverage and hashes in `frontend/data/published.json`. The script uses an empty temporary SQLite database and reads no external service.
-4. Run the normal CI checks. CI compares the decoded files to a fresh build and compares the browser reader to the local API for both levels and all eight years. Include `frontend/public/published/` and the manifest in the same commit as the sources. Keep the same files together during rollback.
-5. Confirm `/api/data-status`, representative map values and transit overlays after deployment. Open a copy link, check the date and switch back. Confirm the API and copy reproduce the same source figures.
+4. Run the normal CI checks. CI compares the decoded files to a fresh build and the browser reader to the local API for both levels, all nine survey years, eight construction years and both history formats. Include `frontend/public/published/` and the manifest in the same commit as the sources. Keep these files together during rollback.
+5. Confirm all six records on `/api/data-status?detail=extended` and check representative July population, October rent, December inventory and transit values after deployment. Open a copy link, verify the date and switch back. Confirm the API and copy reproduce the same source figures.
 
-Checks cover the configured release years. The [CMHC review](cmhc-source-review-2026-12-18.md) describes the verified municipal, tract and survey-zone files and the independent controls on historical completions. The [transit review](transit-review-2026-12-18.md) covers all seven configured operators. A service week that moves forward still requires review before publication. Check timetable validity before the next promotion.
+The [rental](phase5-rentals.md), [construction](phase5-construction.md) and [transit](phase5-transit.md) reviews explain the source files, comparisons and remaining gaps. Verify the shared service week before promoting a new transit snapshot. For a rollback across migration 0019, keep the release containing its downgrade available. Restore the prior reviewed transit pairs and schema revision before restarting the older backend. Verify the database backup and expected revision first.
 
 The public Data dates and update status disclosure separates observation years, source checks and packaging dates. The API also reports the last recorded database load. Missing refresh records remain unknown. Deployment alone never marks data freshly checked.
 
@@ -81,7 +81,7 @@ The public Data dates and update status disclosure separates observation years, 
 For a successful, reviewed workflow candidate whose values match production, run
 `python -m etl.record_source_check --source cmhc --candidate ../out/candidate-cmhc`
 from `backend`. Review the JSON output and apply it to `app/data/refresh_manifest.json`.
-The helper checks candidate hashes, rejects changed values, and preserves other source records.
+The helper checks candidate hashes, rejects changed values, and preserves other source records. Run it independently with `--source population` on the Census candidate and `--source rental_survey` and `--source construction` on the CMHC candidate. Merge only the matching source entries. The supplemental scope describes what was compared to live tables, which may be narrower than the original review.
 The comparison ignores CMHC fetch timestamps, equivalent row order and line endings.
 Changes in coverage diagnostics require review.
 It preserves missing and suppressed values as gaps. Other JSON and geometry files must match exactly.

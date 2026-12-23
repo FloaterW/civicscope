@@ -4,26 +4,34 @@ import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal, Mapping
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, or_
+from sqlalchemy import Text, cast, func, or_
 from sqlalchemy.orm import Session, load_only
 
 from app.db.session import get_db
 from app.models import CmhcMetric, CmhcTractMetric, Geography, Metric
 from app.schemas.responses import GeographiesListResponse, GeographyResponse
 from app.services.cmhc_allocations import (
+    INVENTORY,
+    START_TYPES,
     CMHC_COUNT_METRICS,
     CMHC_REAL_TRACT_METRICS,
     TRACT_RENTALS,
     build_tract_count_allocations,
 )
+from app.services.cmhc_construction import inventory_discrepancies
 from app.services.cmhc_rentals import (
     TRACT_RENTAL_YEARS, load_tract_zone_crosswalk, load_zone_rms, reconcile_zone_counts,
 )
-from app.services.cmhc_reliability import caution_fields
+from app.services.cmhc_rms import (
+    BEDROOMS, RENTAL_YEARS, RENT_FIELDS, RmsRow, apply_rentals, municipal_rental, municipal_rentals,
+)
+from app.services.construction_sources import set_construction_sources
+from app.services import population
 from app.services.geojson import compact_geometry
 from app.services.map_boundaries import area_signature, map_boundary, matching_display
 from app.services.metric_calculations import (
@@ -50,9 +58,9 @@ router = APIRouter(prefix="/api", tags=["civic data"])
 
 
 @router.get("/data-status")
-def data_status(db: Session = Depends(get_db)):
+def data_status(detail: Literal["standard", "extended"] = "standard", db: Session = Depends(get_db)):
     from app.services.data_status import build_data_status
-    return JSONResponse(build_data_status(db), headers={"Cache-Control": "no-store"})
+    return JSONResponse(build_data_status(db, extended=detail == "extended"), headers={"Cache-Control": "no-store"})
 
 DEFAULT_GEOGRAPHY_TYPE = "municipality"
 SUPPORTED_GEOGRAPHY_TYPES = {"municipality", "census_tract"}
@@ -68,10 +76,20 @@ def _geojson_response(request: Request, body: bytes) -> Response:
     return Response(content=body, media_type="application/json", headers=headers)
 
 
-@lru_cache(maxsize=2)
+_transit_build_lock = Lock()
+
+
 def _route_bytes(detail: str) -> bytes:
+    # lru_cache can run the first load more than once during a burst. Only
+    # one request should materialize the full transit geometry at a time.
+    with _transit_build_lock:
+        return _encoded_routes(detail)
+
+
+@lru_cache(maxsize=2)
+def _encoded_routes(detail: str) -> bytes:
     # The overlay and manifest are immutable packaged files for this process.
-    payload = dict(load_transit_routes())
+    payload = load_transit_routes()
     payload["metadata"] = load_transit_manifest()
     if detail == "display":
         payload["features"] = [
@@ -81,11 +99,13 @@ def _route_bytes(detail: str) -> bytes:
     return JSONResponse(payload).body
 
 
-@lru_cache(maxsize=1)
-def _previous_transit_display() -> bytes:
-    # The December 13 client rejects the entire collection on one unknown
+@lru_cache(maxsize=2)
+def _previous_transit_display(revision: str) -> bytes:
+    # Earlier clients reject the entire collection on one unknown
     # category. Project the display only, leaving the shared files untouched.
     accepted = {"ttc_subway", "ttc_other", "go_transit", "miway", "brampton", "durham_rt"}
+    if revision == "shared-boundaries-20261218":
+        accepted |= {"oakville", "up_express"}
     payload = json.loads(_route_bytes("display"))
     features = [
         feature for feature in payload["features"]
@@ -103,7 +123,7 @@ def _previous_transit_display() -> bytes:
         "excluded_agencies": [agency["id"] for agency in agencies if agency["name"] not in names],
         "feature_count": len(features),
         "notes": [
-            "This display covers the operators supported by the December 13 dashboard. "
+            "This display covers the operators supported by your dashboard version. "
             "Reload the dashboard for all operators. Tract scores use the full service snapshot."
         ],
     }
@@ -112,21 +132,27 @@ def _previous_transit_display() -> bytes:
 
 @router.get("/transit-routes")
 def get_transit_routes(request: Request, detail: Literal["full", "display"] = "full") -> Response:
-    if detail == "display" and request.query_params.get("data_revision") == "cmhc-transit-20261213":
-        return _geojson_response(request, _previous_transit_display())
+    revision = request.query_params.get("data_revision")
+    if detail == "display" and revision in ("cmhc-transit-20261213", "shared-boundaries-20261218"):
+        return _geojson_response(request, _previous_transit_display(revision))
     return _geojson_response(request, _route_bytes(detail))
 
 # Survey-zone rates apply only to tracts. Municipal figures come directly from
 # the CMHC census subdivision table, including any suppression or missing rows.
 _DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
-CMHC_ZONE_RATE_METRICS = frozenset({"vacancy_rate", "average_rent_total"})
+CMHC_ZONE_RATE_METRICS = frozenset(RENT_FIELDS)
+RENTAL_METRICS = (CMHC_METRICS - CMHC_COUNT_METRICS) | {"rental_universe"}
+# Only the October survey is available for this period. The full-year
+# municipal table stays authoritative for all completed calendar years.
+SURVEY_ONLY_YEAR = RENTAL_YEARS[-1]
 CMHC_SOURCE_FIELDS = {
     "housing_starts_total": "starts_source",
     "housing_completions": "completions_source",
     "rental_universe": "rental_universe_source",
     "average_rent_total": "average_rent_total_source",
     "vacancy_rate": "vacancy_rate_source",
+    **{field: f"{field}_source" for field in (*BEDROOMS, *START_TYPES, *INVENTORY)},
 }
 
 
@@ -185,7 +211,8 @@ def normalize_geography_type(geography_type: str | None) -> str | None:
     return normalized
 
 
-def serialize_metric(metric: Metric) -> dict[str, Any]:
+def serialize_metric(metric: Metric, *, estimate_year: int = population.LATEST) -> dict[str, Any]:
+    estimates = population.ESTIMATES.get(metric.geoid)
     rent_burden_value, _ = resolve_rent_burden(
         metric.median_rent, metric.median_income, metric.rent_burden_pct
     )
@@ -194,6 +221,9 @@ def serialize_metric(metric: Metric) -> dict[str, Any]:
         "median_income": metric.median_income,
         "median_rent": metric.median_rent,
         "population": metric.population,
+        "population_estimates": estimates,
+        "population_estimate": estimates.get(estimate_year) if estimates else None,
+        "population_estimate_year": estimate_year if estimates else None,
         "previous_population": metric.previous_population,
         "population_growth_pct": metric_value("population_growth_pct", metric),
         "renter_households": metric.renter_households,
@@ -252,23 +282,27 @@ def resolve_cmhc_year(db: Session, year: int | None, *, required: bool = True) -
 
 
 def available_cmhc_years(db: Session) -> list[int]:
-    """Return all distinct CMHC years.
-
-    Both geography levels use the same observation years. Municipal data
-    determines the available range for annual construction and October RMS.
-    """
+    """Complete calendar years only. Rental years have a separate catalog."""
     query = db.query(CmhcMetric.year).distinct()
     years = sorted(row[0] for row in query.all())
     return years
 
 
+def cmhc_rows(db: Session, year: int | None) -> dict[str, CmhcMetric | RmsRow]:
+    if year == SURVEY_ONLY_YEAR:
+        return municipal_rentals(year)
+    return {row.geoid: row for row in db.query(CmhcMetric).filter(CmhcMetric.year == year).all()}
+
+
 def serialize_cmhc_metric(
-    cmhc: CmhcMetric,
+    cmhc: CmhcMetric | RmsRow,
     *,
     tract_inherited: bool = False,
     allocated_counts: Mapping[str, int | None] | None = None,
     real_tract: "CmhcTractMetric | None" = None,
     zone_name: str | None = None,
+    tract_geoid: str | None = None,
+    latest_rentals: bool = False,
 ) -> dict[str, Any]:
     """Serialize a CmhcMetric row to a dict.
 
@@ -276,9 +310,9 @@ def serialize_cmhc_metric(
     being attached to a census tract. ``allocated_counts`` contains the
     conservative largest-remainder allocation computed for all sibling tracts.
 
-    When ``zone_name`` is provided, rate metrics (vacancy, average rent) are
-    overridden with the tract's CMHC survey-zone value instead of inheriting
-    the flat municipal average.
+    Rates and rents use the most local published source per field. Direct
+    tract values precede wider-area figures. The October survey can be
+    newer than the most recent complete year of construction.
 
     Reviewed construction data replaces allocations per metric. Rental stock
     uses published tract values in reviewed years, preserving omitted rows.
@@ -290,8 +324,6 @@ def serialize_cmhc_metric(
         if allocated_counts is None:
             return None
         return allocated_counts.get(metric_key)
-
-    allocated = tract_inherited and allocated_counts is not None
 
     def _count_with_source(metric_key: str, allocated_val: int | None) -> tuple[int | None, str]:
         if real_tract is not None:
@@ -309,17 +341,18 @@ def serialize_cmhc_metric(
     completions, completions_source = _count_with_source(
         "housing_completions", _alloc("housing_completions", cmhc.housing_completions)
     )
-    if tract_inherited and cmhc.year in TRACT_RENTAL_YEARS:
+    rms = (municipal_rental(cmhc.geoid, SURVEY_ONLY_YEAR) if latest_rentals else None) or cmhc
+    if tract_inherited and rms.year in TRACT_RENTAL_YEARS:
         stock = (allocated_counts or {}).get("rental_universe")
         stock_source = "official"
     else:
-        stock = _alloc("rental_universe", cmhc.rental_universe)
+        stock = _alloc("rental_universe", rms.rental_universe)
         stock_source = "estimated" if tract_inherited else "official"
 
     zone_name = zone_name if tract_inherited else None
-    zone_data = ZONE_RMS.get((zone_name, cmhc.year)) if zone_name else None
-    vacancy = zone_data["vacancy_rate"] if zone_data and zone_data["vacancy_rate"] is not None else cmhc.vacancy_rate
-    avg_rent = zone_data["average_rent_total"] if zone_data and zone_data["average_rent_total"] is not None else cmhc.average_rent_total
+    zone_data = ZONE_RMS.get((zone_name, rms.year)) if zone_name else None
+    vacancy = zone_data["vacancy_rate"] if zone_data and zone_data["vacancy_rate"] is not None else rms.vacancy_rate
+    avg_rent = zone_data["average_rent_total"] if zone_data and zone_data["average_rent_total"] is not None else rms.average_rent_total
 
     def _rms_source(zone_value_available: bool) -> str:
         if tract_inherited:
@@ -328,14 +361,18 @@ def serialize_cmhc_metric(
 
     result: dict[str, Any] = {
         "year": cmhc.year,
+        "rental_year": rms.year,
+        "construction_year": None if isinstance(cmhc, RmsRow) else cmhc.year,
+        "construction_boundary_match": None,
+        "inventory_discrepancies": inventory_discrepancies(cmhc.geoid, cmhc.year),
         "vacancy_rate": vacancy,
         "average_rent_total": avg_rent,
-        "average_rent_bachelor": cmhc.average_rent_bachelor,
-        "average_rent_1br": cmhc.average_rent_1br,
-        "average_rent_2br": cmhc.average_rent_2br,
-        "average_rent_3br_plus": cmhc.average_rent_3br_plus,
-        "turnover_rate": cmhc.turnover_rate,
-        "availability_rate": cmhc.availability_rate,
+        "average_rent_bachelor": rms.average_rent_bachelor,
+        "average_rent_1br": rms.average_rent_1br,
+        "average_rent_2br": rms.average_rent_2br,
+        "average_rent_3br_plus": rms.average_rent_3br_plus,
+        "turnover_rate": rms.turnover_rate,
+        "availability_rate": rms.availability_rate,
         "rental_universe": stock,
         "rental_universe_source": stock_source,
         "housing_starts_total": starts,
@@ -350,8 +387,7 @@ def serialize_cmhc_metric(
             "units_under_construction", cmhc.units_under_construction
         ),
         "unabsorbed_units": _alloc("unabsorbed_units", cmhc.unabsorbed_units),
-        "rms_surveyed": cmhc.rms_surveyed,
-        "allocated": allocated,
+        "rms_surveyed": rms.rms_surveyed,
         "starts_source": starts_source,
         "completions_source": completions_source,
         "survey_zone": zone_name,
@@ -363,12 +399,17 @@ def serialize_cmhc_metric(
         ),
         "other_rms_source": _rms_source(False),
     }
+    set_construction_sources(result, tract_inherited, tract_geoid)
+    apply_rentals(result, cmhc.geoid, tract_geoid if tract_inherited else None)
     # A suppressed field has no observation to attribute. Keep the same
     # per-field contract in the map, comparison and historical series.
     for field, source in CMHC_SOURCE_FIELDS.items():
         if result[field] is None:
             result[source] = None
-    result["rms_cautions"] = caution_fields(cmhc.geoid, result)
+    result["allocated"] = any(
+        result[CMHC_SOURCE_FIELDS[key]] in ("estimated", "estimated_parent")
+        for key in CMHC_COUNT_METRICS
+    )
     return result
 
 
@@ -507,18 +548,23 @@ def list_metric_values(
             detail=f"CMHC metric '{metric_key}' is not available on this endpoint. Use /api/map-data instead.",
         )
     normalized_type = normalize_geography_type(geography_type)
-    metric_year = resolve_year(db, year)
+    if metric_key == "population_estimate":
+        estimate_year = population.LATEST if year is None else year
+        if normalized_type != "municipality" or estimate_year not in population.YEARS:
+            raise HTTPException(422, "Choose a municipality and a published population estimate year.")
+    metric_year = resolve_year(db, None if metric_key == "population_estimate" else year)
     records = joined_records(db, metric_year, geography_type=normalized_type, include_geometry=False)
     return {
         "metric": metric_key,
-        "year": metric_year,
+        "year": estimate_year if metric_key == "population_estimate" else metric_year,
         "items": [
             {
                 "geoid": geography.geoid,
                 "name": geography.name,
                 "type": geography.type,
                 "county": geography.county,
-                "value": metric_value(metric_key, row),
+                "value": (population.ESTIMATES.get(geography.geoid, {}).get(estimate_year)
+                          if metric_key == "population_estimate" else metric_value(metric_key, row)),
             }
             for geography, row in records
         ],
@@ -555,7 +601,16 @@ def get_summary(
         cmhc_query = cmhc_query.filter(Geography.name.in_(parent_names))
     elif id_list:
         cmhc_query = cmhc_query.filter(CmhcMetric.geoid.in_(id_list))
-    cmhc_records = cmhc_query.all()
+    if cmhc_year == SURVEY_ONLY_YEAR:
+        municipal = municipal_rentals(cmhc_year)
+        scope = (
+            {geoid for geoid, in db.query(Geography.geoid)
+             .filter(Geography.type == "municipality", Geography.name.in_(parent_names))}
+            if normalized_type == "census_tract" else {area.geoid for area, _ in records}
+        )
+        cmhc_records = [row for geoid, row in municipal.items() if geoid in scope]
+    else:
+        cmhc_records = cmhc_query.all()
 
     summary = build_summary(records, metric_year, cmhc_records=cmhc_records)
     if normalized_type == "census_tract" and records:
@@ -568,6 +623,7 @@ def get_summary(
 
 @router.get("/compare")
 def compare_geographies(
+    latest_rentals: bool = Query(default=False),
     ids: str | None = Query(default=None, description="Comma-separated GEOIDs."),
     geography_type: str | None = Query(default=DEFAULT_GEOGRAPHY_TYPE, alias="type"),
     year: int | None = Query(default=None, ge=1900, le=2100),
@@ -586,10 +642,7 @@ def compare_geographies(
         ordered_records = sorted(records, key=lambda item: item[1].population or 0, reverse=True)[:6]
 
     cmhc_year = resolve_cmhc_year(db, year, required=False)
-    cmhc_by_geoid = {
-        row.geoid: row
-        for row in db.query(CmhcMetric).filter(CmhcMetric.year == cmhc_year).all()
-    }
+    cmhc_by_geoid = cmhc_rows(db, cmhc_year)
     # Build name-to-geoid lookup for census tract CMHC inheritance.
     municipality_name_to_geoid: dict[str, str] = {}
     tract_count_allocations: dict[str, dict[str, int | None]] = {}
@@ -647,6 +700,8 @@ def compare_geographies(
                 allocated_counts=allocated_counts,
                 real_tract=real_tract_cmhc.get(geography.geoid),
                 zone_name=zone,
+                tract_geoid=geography.geoid if is_tract_inherited else None,
+                latest_rentals=latest_rentals and year is None,
             )
         else:
             item["cmhc_metrics"] = None
@@ -661,9 +716,18 @@ def compare_geographies(
     return result
 
 
-@router.get("/map-data")
+async def reserve_map_capacity(request: Request):
+    """Wait without occupying a thread or connection. Release on errors and cancellation too."""
+    state = request.app.state
+    slots = state.display_map_slots if request.query_params.get("detail") == "display" else state.full_map_slots
+    async with slots:
+        yield
+
+
+@router.get("/map-data", dependencies=[Depends(reserve_map_capacity, scope="function")])
 def get_map_data(
     request: Request,
+    latest_rentals: bool = Query(default=False),
     metric: str = Query(default="rent_burden_pct"),
     geography_type: str | None = Query(default=DEFAULT_GEOGRAPHY_TYPE, alias="type"),
     detail: Literal["full", "display"] = Query(
@@ -678,28 +742,38 @@ def get_map_data(
         raise HTTPException(status_code=400, detail=f"Unsupported metric: {metric}")
     normalized_type = normalize_geography_type(geography_type)
     cmhc = is_cmhc_metric(metric_key)
+    estimate_year = population.LATEST if year is None else year
+    is_estimate = metric_key == "population_estimate"
+    if is_estimate and (normalized_type != "municipality" or estimate_year not in population.YEARS):
+        raise HTTPException(422, "Choose a municipality and a published population estimate year.")
 
     # Census data is a single 2021 vintage, so the census metric join always
     # uses the latest census year regardless of the requested `year` (passing a
-    # non-2021 year previously emptied the map). The `year` param applies only to
-    # CMHC data, resolved separately via resolve_cmhc_year below.
+    # non-2021 year previously emptied the map). CMHC and July estimates
+    # have independent periods.
     metric_year = resolve_year(db, None)
     geometries = load_postgis_map_geometries(
         db, year=metric_year, detail=detail, geography_type=normalized_type,
     )
+    if detail == "display" and normalized_type and not geometries:
+        # SQLite and databases without a spatial column still verify the
+        # complete layer. Read JSON as text in batches so the ORM need not
+        # decode every full polygon when the published layer matches.
+        sources = (
+            db.query(Geography.geoid, cast(Geography.geometry, Text))
+            .join(Metric, Geography.geoid == Metric.geoid)
+            .filter(Metric.year == metric_year, Geography.type == normalized_type)
+            .yield_per(32)
+        )
+        geometries = matching_display(normalized_type, {
+            geoid: area_signature(source) for geoid, source in sources
+        })
     records = joined_records(
         db,
         metric_year,
         geography_type=normalized_type,
         include_geometry=not geometries,
     )
-    if detail == "display" and not geometries:
-        # SQLite (and databases without the spatial column) use the same
-        # published layer as PostGIS, verified against the actual polygons.
-        geometries = matching_display(normalized_type, {
-            geography.geoid: area_signature(json.dumps(geography.geometry, separators=(",", ":")))
-            for geography, _ in records
-        })
 
     # Always load CMHC data so the detail panel can display it regardless
     # of which metric the map is colored by.  When viewing a CMHC metric the
@@ -707,10 +781,9 @@ def get_map_data(
     # CMHC is supplemental on Census/transit maps: its absence must not hide
     # otherwise available geography data. CMHC maps still require that source.
     cmhc_year = resolve_cmhc_year(db, year if cmhc else None, required=cmhc)
-    cmhc_by_geoid: dict[str, CmhcMetric] = {
-        row.geoid: row
-        for row in db.query(CmhcMetric).filter(CmhcMetric.year == cmhc_year).all()
-    }
+    if metric_key in RENTAL_METRICS and year is None and cmhc_year == SURVEY_ONLY_YEAR - 1:
+        cmhc_year = SURVEY_ONLY_YEAR
+    cmhc_by_geoid = cmhc_rows(db, cmhc_year)
     municipality_name_to_geoid: dict[str, str] = {}
     tract_count_allocations: dict[str, dict[str, int | None]] = {}
     real_tract_cmhc: dict[str, CmhcTractMetric] = {}
@@ -755,7 +828,7 @@ def get_map_data(
             "bbox": geography.bbox,
             "geometry_source": geography.geometry_source,
             "metric": metric_key,
-            "metrics": serialize_metric(row),
+            "metrics": serialize_metric(row, estimate_year=estimate_year if is_estimate else population.LATEST),
         }
         if normalized_type == "census_tract" and geography.county:
             parent_geoid = municipality_name_to_geoid.get(geography.county)
@@ -776,6 +849,8 @@ def get_map_data(
                 allocated_counts=allocated_counts,
                 real_tract=real_row,
                 zone_name=zone,
+                tract_geoid=geography.geoid if is_tract_inherited else None,
+                latest_rentals=latest_rentals and not cmhc,
             )
             props["cmhc_metrics"] = metrics
             for candidate in CMHC_METRICS:
@@ -791,6 +866,8 @@ def get_map_data(
                 observed_sources[candidate].add(source)
 
         value = props.get("cmhc_metrics", {}).get(metric_key) if cmhc else metric_value(metric_key, row)
+        if is_estimate:
+            value = population.ESTIMATES.get(geography.geoid, {}).get(estimate_year)
         props["value"] = value
         # A very small 2016 denominator can flatten the growth scale. Keep
         # its actual value on the feature and exclude it only from the scale.
@@ -811,9 +888,11 @@ def get_map_data(
             }
         )
 
+    completed = available_cmhc_years(db)
+    rental_years = sorted(set(completed) | ({SURVEY_ONLY_YEAR} if SURVEY_ONLY_YEAR - 1 in completed else set()))
     metadata: dict[str, Any] = {
         "metric": metric_key,
-        "year": cmhc_year if cmhc else metric_year,
+        "year": estimate_year if is_estimate else cmhc_year if cmhc else metric_year,
         "cmhc_year": cmhc_year,
         "domain": {"min": min(values) if values else None, "max": max(values) if values else None},
         "geography_type": normalized_type,
@@ -823,7 +902,9 @@ def get_map_data(
             metric_sources=observed_sources.get(metric_key),
         ),
         "source": map_data_source(normalized_type, cmhc=cmhc, metric_key=metric_key),
-        "available_years": available_cmhc_years(db),
+        "available_years": completed,
+        "rental_years": rental_years,
+        "population_years": list(population.YEARS) if normalized_type == "municipality" else [],
         # All non-CMHC metrics share one client-side map payload. Keep the small
         # transit manifest on every response so local metric repainting never
         # loses the coverage disclosure.
@@ -873,6 +954,8 @@ def cmhc_survey_name(metric_key: str | None) -> str:
 
 
 def map_data_source(geography_type: str | None, cmhc: bool = False, metric_key: str | None = None) -> str:
+    if metric_key == "population_estimate":
+        return "Statistics Canada, July 1 population estimates on 2021 municipal boundaries. Table 17-10-0155-01."
     if metric_key and is_transit_metric(metric_key):
         return transit_data_source()
     if cmhc:
@@ -899,6 +982,12 @@ def data_quality(
     has_estimated_rent_burden: bool = False,
     metric_sources: set[str] | None = None,
 ) -> dict[str, str]:
+    if metric_key == "population_estimate":
+        if geography_type != "municipality":
+            return {"metric_status": "unavailable", "label": "Municipal data only",
+                    "description": "No tract estimates are published in this series."}
+        return {"metric_status": "official", "label": "Statistics Canada estimate",
+                "description": "July 1 estimates adjust for Census coverage. The 2025 estimate is preliminary."}
     if cmhc and metric_sources is not None and not metric_sources:
         return {
             "metric_status": "unavailable",
@@ -906,7 +995,17 @@ def data_quality(
             "description": "No observations are available for this measure and year.",
         }
     if cmhc and geography_type == "census_tract":
-        if metric_key in CMHC_REAL_TRACT_METRICS and metric_sources:
+        if (metric_key in CMHC_COUNT_METRICS and metric_key != "rental_universe"
+                and year is not None and year < 2023 and metric_sources == {"official"}):
+            return {
+                "metric_status": "official",
+                "label": "CMHC · 2016 tract boundaries",
+                "description": (
+                    "These historical counts use 2016 tracts. Only reviewed matches are shown. "
+                    "Use the geography filter to require an identical boundary."
+                ),
+            }
+        if metric_key in CMHC_COUNT_METRICS and metric_sources:
             if metric_sources == {"official"}:
                 return {
                     "metric_status": "official",
@@ -943,6 +1042,16 @@ def data_quality(
                     "The loaded tract data uses allocation estimates for this count. The "
                     "parent municipality's total is allocated by each tract's share of municipal "
                     "renter households, so values vary per tract."
+                ),
+            }
+        if metric_key in CMHC_ZONE_RATE_METRICS and metric_sources and "official" in metric_sources:
+            direct = metric_sources == {"official"}
+            return {
+                "metric_status": "official" if direct else "mixed",
+                "label": "CMHC tract survey" if direct else "Tract and wider-area survey data",
+                "description": (
+                    "CMHC publishes survey estimates for individual tracts where the sample allows."
+                    + ("" if direct else " Some values cover a survey zone or parent municipality.")
                 ),
             }
         if metric_key in CMHC_ZONE_RATE_METRICS and metric_sources and "survey_zone" in metric_sources:
@@ -982,6 +1091,12 @@ def data_quality(
             ),
         }
     if metric_key is not None and metric_key in TRANSIT_METRICS:
+        if geography_type != "census_tract":
+            return {
+                "metric_status": "unavailable",
+                "label": "Census tracts only",
+                "description": "Transit access scores and nearby route counts are calculated for census tracts only.",
+            }
         return transit_data_quality()
     if metric_key in {"affordability_index", "rent_to_income_ratio", "population_growth_pct"}:
         return {

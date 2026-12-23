@@ -1,4 +1,5 @@
 import { formatMetric, getMetricLabel } from "@/lib/api";
+import { gradeText, isStartsBreakdown, isSurveyMeasure, rentSource } from "@/lib/observation-scope";
 import type { CmhcMetricValues, MetricFieldStatus, MetricKey, MetricQuality, MetricValues } from "@/types";
 
 export function safeJsonParse<T>(raw: unknown, fallback: T): T {
@@ -44,7 +45,8 @@ export function buildTooltipHtml(
   const fieldStatus = metrics?.data_quality?.[metric as keyof MetricQuality] as
     | MetricFieldStatus
     | undefined;
-  const note =
+  let provenance = "";
+  let note =
     value !== null && Array.isArray(cmhc?.rms_cautions) && cmhc.rms_cautions.includes(metric)
       ? " (CMHC grade D · use with caution)"
     : fieldStatus === "estimated"
@@ -55,9 +57,34 @@ export function buildTooltipHtml(
         ? " (low confidence)"
         : "";
 
+  if (value !== null && cmhc && isSurveyMeasure(metric)) {
+    const source = rentSource(cmhc, metric);
+    const scope = source === "official" ? "This tract" : source === "survey_zone" ? "Survey zone"
+      : source === "inherited_municipality" ? "Parent municipality" : "";
+    const context = [scope, gradeText(cmhc, metric)].filter(Boolean).join(" · ");
+    note = "";
+    provenance = context;
+  }
+  if (value !== null && cmhc && (isStartsBreakdown(metric) || metric === "housing_starts_total" || metric === "housing_completions" ||
+      metric === "units_under_construction" || metric === "unabsorbed_units" || metric === "rental_universe")) {
+    const source = metric === "housing_starts_total" ? cmhc.starts_source :
+      metric === "housing_completions" ? cmhc.completions_source : cmhc[`${metric}_source`];
+    if (source === "estimated" || source === "estimated_parent") note = " (estimated)";
+    if (source === "official" && metric !== "rental_universe" && cmhc.construction_boundary_match === false) {
+      provenance = "2016 tract boundaries";
+    }
+  }
+  if (value === null && cmhc?.rms_suppressed?.includes(metric)) {
+    provenance = "Withheld by CMHC";
+  }
+  if (value !== null && metric === "population_estimate" && metrics?.population_estimate_year) {
+    const year = metrics.population_estimate_year;
+    note = ` (July ${year}${year === 2025 ? " · preliminary" : ""})`;
+  }
   return [
     `<div class="civic-map-popup__name">${escapeHtml(name)}</div>`,
     `<div class="civic-map-popup__metric">${escapeHtml(getMetricLabel(metric))}</div>`,
-    `<div class="civic-map-popup__value">${escapeHtml(formatMetric(metric, value))}${escapeHtml(note)}</div>`
+    `<div class="civic-map-popup__value">${escapeHtml(formatMetric(metric, value))}${escapeHtml(note)}</div>`,
+    provenance ? `<div class="civic-map-popup__scope">${escapeHtml(provenance)}</div>` : ""
   ].join("");
 }

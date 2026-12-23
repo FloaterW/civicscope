@@ -8,6 +8,7 @@ export type MetricKey =
   | "median_rent"
   | "rent_burden_pct"
   | "population"
+  | "population_estimate"
   | "population_growth_pct"
   | "affordability_index"
   | "rent_to_income_ratio"
@@ -62,6 +63,10 @@ export type MetricValues = {
   median_income: number | null;
   median_rent: number | null;
   population: number | null;
+  /** July 1 counts on 2021 municipal boundaries. Separate from the Census series. */
+  population_estimates?: Record<number, number> | null;
+  population_estimate?: number | null;
+  population_estimate_year?: number | null;
   previous_population: number | null;
   population_growth_pct: number | null;
   renter_households: number | null;
@@ -84,10 +89,34 @@ export type MetricValues = {
   data_quality?: MetricQuality;
 };
 
-export type CmhcMetricValues = {
+export type RmsGrade = "A" | "B" | "C" | "D";
+export type RmsField = MetricKey | "same_sample_rent_change_pct";
+export type ChangeStatus = "published" | "not_significant" | "suppressed";
+
+export type InventoryDiscrepancy = {
+  level: "CSD" | "CMA";
+  geoid: string;
   year: number;
+  month: number;
+  metric: "units_under_construction" | "unabsorbed_units";
+  tract_sum: number;
+  published_total: number;
+  difference: number;
+};
+
+export type CmhcMetricValues = {
+  inventory_discrepancies?: InventoryDiscrepancy[];
+  year: number;
+  rental_year?: number;
+  construction_year?: number | null;
+  construction_boundary_match?: boolean | null;
+  local_only?: boolean;
+  rms_grades?: Partial<Record<RmsField, RmsGrade>>;
+  rms_suppressed?: MetricKey[];
+  same_sample_rent_change_pct?: number | null;
+  same_sample_rent_change_status?: ChangeStatus | null;
   /** Individual October survey fields marked grade D by CMHC. */
-  rms_cautions?: MetricKey[];
+  rms_cautions?: RmsField[];
   vacancy_rate: number | null;
   average_rent_total: number | null;
   average_rent_bachelor: number | null;
@@ -121,11 +150,21 @@ export type CmhcMetricValues = {
   survey_zone?: string | null;
   vacancy_rate_source?: CmhcRmsSource | null;
   average_rent_total_source?: CmhcRmsSource | null;
+  average_rent_bachelor_source?: CmhcRmsSource | null;
+  average_rent_1br_source?: CmhcRmsSource | null;
+  average_rent_2br_source?: CmhcRmsSource | null;
+  average_rent_3br_plus_source?: CmhcRmsSource | null;
+  housing_starts_single_source?: CmhcCountSource | null;
+  housing_starts_semi_source?: CmhcCountSource | null;
+  housing_starts_row_source?: CmhcCountSource | null;
+  housing_starts_apartment_source?: CmhcCountSource | null;
+  units_under_construction_source?: CmhcCountSource | null;
+  unabsorbed_units_source?: CmhcCountSource | null;
   other_rms_source?: CmhcRmsSource;
 };
 
 export type CmhcCountSource = "official" | "estimated_parent" | "estimated";
-export type CmhcRmsSource = "municipality" | "survey_zone" | "inherited_municipality";
+export type CmhcRmsSource = "official" | "municipality" | "survey_zone" | "inherited_municipality";
 
 export type Geography = {
   id: number;
@@ -164,6 +203,9 @@ export type MapData = {
     };
     geography_type: GeographyLevel;
     available_years?: number[];
+    rental_years?: number[];
+    population_years?: number[];
+    local_only?: boolean;
     data_quality: {
       metric_status: MapMetricStatus;
       label: string;

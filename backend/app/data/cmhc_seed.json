@@ -11,7 +11,7 @@
       2024,
       2025
     ],
-    "fetched_at": "2026-12-18T16:24:10.341598+00:00",
+    "fetched_at": "2026-12-23T15:19:13.368603+00:00",
     "coverage": {
       "expected_rows": 200,
       "actual_rows": 200,
@@ -39,9 +39,8 @@
       "Source is the CMHC Housing Market Information Portal (HMIP ExportTable endpoint).",
       "RMS uses table 2.1.31.4, October Row / Apartment by census subdivision.",
       "CSD definitions follow the 2016 Census for 2018-20 and the 2021 Census for 2021-25.",
-      "Tables 1.1.1, 1.2.2, 1.2.3 and 1.2.4 were queried per CSD (municipality).",
-      "Housing starts are annual totals (Jan-Dec YTD).",
-      "Completions require twelve valid months or four valid quarters. Incomplete years remain missing.",
+      "Tables 1.2.1 through 1.2.4 were queried per CSD (municipality) within survey scope.",
+      "Starts and completions require twelve valid months or four valid quarters. Incomplete years remain missing.",
       "Each bedroom rent is the published municipal value. Suppressed and missing cells remain null.",
       "Under construction is year-end inventory, measured in December or Q4.",
       "Unabsorbed units are completed homeowner and condominium units still unabsorbed at year-end.",

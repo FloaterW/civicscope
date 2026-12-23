@@ -149,12 +149,17 @@ def test_duplicate_or_invalid_tract_stock_stops_import(tmp_path, bad):
         load_tract_rentals(path)
 
 
-@pytest.mark.parametrize("year,count", [(2023, 716), (2024, 722), (2025, 725)])
+@pytest.mark.parametrize("year,count", [(2023, 716), (2024, 722), (2025, 725), (2026, 727)])
 def test_selected_tract_rental_count_is_either_published_or_missing(client, year, count):
     params = {"metric": "rental_universe", "type": "census_tract", "detail": "display", "year": year}
     payload = client.get("/api/map-data", params=params).json()
     assert payload["metadata"]["data_quality"]["metric_status"] == "official"
-    source = load_tract_rentals()
+    if year == 2026:
+        with (DATA / "cmhc_rms_observations.csv").open(encoding="utf-8", newline="") as f:
+            source = {(r["area"], int(r["year"])): int(r["rental_universe"])
+                      for r in csv.DictReader(f) if r["level"] == "census_tract"}
+    else:
+        source = load_tract_rentals()
     seen = 0
     features = {row["properties"]["geoid"]: row["properties"] for row in payload["features"]}
     assert len(features) == 1338
@@ -175,6 +180,7 @@ def test_selected_tract_rental_count_is_either_published_or_missing(client, year
 
 def test_earlier_tract_stocks_remain_labelled_and_municipal_survey_gaps_stay_empty(client):
     tract = client.get("/api/compare?type=census_tract&ids=5350200.01&year=2022").json()["items"][0]
+    assert tract["cmhc_metrics"]["allocated"] is True
     assert tract["cmhc_metrics"]["rental_universe_source"] == "estimated"
     municipal = client.get("/api/compare?ids=3519049,3520005&year=2025").json()["items"]
     by_id = {row["geoid"]: row["cmhc_metrics"] for row in municipal}
@@ -182,35 +188,44 @@ def test_earlier_tract_stocks_remain_labelled_and_municipal_survey_gaps_stay_emp
     assert by_id["3520005"]["rental_universe_source"] == "official"
 
 
-@pytest.mark.parametrize("year,metric,status,label", [
-    (2022, "average_rent_total", "estimated", "CMHC municipal value (inherited)"),
-    (2023, "average_rent_total", "zone", "CMHC survey-zone values"),
-    (2023, "vacancy_rate", "mixed", "CMHC survey-zone values + municipal fallback"),
-    (2024, "vacancy_rate", "zone", "CMHC survey-zone values"),
-    (2025, "average_rent_total", "zone", "CMHC survey-zone values"),
-    (2025, "vacancy_rate", "zone", "CMHC survey-zone values"),
-    (2025, "availability_rate", "unavailable", "No CMHC tract values"),
+@pytest.mark.parametrize("year,metric,direct,zone,municipal", [
+    (2022, "average_rent_total", 0, 0, 1256),
+    (2023, "average_rent_total", 198, 1127, 0),
+    (2023, "vacancy_rate", 174, 1099, 38),
+    (2024, "vacancy_rate", 163, 1138, 0),
+    (2025, "average_rent_total", 187, 1138, 0),
+    (2025, "vacancy_rate", 170, 1094, 0),
+    (2025, "availability_rate", 0, 0, 0),
+    (2026, "average_rent_total", 197, 1128, 0),
+    (2026, "vacancy_rate", 164, 1161, 0),
+    (2026, "average_rent_3br_plus", 79, 1150, 96),
 ])
-def test_only_actual_observations_contribute_to_zone_badge_and_domain(client, year, metric, status, label):
-    payload = client.get("/api/map-data", params={
+def test_actual_observations_determine_the_survey_badge_and_domain(client, year, metric, direct, zone, municipal):
+    response = client.get("/api/map-data", params={
         "type": "census_tract", "year": year, "metric": metric, "detail": "display",
-    }).json()
+    })
+    assert response.status_code == 200
+    payload = response.json()
     quality = payload["metadata"]["data_quality"]
     assert payload["metadata"]["metric_catalog"][metric]["data_quality"] == quality
+    status, label = (
+        ("mixed", "Tract and wider-area survey data") if direct
+        else ("estimated", "CMHC municipal value (inherited)") if municipal
+        else ("unavailable", "No CMHC tract values")
+    )
     assert (quality["metric_status"], quality["label"]) == (status, label)
     properties = [f["properties"] for f in payload["features"]]
     values = [p["value"] for p in properties if p["value"] is not None]
+    assert len(properties) == 1338
+    assert len(values) == direct + zone + municipal
     assert payload["metadata"]["domain"] == {"min": min(values, default=None), "max": max(values, default=None)}
     assert all(p["value"] == p["cmhc_metrics"][metric] for p in properties)
-    if status == "unavailable":
-        assert values == []
-        return
-    sources = {p["cmhc_metrics"][metric + "_source"] for p in properties if p["value"] is not None}
-    assert sources == {
-        "mixed": {"survey_zone", "inherited_municipality"},
-        "zone": {"survey_zone"},
-        "estimated": {"inherited_municipality"},
-    }[status]
+    sources = Counter(p["cmhc_metrics"][metric + "_source"] for p in properties if p["value"] is not None)
+    assert sources == Counter(official=direct, survey_zone=zone, inherited_municipality=municipal)
+    for p in properties:
+        row = p["cmhc_metrics"]
+        assert (metric in row["rms_grades"]) == (p["value"] is not None)
+        assert (metric in row["rms_cautions"]) == (row["rms_grades"].get(metric) == "D")
 
 
 @pytest.mark.parametrize("level", ["census_tract", "municipality"])

@@ -106,6 +106,22 @@ describe("choropleth classes", () => {
     expect(JSON.stringify(expression)).not.toContain("29580");
   });
 
+  it("excludes small-base growth inside the range without losing the observation", () => {
+    const data = mapData([0, 1.4, 2.1, 2.2, 3.1, 5.9, null], "population_growth_pct");
+    data.metadata.domain = { min: 0, max: 5.9 };
+    const flagged = data.features[1].properties;
+    flagged.metrics = { data_quality: { population_growth_pct: "low_confidence" } } as typeof flagged.metrics;
+    const scale = buildChoroplethScale(data);
+    expect(scale.classes.map(band => band.lower)).toEqual([0, 2.1, 2.2, 3.1, 5.9]);
+    expect(scale).toMatchObject({ availableCount: 6, noDataCount: 1 });
+    expect(flagged.value).toBe(1.4);
+    expect(JSON.stringify(choroplethColorExpression(data))).not.toContain("1.4");
+
+    // The same feature's other indicators remain eligible.
+    data.metadata.metric = "vacancy_rate";
+    expect(buildChoroplethScale(data).classes[1].lower).toBe(1.4);
+  });
+
   it("keeps a distinct positive class when sparse counts tie at zero", () => {
     const data = mapData([0, 0, 0, 0, 0, 0, 0, 0, 0, 10], "housing_starts_total");
     data.metadata.domain = { min: 0, max: 10 };

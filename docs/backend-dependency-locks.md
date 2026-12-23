@@ -59,11 +59,34 @@ before merging. If a proposal drops a platform or crosses an input bound,
 review the upstream changes and regenerate both locks with the commands above.
 Only widen bounds deliberately.
 
-Update `pdfplumber` and its exact `pdfminer.six` requirement together. On Linux,
-resolve the runner lock without the installed environment before extracting
-reports. Rebuild the historical archive and examine any differences, even when
-only a transitive reader dependency changed. See the
-[December compatibility review](dependencies-2026-12-18.md).
+The optional TRREB reader uses positioned text from `pdfminer.six`. Keep its
+image extra disabled. On December 23 the [GitHub advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+and [PyPI data](https://pypi.org/pypi/pillow/13.0.0/json) listed no patched
+release for CVE-2026-137940. The old [PDF wrapper](https://pypi.org/pypi/pdfplumber/0.11.11/json)
+required Pillow and a rendering library. Removing that wrapper eliminated
+both dependencies while retaining the same locked text decoder.
+
+Use a clean CPython 3.12 Linux x86-64 environment to check the optional
+reader. From `backend`, run
+
+```sh
+python -m pip install --only-binary=:all: --require-hashes -r etl/trreb-runner-requirements.txt
+python -m unittest discover -s tests -p test_trreb_pdf.py -v
+```
+
+Both tests must run, including the generated two-page PDF. The audit of
+the runtime, development and reader locks remains mandatory. Changes to
+the reader or its lock invalidate extraction fingerprints. Rebuild the
+[historical archive](phase4-trreb.md) with the backend dependencies present
+and examine any differences, even after a transitive dependency update.
+
+The December 23 review fetched the 110 pinned reports and compared two
+isolated builds, one with each reader. The 116 tables contained identical
+values across 3,649 resale rows, 1,081 rental rows, 4,324 bedroom rows and
+32 quality findings. The comparison excluded timestamps and reader
+fingerprints. All 1,950 historical resale observations matched the reviewed
+archive. The 2026 resale and full rental exports were byte-identical to
+the published files. All three dependency audits passed on Linux.
 
 Python minor/major Docker upgrades and Node type majors beyond the Node 22
 runtime require a deliberate compatibility migration rather than an automatic

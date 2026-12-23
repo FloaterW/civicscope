@@ -32,6 +32,7 @@ VALID_METRICS = {
     "median_rent",
     "rent_burden_pct",
     "population",
+    "population_estimate",
     "population_growth_pct",
     "affordability_index",
     "rent_to_income_ratio",
@@ -187,6 +188,9 @@ def build_metric_quality(row: Any) -> dict[str, str]:
 
 def metric_value(metric: str, row: Any) -> float | int | None:
     metric_key = normalize_metric_name(metric)
+    if metric_key == "population_estimate":
+        from app.services.population import ESTIMATES, LATEST
+        return ESTIMATES.get(row.geoid, {}).get(LATEST)
     if metric_key == "rent_to_income_ratio":
         return calculate_rent_to_income_ratio(row.median_rent, row.median_income)
     if metric_key == "population_growth_pct":

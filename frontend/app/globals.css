@@ -282,7 +282,8 @@ html[data-opening-area] [data-url-state-ready="false"] #selected-geography-detai
   color: var(--civic-ink);
 }
 
-.civic-map-popup__metric {
+.civic-map-popup__metric,
+.civic-map-popup__scope {
   margin-top: 2px;
   font-size: 11px;
   color: var(--civic-muted);
@@ -293,6 +294,42 @@ html[data-opening-area] [data-url-state-ready="false"] #selected-geography-detai
   font-size: 12px;
   font-weight: 500;
   color: var(--civic-teal);
+}
+
+/* On phones the area spans the row, leaving room for all three figures.
+   Keep one table and one set of keyboard controls at every size. */
+@container trend-values (max-width: 365px) {
+  .trend-change-table,
+  .trend-change-table thead,
+  .trend-change-table tbody {
+    display: block;
+  }
+
+  .trend-change-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.3fr;
+    align-items: center;
+    padding-block: 0.45rem;
+  }
+
+  .trend-change-table thead th:first-child {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .trend-change-table tbody th {
+    grid-column: 1 / -1;
+    padding: 0 0 0.3rem;
+  }
+
+  .trend-change-table tr > :not(:first-child) {
+    max-width: none;
+    padding-left: 0;
+  }
+
+  .trend-change-table tr > :nth-child(2) {
+    text-align: left;
+  }
 }
 
 /* Skeleton shimmer */

@@ -31,10 +31,9 @@ updates:
       - "requirements.in"
       - "requirements-dev.in"
     groups:
-      # pdfplumber pins one exact pdfminer.six release, whose version is a date.
-      # Keep them together even if that date looks like a major version bump.
+      # pdfminer.six uses date versions, which can look like major upgrades.
       trreb-pdf-readers:
-        patterns: ["pdfplumber", "pdfminer.six", "pdfminer-six"]
+        patterns: ["pdfminer.six", "pdfminer-six"]
       backend-dependencies:
         patterns: ["*"]
         update-types: ["minor", "patch"]

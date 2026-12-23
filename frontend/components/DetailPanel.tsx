@@ -6,10 +6,12 @@ import { Children, createContext, isValidElement, useCallback, useContext, type 
 import { formatMetric, getMetricLabel, isCmhcMetric } from "@/lib/api";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
 import type { ResaleViewState } from "@/lib/dashboard-url";
+import { gradeText, inventoryNote, INVENTORY, isStartsBreakdown, rentSource, START_TYPES } from "@/lib/observation-scope";
 import { selectionQuality } from "@/lib/selection-quality";
 import {
   transitAgencyNames,
   transitCoverageLabel,
+  transitCoverageNote,
   transitServicePeriod,
   transitSnapshotDate
 } from "@/lib/transit";
@@ -75,7 +77,7 @@ const TRANSIT_METRIC_KEYS = new Set(["transit_score", "transit_route_count"]);
 const SelectedMetric = createContext<MetricKey>("rent_burden_pct");
 
 function metricTopic(metric: MetricKey): string {
-  if (metric === "population" || metric === "population_growth_pct") return "population";
+  if (metric === "population" || metric === "population_estimate" || metric === "population_growth_pct") return "population";
   if (TRANSIT_METRIC_KEYS.has(metric)) return "transit";
   if (metric.startsWith("housing_") || metric === "units_under_construction" || metric === "unabsorbed_units") return "construction";
   return isCmhcMetric(metric) ? "rental" : "census";
@@ -88,17 +90,78 @@ function TopicSections({ children }: { children: ReactNode }) {
   return <div className="mt-4 space-y-3">{Children.toArray(children).sort((a, b) => priority(a) - priority(b))}</div>;
 }
 
-function ConstructionEstimates({ values }: { values: CmhcMetricValues }) {
-  const sources = [values.starts_source, values.completions_source];
-  const parentTract = sources.includes("estimated_parent");
-  const municipality = sources.includes("estimated") || values.units_under_construction != null
-    || values.unabsorbed_units != null;
-  if (!parentTract && !municipality) return null;
+function ConstructionNotes({ values }: { values: CmhcMetricValues }) {
+  const sources = [values.starts_source, values.completions_source,
+    values.units_under_construction_source, values.unabsorbed_units_source];
+  const notes = [];
+  if (values.construction_boundary_match === false) {
+    notes.push(values.local_only
+      ? "The 2016 tract boundary differs or could not be verified. Historical counts are hidden."
+      : "Earlier counts use 2016 tract boundaries. They may cover a different area from the map.");
+  }
+  if (sources.includes("estimated_parent")) notes.push("Parent-tract estimates split a published count across tracts created in 2021.");
+  if (sources.includes("estimated")) notes.push("Estimates from municipal totals use each tract’s share of renter households.");
+  if (values.local_only && values.year < 2023) notes.push("Allocated counts are hidden.");
+  return notes.length ? <p className="mt-2 text-xs leading-5 text-civic-muted">{notes.join(" ")}</p> : null;
+}
+
+function StartsBreakdown({ values, level }: { values: CmhcMetricValues; level: GeographyLevel }) {
+  const labels = ["Single-detached", "Semi-detached", "Row", "Apartment and other"];
+  const selected = useContext(SelectedMetric);
+  const complete = START_TYPES.every(field => values[field] != null && values[`${field}_source`] === "official") &&
+    START_TYPES.reduce((total, field) => total + (values[field] ?? 0), 0) === values.housing_starts_total;
+  if (isStartsBreakdown(selected)) {
+    if (!complete) return (
+      <div className="mb-3">
+        <MetricLine label={getMetricLabel(selected)} value="Not available" metricKey={selected}
+          sourceLabel={values.local_only ? "No direct count for the mapped tract" : "No verified breakdown for this area and year"} />
+      </div>
+    );
+    return (
+      <div className="mb-3">
+        <p className="mb-2 text-xs font-medium text-civic-muted">Starts by dwelling type</p>
+        <div className="statistic-grid text-sm">
+          {START_TYPES.map((field, index) => (
+            <MetricLine key={field} label={labels[index]} metricKey={field}
+              cmhcSource={cmhcSourceFor(values[`${field}_source`], level)} value={formatMetric(field, values[field])} />
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (!complete) return null;
   return (
-    <p className="mt-2 text-xs leading-5 text-civic-muted">
-      {parentTract && "Parent-tract estimates split a published count across tracts created in 2021. "}
-      {municipality && "Estimates from municipal totals use each tract’s share of renter households."}
-    </p>
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer rounded-xs font-medium text-civic-teal focus-visible:outline-2">Starts by dwelling type</summary>
+      <dl className="mt-2 divide-y divide-civic-line">
+        {START_TYPES.map((field, index) => (
+          <div className="flex justify-between gap-4 py-1" key={field}>
+            <dt className="text-civic-muted">{labels[index]}</dt>
+            <dd className="font-medium tabular-nums">{formatMetric(field, values[field])}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function PopulationEstimate({ metrics }: { metrics: MetricValues }) {
+  const year = metrics.population_estimate_year;
+  if (!year || metrics.population_estimate == null) return null;
+  const previous = metrics.population_estimates?.[year - 1];
+  const growth = previous ? (metrics.population_estimate / previous - 1) * 100 : null;
+  return (
+    <>
+      <div className="mb-2 statistic-grid text-sm [&>*:only-child]:col-span-full">
+        <MetricLine label="Population estimate" metricKey="population_estimate"
+          value={formatMetric("population_estimate", metrics.population_estimate)}
+          sourceLabel={`July 1, ${year}${year === 2025 ? " · preliminary" : ""}`} />
+        {growth != null && <MetricLine label="Annual change" value={`${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`}
+          sourceLabel={`July ${year - 1} to July ${year}`} />}
+      </div>
+      <p className="mb-3 text-xs leading-5 text-civic-muted">Statistics Canada adjusts July estimates for census coverage and population changes. Compare them with other July estimates.</p>
+      <p className="mb-2 text-xs font-medium text-civic-ink">2021 Census</p>
+    </>
   );
 }
 
@@ -118,6 +181,8 @@ function TopicSection({ topic, title, period, children }: { topic: string; title
 export function DetailPanel({ resaleView, onResaleViewChange, geography, metric, geographyLevel, cmhcMetrics, cmhcLoading = false, cmhcError = false, onRetryCmhc, cmhcYear, transitSnapshot, onFindArea, onClear }: Props) {
   const metrics = geography?.metrics;
   const quality = metrics?.data_quality;
+  const rentalYear = cmhcMetrics?.rental_year ?? cmhcYear;
+  const estimate = geographyLevel === "municipality" && metrics?.population_estimate != null && metrics.population_estimate_year;
   const selectedQuality = cmhcLoading && isCmhcMetric(metric)
     ? null
     : selectionQuality(metric, geographyLevel, metrics, cmhcError ? null : cmhcMetrics);
@@ -140,7 +205,8 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
   }, [geography, geographyLevel, metrics, cmhcMetrics, cmhcYear, transitSnapshot, exportUnavailable]);
   if (!geography) {
     const description = TRANSIT_METRIC_KEYS.has(metric) ? transitCopy[geographyLevel]
-      : isCmhcMetric(metric) ? cmhcCopy[geographyLevel] : censusCopy[geographyLevel];
+      : isCmhcMetric(metric) ? cmhcCopy[geographyLevel] : metric === "population_estimate"
+        ? "Explore July 1 population estimates for each municipality." : censusCopy[geographyLevel];
     return (
       <section data-testid="detail-panel" className="flex items-center gap-3 rounded-lg border border-civic-line bg-civic-panel px-4 py-3 shadow-panel xl:h-full">
         <div className="hidden size-10 shrink-0 place-items-center rounded-full bg-civic-surface text-civic-teal sm:grid">
@@ -241,15 +307,16 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
               </p>
             )}
           </TopicSection>
-          <TopicSection topic="population" title="Population & growth" period="2021 Census">
+          <TopicSection topic="population" title="Population & growth" period={estimate ? `July ${estimate} · 2021 Census` : "2021 Census"}>
+            {estimate && metrics ? <PopulationEstimate metrics={metrics} /> : null}
             <div className="statistic-grid text-sm">
               <MetricLine label="Population" value={formatMetric("population", metrics?.population)} status={quality?.population} metricKey="population" />
               <MetricLine label="Population growth" value={formatMetric("population_growth_pct", metrics?.population_growth_pct)} status={quality?.population_growth_pct} metricKey="population_growth_pct" />
             </div>
-            <p className="mt-2 text-xs leading-5 text-civic-muted">Growth compares the 2016 and 2021 Census populations; it is not an annual growth rate.</p>
+            <p className="mt-2 text-xs leading-5 text-civic-muted">Population growth compares the 2016 and 2021 Census counts over five years.</p>
             {quality?.population_growth_pct === "low_confidence" && (
               <p className="mt-2 text-xs leading-5 text-amber-700 dark:text-amber-400">
-                Population growth computed off a very small 2016 base; treat the percentage with caution.
+                Fewer than 100 residents were counted in 2016. Treat the growth percentage with caution.
               </p>
             )}
           </TopicSection>
@@ -263,11 +330,11 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
           {TRREB_MODE !== "disabled" && geographyLevel === "municipality" && (
             <TrrebResaleSection geoid={geography.geoid} view={resaleView} onViewChange={onResaleViewChange} />
           )}
-          <TopicSection topic="rental" title="Rental market" period={cmhcYear ? `Oct ${cmhcYear} · CMHC` : "CMHC"}>
+          <TopicSection topic="rental" title="Rental market" period={rentalYear ? `Oct ${rentalYear} · CMHC` : "CMHC"}>
               {cmhcLoading || cmhcError ? (
                 <p role="status" className="text-sm text-civic-muted">{cmhcLoading ? "Loading rental data…" : "Rental data could not be loaded."}</p>
               ) : cmhcMetrics ? (
-                <CmhcRentalSection cmhcMetrics={cmhcMetrics} cmhcYear={cmhcYear} geographyLevel={geographyLevel} />
+                <CmhcRentalSection cmhcMetrics={cmhcMetrics} cmhcYear={rentalYear} geographyLevel={geographyLevel} />
               ) : metricTopic(metric) === "rental" ? (
                 <MetricLine label={getMetricLabel(metric)} value="Not available" metricKey={metric} sourceLabel="No rental value for this area/year" />
               ) : (
@@ -276,11 +343,15 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
                 </div>
               )}
           </TopicSection>
-          <TopicSection topic="construction" title="Housing construction" period={cmhcYear ? String(cmhcYear) : "CMHC"}>
+          <TopicSection topic="construction" title="Housing construction" period={cmhcMetrics?.construction_year === null
+            ? "Full year unavailable" : cmhcYear ? String(cmhcYear) : "CMHC"}>
               {cmhcLoading || cmhcError ? (
                 <p role="status" className="text-sm text-civic-muted">{cmhcLoading ? "Loading construction data…" : "Construction data could not be loaded."}</p>
+              ) : cmhcMetrics?.construction_year === null ? (
+                <p className="text-sm text-civic-muted">The {rentalYear} release covers October rentals. Choose a construction measure on the map for the latest complete year.</p>
               ) : cmhcMetrics ? (
                 <div>
+                  {isStartsBreakdown(metric) && <StartsBreakdown values={cmhcMetrics} level={geographyLevel} />}
                   <div className="statistic-grid text-sm">
                     <MetricLine
                       label="Starts"
@@ -294,11 +365,16 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
                       cmhcSource={cmhcSourceFor(cmhcMetrics.completions_source, geographyLevel)}
                       metricKey="housing_completions"
                     />
-                    <MetricLine label="Under construction" value={formatMetric("units_under_construction", cmhcMetrics.units_under_construction)} cmhcSource={geographyLevel === "census_tract" && cmhcMetrics.units_under_construction != null ? "estimated" : undefined} metricKey="units_under_construction" />
-                    <MetricLine label="Unabsorbed" value={formatMetric("unabsorbed_units", cmhcMetrics.unabsorbed_units)} cmhcSource={geographyLevel === "census_tract" && cmhcMetrics.unabsorbed_units != null ? "estimated" : undefined} metricKey="unabsorbed_units" />
+                    <MetricLine label="Under construction" value={formatMetric("units_under_construction", cmhcMetrics.units_under_construction)} cmhcSource={cmhcSourceFor(cmhcMetrics.units_under_construction_source, geographyLevel)} metricKey="units_under_construction" />
+                    <MetricLine label="Unabsorbed" value={formatMetric("unabsorbed_units", cmhcMetrics.unabsorbed_units)} cmhcSource={cmhcSourceFor(cmhcMetrics.unabsorbed_units_source, geographyLevel)} metricKey="unabsorbed_units" />
                   </div>
                   <p className="mt-2 text-xs leading-5 text-civic-muted">Starts and completions are calendar-year totals. Under construction and unabsorbed are December snapshots.</p>
-                  {geographyLevel === "census_tract" && <ConstructionEstimates values={cmhcMetrics} />}
+                  {INVENTORY.map(field => {
+                    const note = inventoryNote(cmhcMetrics, field);
+                    return note ? <p key={field} role="note" className="mt-2 text-xs leading-5 text-amber-800 dark:text-amber-300">{note}</p> : null;
+                  })}
+                  {!isStartsBreakdown(metric) && <StartsBreakdown values={cmhcMetrics} level={geographyLevel} />}
+                  {geographyLevel === "census_tract" && <ConstructionNotes values={cmhcMetrics} />}
                 </div>
               ) : metricTopic(metric) === "construction" ? (
                 <MetricLine label={getMetricLabel(metric)} value="Not available" metricKey={metric} sourceLabel="No construction value for this area/year" />
@@ -329,14 +405,12 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
                 />
               </div>
               <p className="mt-2 text-xs leading-5 text-civic-muted">
-                Routes with a stop in this tract or within 800 m. The score compares route counts across GTA tracts on a 0–100 scale.
+                Routes with a stop in this tract or within 800 m. The score compares route counts across GTA tracts on a 0–100 scale. Even a tract with some routes can score zero.
                 {transitServicePeriod(transitSnapshot) && ` Service dates from ${transitServicePeriod(transitSnapshot)}.`}
               </p>
               <p data-testid="transit-detail-coverage" className="mt-2 text-xs leading-5 text-civic-ink">
                 {transitCoverageLabel(transitSnapshot)}. Included: {transitAgencyNames(transitSnapshot?.included_agencies)}.
-                {transitSnapshot?.missing_agencies.length
-                  ? ` Not included: ${transitAgencyNames(transitSnapshot.missing_agencies)}.`
-                  : ""} Snapshot date: {transitSnapshotDate(transitSnapshot)}.
+                {" "}{transitCoverageNote(transitSnapshot)} Snapshot date: {transitSnapshotDate(transitSnapshot)}.
               </p>
             </TopicSection>
           )}
@@ -369,75 +443,82 @@ const rentByUnitMetrics: Array<{ key: keyof CmhcMetricValues; metricKey: MetricK
 function CmhcRentalSection({ cmhcMetrics, cmhcYear, geographyLevel }: { cmhcMetrics: CmhcMetricValues; cmhcYear?: number; geographyLevel: GeographyLevel }) {
   const selectedMetric = useContext(SelectedMetric);
   const marketFields = rentalMarketMetrics.filter((m) => cmhcMetrics[m.key] != null || m.metricKey === selectedMetric);
-  const unitFields = rentByUnitMetrics.filter((m) => cmhcMetrics[m.key] != null);
+  const unitFields = rentByUnitMetrics.filter(m => cmhcMetrics[m.key] != null || m.metricKey === selectedMetric);
+  const showingBedroom = unitFields.some(m => m.metricKey === selectedMetric);
   const hasUniverse = cmhcMetrics.rental_universe != null;
-  const hasRatesOrRents = unitFields.length > 0 || marketFields.some(m => cmhcMetrics[m.key] != null);
+  const hasRatesOrRents = [...unitFields, ...marketFields].some(m => cmhcMetrics[m.key] != null);
   const tract = geographyLevel === "census_tract";
-  const zoneRate = cmhcMetrics.vacancy_rate_source === "survey_zone" || cmhcMetrics.average_rent_total_source === "survey_zone";
+  const zoneRate = [...marketFields, ...unitFields].some(({ metricKey }) => rentSource(cmhcMetrics, metricKey) === "survey_zone");
+  const withheld = cmhcMetrics.rms_suppressed ?? [];
   function rentalSource(field: MetricKey) {
-    if (cmhcMetrics[field as keyof CmhcMetricValues] == null) return "Unavailable for this area/year";
-    const source = field === "vacancy_rate" ? cmhcMetrics.vacancy_rate_source
-      : field === "average_rent_total" ? cmhcMetrics.average_rent_total_source
-      : cmhcMetrics.other_rms_source;
-    const scope = tract ? (source === "survey_zone" ? "Survey zone" : "Parent municipality") : "";
-    const caution = cmhcMetrics.rms_cautions?.includes(field) ? "CMHC grade D · use with caution" : "";
-    return [scope, caution].filter(Boolean).join(" · ") || undefined;
+    if (cmhcMetrics[field as keyof CmhcMetricValues] == null) return withheld.includes(field)
+      ? "Withheld by CMHC" : cmhcMetrics.local_only ? "No direct tract figure" : "Unavailable for this area/year";
+    const source = rentSource(cmhcMetrics, field);
+    const scope = !tract ? "" : source === "official" ? "This tract"
+      : source === "survey_zone" ? "Survey zone" : source === "inherited_municipality" ? "Parent municipality" : "Source unconfirmed";
+    const grade = gradeText(cmhcMetrics, field);
+    if (!grade) return scope || undefined;
+    return <>{scope && `${scope} · `}<span className="inline-block">{grade}</span></>;
   }
 
+  const bedrooms = unitFields.length > 0 && (
+    <div className="statistic-grid my-2 text-sm [&>*:last-child:nth-child(odd)]:col-span-full">
+      {unitFields.map(m => (
+        <MetricLine key={m.key} label={m.label} metricKey={m.metricKey}
+          value={cmhcMetrics[m.key] == null ? "Not published" : formatMetric(m.metricKey, cmhcMetrics[m.key] as number)}
+          sourceLabel={rentalSource(m.metricKey)} />
+      ))}
+    </div>
+  );
   return (
     <div className="mt-4">
-      <p className="mb-2 text-xs leading-5 text-civic-muted">CMHC surveys purpose-built rentals, including existing tenants. Rents and vacancy rates are historical survey estimates. Small samples can reduce accuracy.</p>
       <p className="mb-2 text-xs leading-5 text-civic-muted">
         {cmhcYear ? `October ${cmhcYear} Rental Market Survey. ` : "Rental Market Survey. "}
-        {
-          !hasRatesOrRents && (hasUniverse || marketFields.length > 0)
-            ? "No published rate or rent for this area and year."
-            : tract
-            ? zoneRate ? "See the source beside each rate and rent." : "Rates and rents cover the parent municipality."
-            : cmhcMetrics.survey_zone
-              ? "shared survey-zone values"
-              : undefined
-        }
+        CMHC surveys purpose-built rentals, including existing tenants.
+        {tract && (cmhcMetrics.local_only ? " Only direct tract figures are shown." : " Check the area beside each figure.")}
       </p>
-      {marketFields.length > 0 || hasUniverse ? (
+      {showingBedroom && bedrooms}
+      {marketFields.length > 0 || hasUniverse || selectedMetric === "rental_universe" ? (
         <div className="statistic-grid text-sm [&>*:last-child:nth-child(odd)]:col-span-full">
           {marketFields.map((m) => (
             <MetricLine key={m.key} label={m.label} value={cmhcMetrics[m.key] == null ? "Not published" : formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} metricKey={m.metricKey}
               sourceLabel={rentalSource(m.metricKey)} />
           ))}
-          {hasUniverse && (
+          {(hasUniverse || selectedMetric === "rental_universe") && (
             <MetricLine
               label="Rental universe"
-              value={formatMetric("rental_universe", cmhcMetrics.rental_universe)}
+              value={hasUniverse ? formatMetric("rental_universe", cmhcMetrics.rental_universe) : "Not published"}
               metricKey="rental_universe"
-              sourceLabel={tract ? cmhcMetrics.rental_universe_source === "official" ? "Published tract count" : "Estimated from municipality" : undefined}
+              sourceLabel={!hasUniverse ? "No unit count for this area" : tract ? cmhcMetrics.rental_universe_source === "official" ? "Published tract count" : "Estimated from municipality" : undefined}
             />
           )}
         </div>
-      ) : (
-        <p className="text-xs text-civic-muted">{cmhcMetrics.rms_surveyed ? "Rental figures are suppressed or not published for this area and year." : "CMHC has no published municipal rental figures for this area and year."}</p>
+      ) : showingBedroom ? null : (
+        <p className="text-xs text-civic-muted">{cmhcMetrics.local_only ? "No direct figures were published for this tract. Clear the geography filter to see available wider-area data." : cmhcMetrics.rms_surveyed ? "Rental figures are suppressed or not published for this area and year." : "CMHC has no published municipal rental figures for this area and year."}</p>
       )}
-      {unitFields.length > 0 && (
-        <div className="mt-2 statistic-grid text-sm [&>*:last-child:nth-child(odd)]:col-span-full">
-          {unitFields.map((m) => (
-            <MetricLine key={m.key} label={m.label} value={formatMetric(m.metricKey, cmhcMetrics[m.key] as number)} sourceLabel={rentalSource(m.metricKey)} />
-          ))}
-        </div>
+      {!showingBedroom && bedrooms}
+      {hasRatesOrRents && Object.keys(cmhcMetrics.rms_grades ?? {}).length > 0 && (
+        <p className="mt-2 text-xs leading-5 text-civic-muted">CMHC reliability ranges from A (excellent) to D (use with caution).</p>
       )}
-      {geographyLevel === "municipality" && cmhcMetrics.survey_zone && marketFields.length > 0 && (
-        <p data-testid="survey-zone-note" className="mt-2 text-xs leading-5 text-civic-muted">
-          CMHC surveys this municipality as part of the <strong>{cmhcMetrics.survey_zone}</strong>{" "}
-          rental market zone, so these rental values are shared across those municipalities
-          (CMHC&apos;s survey granularity, not duplicated data).
+      {!tract && cmhcMetrics.same_sample_rent_change_status && (
+        <p className="mt-2 text-xs leading-5 text-civic-muted">
+          Rent change in buildings surveyed both years{" · "}
+          <strong className="text-civic-ink">{cmhcMetrics.same_sample_rent_change_status === "not_significant"
+            ? "Not statistically significant" : cmhcMetrics.same_sample_rent_change_pct == null
+              ? "Withheld" : `${cmhcMetrics.same_sample_rent_change_pct > 0 ? "+" : ""}${cmhcMetrics.same_sample_rent_change_pct.toFixed(1)}%`}</strong>
+          {cmhcMetrics.same_sample_rent_change_pct != null && ` · ${gradeText(cmhcMetrics, "same_sample_rent_change_pct")}`}
         </p>
+      )}
+      {tract && !cmhcMetrics.local_only && withheld.some(key => cmhcMetrics[key as keyof CmhcMetricValues] != null) && (
+        <p className="mt-2 text-xs leading-5 text-civic-muted">CMHC withheld some tract figures. Where available, the cards identify a wider area for those values.</p>
       )}
       {tract && zoneRate && cmhcMetrics.survey_zone && hasRatesOrRents && (
         <p data-testid="survey-zone-note" className="mt-2 text-xs leading-5 text-civic-muted">
           The <strong>{cmhcMetrics.survey_zone}</strong> CMHC survey zone covers several tracts.
-          Bedroom rents refer to the parent municipality when available.
+          Only figures marked “Survey zone” cover that area.
         </p>
       )}
-      {tract && !hasUniverse && hasRatesOrRents && (
+      {tract && !hasUniverse && hasRatesOrRents && selectedMetric !== "rental_universe" && (
         <p className="mt-2 text-xs leading-5 text-civic-muted">No rental unit count is available for this tract and survey year.</p>
       )}
     </div>
@@ -522,7 +603,7 @@ function MetricLine({
   value: string;
   status?: MetricFieldStatus;
   cmhcSource?: CmhcCountSource;
-  sourceLabel?: string;
+  sourceLabel?: ReactNode;
   metricKey?: string;
 }) {
   const selected = useContext(SelectedMetric) === metricKey;

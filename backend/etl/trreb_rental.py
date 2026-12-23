@@ -154,9 +154,8 @@ def rental_rows(page, period, *, candidate=False):
 
 
 def parse_rental(path, period, *, candidate=False):
-    import pdfplumber
-    with pdfplumber.open(path) as document:
-        return rental_rows(document.pages[1], period, candidate=candidate)
+    from .trreb_pdf import report_page
+    return rental_rows(report_page(path, 2), period, candidate=candidate)
 
 
 def import_rental(db, root, entry):

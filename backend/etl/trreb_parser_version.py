@@ -6,7 +6,8 @@ from pathlib import Path
 def parser_version(family):
     # Extraction depends on the PDF reader as well as the local adapters.
     # Include its reviewed lock even on machines that only verify results.
-    files = ['trreb_parser_version.py', 'trreb-runner-requirements.txt', 'pilot_trreb.py', 'trreb_history.py']
+    files = ['trreb_parser_version.py', 'trreb-runner-requirements.txt', 'trreb_pdf.py',
+             'pilot_trreb.py', 'trreb_history.py']
     if family in {'rental', 'resale_annual'}:
         files += ['trreb_tables.py', 'trreb_rental.py' if family == 'rental' else 'trreb_annual.py']
     elif family != 'resale':

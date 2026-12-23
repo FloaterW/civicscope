@@ -92,11 +92,16 @@ describe("buildGeographyExportRows", () => {
     expect(rows.find((row) => row[0] === "Rental universe")?.[3]).toContain("CMHC Rental Market Survey");
   });
 
-  it("explains the December construction inventory and how tract estimates are assigned", () => {
+  it("explains historical boundaries and distinguishes published December inventory from legacy allocations", () => {
     const definition = getMetricDefinition("units_under_construction");
     expect(definition?.source).toBe("CMHC Starts and Completions Survey (SCSS)");
     expect(definition?.definition).toContain("end of December");
-    expect(definition?.definition).toContain("renter households");
+    expect(definition?.definition).toContain("earlier tract boundaries");
+    expect(definition?.definition).not.toContain("renter households");
+    const official = buildGeographyExportRows("census_tract", metrics, {
+      ...cmhc, units_under_construction_source: "official", units_under_construction: 0
+    }, 2023).find(row => row[0] === "Units under construction");
+    expect(official?.slice(1)).toEqual(["0", "December 2023", "CMHC Starts & Completions Survey — census tract", "Published tract value", "official"]);
     const row = buildGeographyExportRows("census_tract", metrics, cmhc, 2023)
       .find(row => row[0] === "Units under construction");
     expect(row?.[2]).toBe("December 2023");
@@ -108,7 +113,8 @@ describe("buildGeographyExportRows", () => {
     expect(definition?.source).toBe("CMHC Market Absorption Survey (MAS)");
     expect(definition?.definition).toContain("not yet been sold");
     expect(definition?.definition).toContain("December inventory");
-    expect(definition?.definition).toContain("allocated estimates");
+    expect(definition?.definition).toContain("earlier tract boundaries");
+    expect(definition?.definition).not.toContain("allocated estimates");
   });
 
   it("exports explicit periods, methods, and statuses", () => {
@@ -150,6 +156,15 @@ describe("buildGeographyExportRows", () => {
     expect(stock({ rental_universe: null, rental_universe_source: null }).slice(4)).toEqual(["Suppressed or unavailable", "unavailable"]);
   });
 
+  it("distinguishes a complete set of configured feeds from regional coverage", () => {
+    const snapshot: TransitSnapshot = { ...transitSnapshot, coverage_status: "complete", missing_agencies: [] };
+    const notes = () => buildGeographyExportRows("census_tract", metrics, undefined, undefined, snapshot)
+      .find(row => row[0] === "Transit snapshot coverage")?.[4];
+    expect(notes()).toContain("Burlington Transit is excluded");
+    snapshot.included_agencies = [...snapshot.included_agencies, { id: "burlington", name: "Burlington Transit" }];
+    expect(notes()).not.toContain("excluded");
+  });
+
   it("preserves genuine transit zeros as derived values", () => {
     const rows = buildGeographyExportRows(
       "census_tract",
@@ -167,7 +182,7 @@ describe("buildGeographyExportRows", () => {
       "partial",
       "2026-06-24",
       "Included agencies: TTC",
-      "Missing agencies: Brampton Transit",
+      "Brampton Transit and Burlington Transit are excluded. A zero route count refers only to the listed agencies.",
       "partial"
     ]);
   });

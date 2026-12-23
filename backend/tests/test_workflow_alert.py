@@ -89,6 +89,40 @@ def test_new_source_failure_not_hidden_by_existing_transit_incident(source_incid
     assert [issue["title"] for issue in issues] == ["Source verification - transit"]
 
 
+def test_supplemental_incident_recovers_only_after_every_family_member_is_checked(
+    source_incidents, monkeypatch, tmp_path
+):
+    module, issues, events = source_incidents
+    path = Path(__file__).resolve().parents[2] / "scripts/monitor.py"
+    spec = importlib.util.spec_from_file_location("source_monitor_test", path)
+    monitor = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(monitor)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    def reconcile(*overdue):
+        rows = [{"source": name, "check_status": "overdue" if name in overdue else "checked",
+                 "coverage": "complete" if name == "transit" else None} for name in monitor.SERIES]
+        checks = monitor.source_checks({"sources": rows})
+        assert monitor.report([{"check": "freshness", "source_checks": checks}]) == 0
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        module.source_alerts(json.loads(values["source_results"]))
+
+    reconcile("population", "rental_survey")
+    assert events == [("create", "Source verification - census"),
+                      ("create", "Source verification - cmhc"), ("close", module.LEGACY_SOURCE_TITLE)]
+    reconcile("population", "rental_survey", "construction")
+    reconcile("census", "construction")
+    assert len(events) == 3
+    reconcile("construction")
+    assert events[-1] == ("close", "Source verification - census")
+    assert [issue["title"] for issue in issues] == ["Source verification - cmhc"]
+    reconcile()
+    assert events[-1] == ("close", "Source verification - cmhc")
+    assert issues == []
+
+
 def test_endpoint_unavailability_never_resolves_source_or_legacy_incidents(source_incidents):
     module, issues, events = source_incidents
     module.source_alerts(dict.fromkeys(module.SOURCES, "unknown"))

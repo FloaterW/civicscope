@@ -173,6 +173,7 @@ def isolated_root(tmp_path, artifact_dirs, monkeypatch):
     import shutil
     root = tmp_path / "root"
     shutil.copytree(artifact_dirs[0], root / "app" / "data")
+    (root / "app/data/statcan_population.csv").write_text("sample\n")
     (root / "etl").mkdir()
     (root / "alembic").mkdir()
     (root / "alembic.ini").write_text("[alembic]\n")
@@ -241,12 +242,34 @@ def test_failed_refresh_retains_sanitized_evidence_without_publishing(isolated_r
 
 
 def test_validated_candidate_and_success_evidence_are_separate(isolated_root, tmp_path, monkeypatch):
-    monkeypatch.setattr(refresh.subprocess, "run", MagicMock())
+    run = MagicMock()
+    monkeypatch.setattr(refresh.subprocess, "run", run)
     output, evidence = tmp_path / "candidate", tmp_path / "diagnostics"
     refresh.refresh("census", output, evidence)
     assert (output / "demo_seed.json").is_file()
+    assert run.call_args.args[0][1:] == ["-m", "etl.verify_population"]
+    manifest = json.loads((output / "refresh_manifest.json").read_bytes())["sources"]
+    assert set(manifest) == {"census", "population"}
+    assert manifest["population"]["check_scope"]
+    name = "statcan_population.csv"
+    assert manifest["population"]["artifacts"][name] == {
+        "sha256": refresh.digest(output / name), "changed": False,
+    }
     assert json.loads((evidence / "refresh-diagnostics.json").read_text())["status"] == "validated-candidate"
     assert not (output / "refresh-diagnostics.json").exists()
+
+
+def test_failed_supplemental_check_prevents_release_of_primary_candidate(isolated_root, tmp_path, monkeypatch):
+    failure = subprocess.CalledProcessError(1, ["etl.verify_population"])
+    monkeypatch.setattr(refresh.subprocess, "run", MagicMock(side_effect=[None, None, failure]))
+    output, evidence = tmp_path / "candidate", tmp_path / "diagnostics"
+    with pytest.raises(subprocess.CalledProcessError):
+        refresh.refresh("census", output, evidence)
+    assert not output.exists()
+    state = json.loads((evidence / "refresh-diagnostics.json").read_bytes())
+    assert state["status"] == "failed"
+    assert state["steps"][-1]["command"] == "etl.verify_population"
+    assert state["steps"][-1]["status"] == "failed"
 
 
 def test_diagnostic_failure_preserves_original_refresh_error(isolated_root, tmp_path, monkeypatch, capsys):
@@ -408,8 +431,22 @@ def monitor():
     return module
 
 
+# Both the December 18 and December 23 default municipal summaries use the
+# latest complete construction year. The newer October-only survey does not.
+MUNICIPAL_SUMMARY = {"population": 6_711_985, "housing_starts_total": 27_633, "housing_completions": 38_087}
+SUMMARY_BYTES = json.dumps(MUNICIPAL_SUMMARY).encode()
+
+
+def test_monitor_covers_all_refresh_jobs_and_their_supplemental_checks(monitor):
+    assert monitor.SOURCE_GROUPS == {
+        job: (job, *refresh.SUPPLEMENT_CHECKS.get(job, {})) for job in refresh.ARTIFACTS
+    }
+    assert set(monitor.SERIES) == set(refresh.ARTIFACTS) | set(refresh.SUPPLEMENTAL)
+
+
 def test_monitor_recovers_cold_start_without_masking_retry(monitor, monkeypatch, tmp_path):
-    responses = iter([TimeoutError("sleeping"), (b'{"status":"ok"}', 0.2), (b'CivicScope', 0.1), (b'{"population":100}', 0.1), (b'{"geography_count":1363}', 0.1), (json.dumps(archive_response()).encode(), 0.1)])
+    responses = iter([TimeoutError("sleeping"), (b'{"status":"ok"}', 0.2), (b'CivicScope', 0.1),
+                      (SUMMARY_BYTES, 0.1), (b'{"geography_count":1363}', 0.1), (json.dumps(archive_response()).encode(), 0.1)])
     def read(url):
         result = next(responses)
         if isinstance(result, Exception):
@@ -438,7 +475,7 @@ def test_monitor_rejects_ambiguous_evidence_without_invalidating_other_sources(m
         duplicate, None, {"source": "cmhc", "check_status": "checked"}, duplicate,
         {"source": "transit", "check_status": "checked", "coverage": "unrecognized"},
     ]})
-    assert [monitor.source_verified(row) for row in checks] == [False, True, False]
+    assert {row["source"] for row in checks if monitor.source_verified(row)} == {"cmhc"}
     for rows in [None, {}, ["malformed"]]:
         assert all(row["status"] == "unknown" for row in monitor.source_checks({"sources": rows}))
 
@@ -448,7 +485,7 @@ def test_monitor_reports_persistent_invalid_content_and_continues(monitor, monke
         if url.endswith("/health"):
             return b'{"status":"degraded"}', 0.1
         if "summary" in url:
-            return b'{"population":100}', 0.1
+            return SUMMARY_BYTES, 0.1
         if "data-status" in url:
             return b'{"geography_count":1363}', 0.1
         if "trreb-archive" in url:
@@ -468,6 +505,59 @@ def archive_response():
     return {"geoid": "3520005", "period": "2025", "preview_only": False,
             "source_sha256": "a" * 64, "archive_sha256": "b" * 64,
             "median_price": 855000, "sales": 23196, "property_days": 44}
+
+
+def review_rows(status="checked", coverage="complete"):
+    return [
+        {"source": name, "check_status": status, "coverage": coverage if name == "transit" else None}
+        for name in ("census", "cmhc", "transit", "population", "rental_survey", "construction")
+    ]
+
+
+def check_municipal_summary(monitor, monkeypatch, summary):
+    responses = {
+        "https://api.example/health": b'{"status":"ok"}',
+        "https://frontend.example": b"CivicScope",
+        "https://api.example/api/summary?type=municipality": summary,
+        "https://api.example/api/data-status?detail=extended": json.dumps({
+            "geography_count": 1363, "sources": review_rows(),
+        }).encode(),
+        "https://frontend.example/api/trreb-archive/resale/3520005?year=2025": json.dumps(archive_response()).encode(),
+    }
+    monkeypatch.setattr(monitor, "read", lambda url: (responses[url], 0.1))
+    monkeypatch.setattr(monitor.time, "sleep", MagicMock())
+    return monitor.check("https://api.example", "https://frontend.example")
+
+
+def test_monitor_accepts_default_complete_year_summary_and_real_zeros(monitor, monkeypatch, client):
+    current = client.get("/api/summary?type=municipality")
+    zero = json.dumps({**MUNICIPAL_SUMMARY, "housing_starts_total": 0, "housing_completions": 0}).encode()
+    for body in (current.content, SUMMARY_BYTES, zero):
+        results = check_municipal_summary(monitor, monkeypatch, body)
+        assert all("error" not in result and not result["retried"] for result in results)
+
+
+@pytest.mark.parametrize("field", ["housing_starts_total", "housing_completions"])
+@pytest.mark.parametrize("value", [None, False, -1, 2.5, "3", pytest.param(..., id="missing")])
+def test_monitor_distinguishes_missing_construction_from_source_freshness(
+    monitor, monkeypatch, tmp_path, field, value
+):
+    payload = MUNICIPAL_SUMMARY.copy()
+    if value is ...:
+        del payload[field]
+    else:
+        payload[field] = value
+
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    results = check_municipal_summary(monitor, monkeypatch, json.dumps(payload).encode())
+    data = next(result for result in results if result["check"] == "data")
+    assert data["error"] == "ValueError" and data["attempts"] == 2
+    assert monitor.report(results) == 1
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert outputs["freshness_result"] == "success"
+    assert set(json.loads(outputs["source_results"]).values()) == {"success"}
 
 
 @pytest.mark.parametrize("status,headers,expected_calls", [
@@ -517,6 +607,7 @@ def test_monitor_limits_outage_requests_without_clearing_freshness(
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert values["freshness_result"] == "unknown"
     assert json.loads(values["source_results"]) == {name: "unknown" for name in monitor.SOURCES}
+    assert json.loads(values["source_checks"]) == []
     assert f"HTTP {status}" in summary.read_text(encoding="utf-8")
     assert summary.read_text(encoding="utf-8").count("NOT CHECKED after api_health") == 2
 
@@ -528,7 +619,7 @@ def test_monitor_limited_website_does_not_block_api_on_another_port(monitor, mon
         (b'{"status":"ok"}', 0.1),
         TimeoutError(),
         HTTPError("http://localhost:3000", 429, "private", {}, None),
-        (b'{"population":100}', 0.1),
+        (SUMMARY_BYTES, 0.1),
         (b'{"geography_count":1363}', 0.1),
     ])
     monkeypatch.setattr(monitor, "read", read)
@@ -548,7 +639,7 @@ def test_monitor_retries_one_failed_wake_then_checks_every_endpoint(monitor, mon
         HTTPError("https://api.example/health", 503, "private", {"X-Render-Routing": "hibernate-wake-error"}, None),
         (b'{"status":"ok"}', 0.1),
         (b"CivicScope", 0.1),
-        (b'{"population":100}', 0.1),
+        (SUMMARY_BYTES, 0.1),
         (b'{"geography_count":1363}', 0.1),
         (json.dumps(archive_response()).encode(), 0.1),
     ])
@@ -573,9 +664,8 @@ def test_monitor_preserves_http_status_without_sensitive_response(monitor, monke
 @pytest.mark.parametrize("status,expected", [("checked", "success"), ("overdue", "failure"), ("unknown", "failure")])
 def test_monitor_reports_freshness_separately_from_availability(monitor, monkeypatch, tmp_path, status, expected):
     def read(url):
-        payload = archive_response() if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1363,
-            "sources": [{"source": name, "check_status": status, "coverage": "complete" if name == "transit" else None}
-                        for name in ("census", "cmhc", "transit")]}
+        payload = archive_response() if "trreb-archive" in url else {"status": "ok", **MUNICIPAL_SUMMARY, "geography_count": 1363,
+            "sources": review_rows(status)}
         return (b"CivicScope" if url == "https://frontend.example" else json.dumps(payload).encode()), 0.1
     monkeypatch.setattr(monitor, "read", read)
     output = tmp_path / "outputs"
@@ -591,9 +681,8 @@ def test_monitor_reports_freshness_separately_from_availability(monitor, monkeyp
 def test_recent_partial_transit_keeps_only_its_source_incident_open(monitor, monkeypatch, tmp_path, coverage):
     def read(url):
         payload = archive_response() if "trreb-archive" in url else {
-            "status": "ok", "population": 100, "geography_count": 1363,
-            "sources": [{"source": name, "check_status": "checked", "coverage": coverage}
-                        for name in ("census", "cmhc", "transit")],
+            "status": "ok", **MUNICIPAL_SUMMARY, "geography_count": 1363,
+            "sources": review_rows(coverage=coverage),
         }
         return (b"CivicScope" if url == "https://frontend.example" else json.dumps(payload).encode()), 0.1
 
@@ -605,6 +694,63 @@ def test_recent_partial_transit_keeps_only_its_source_incident_open(monitor, mon
     results = dict(line.split("=", 1) for line in output.read_text().splitlines())
     assert results["freshness_result"] == "failure"
     assert json.loads(results["source_results"]) == {"census": "success", "cmhc": "success", "transit": "failure"}
+
+
+@pytest.mark.parametrize("series,family", [
+    ("census", "census"), ("population", "census"),
+    ("cmhc", "cmhc"), ("rental_survey", "cmhc"), ("construction", "cmhc"),
+    ("transit", "transit"),
+])
+@pytest.mark.parametrize("problem", ["overdue", "unknown", "missing", "duplicate"])
+def test_monitor_requires_each_review_but_preserves_incident_keys(
+    monitor, monkeypatch, tmp_path, series, family, problem
+):
+    rows = review_rows()
+    bad = next(row for row in rows if row["source"] == series)
+    if problem == "missing":
+        rows.remove(bad)
+    elif problem == "duplicate":
+        rows.append(bad)
+    else:
+        bad["check_status"] = problem
+    read = MagicMock(side_effect=[
+        (b'{"status":"ok"}', 0.1), (b"CivicScope", 0.1), (SUMMARY_BYTES, 0.1),
+        (json.dumps({"geography_count": 1363, "sources": rows}).encode(), 0.1),
+        (json.dumps(archive_response()).encode(), 0.1),
+    ])
+    monkeypatch.setattr(monitor, "read", read)
+    output, summary = tmp_path / "output", tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    results = monitor.check("https://api.example", "https://frontend.example")
+    assert read.call_args_list[3].args == ("https://api.example/api/data-status?detail=extended",)
+    assert results[3]["freshness_warning"] is True
+    assert monitor.report(results) == 0
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert outputs["freshness_result"] == "failure"
+    assert json.loads(outputs["source_results"]) == {
+        name: "failure" if name == family else "success" for name in ("census", "cmhc", "transit")
+    }
+    checks = json.loads(outputs["source_checks"])
+    assert checks == results[3]["source_checks"]
+    assert {row["source"]: row["status"] for row in checks} == {
+        row["source"]: ("overdue" if problem == "overdue" else "unknown")
+        if row["source"] == series else "checked" for row in review_rows()
+    }
+    assert f"  - {series}: {'overdue' if problem == 'overdue' else 'unknown'}" in summary.read_text(encoding="utf-8")
+
+
+def test_legacy_response_cannot_confirm_supplemental_recovery(monitor, monkeypatch, tmp_path):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    checks = monitor.source_checks({"sources": review_rows()[:3]})
+    assert monitor.report([{"check": "freshness", "source_checks": checks}]) == 0
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert outputs["freshness_result"] == "failure"
+    assert json.loads(outputs["source_results"]) == {
+        "census": "failure", "cmhc": "failure", "transit": "success",
+    }
 
 
 def test_unavailable_freshness_cannot_close_existing_incident(monitor, monkeypatch, tmp_path):
@@ -623,7 +769,10 @@ def test_monitor_emits_each_sources_independent_result(monitor, monkeypatch, tmp
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     results = [{"check": "freshness", "freshness_warning": True, "source_checks": [
         {"source": "census", "status": "checked"},
+        {"source": "population", "status": "checked"},
         {"source": "cmhc", "status": "overdue"},
+        {"source": "rental_survey", "status": "checked"},
+        {"source": "construction", "status": "checked"},
         {"source": "transit", "status": "unknown"},
     ]}]
     assert monitor.report(results) == 0
@@ -635,7 +784,7 @@ def test_monitor_emits_each_sources_independent_result(monitor, monkeypatch, tmp
 def test_archive_monitor_rejects_invalid_values(monitor, monkeypatch, field, value):
     payload = {**archive_response(), field: value}
     def read(url):
-        data = payload if "trreb-archive" in url else {"status": "ok", "population": 100, "geography_count": 1363}
+        data = payload if "trreb-archive" in url else {"status": "ok", **MUNICIPAL_SUMMARY, "geography_count": 1363}
         return (b"CivicScope" if url == "https://frontend.example" else json.dumps(data).encode()), 0.1
     monkeypatch.setattr(monitor, "read", read)
     monkeypatch.setattr(monitor.time, "sleep", MagicMock())

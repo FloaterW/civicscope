@@ -35,15 +35,14 @@ def annual_rows(page, year):
 
 
 def import_annual(db, root, entry):
-    import pdfplumber
+    from .trreb_pdf import report_page
     path=(root/entry['file']).resolve()
     if not path.is_relative_to(root.resolve()) or hashlib.sha256(path.read_bytes()).hexdigest()!=entry['sha256']:
         raise ValueError('Invalid source artifact')
     year=entry['period'][:4]
     if entry['period'] != year+'-12':
         raise ValueError('Annual import requires December report')
-    with pdfplumber.open(path) as document:
-        rows=annual_rows(document.pages[4],year)
+    rows=annual_rows(report_page(path, 5),year)
     with db:
         db.execute('''INSERT INTO reports(family,period,sha256,source_url,local_file,retrieved_at,parsed_at,source_page,status,parser_version)
             VALUES ('resale_annual',?,?,?,?,?,?,5,'validated',?) ON CONFLICT(family,period,sha256) DO UPDATE SET

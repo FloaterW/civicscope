@@ -12,11 +12,12 @@ type Props = {
   comparisonLoading: boolean;
   retryComparison?: () => void;
   level: GeographyLevel;
+  localOnly?: boolean;
   view: TrendView;
   onChange: (next: TrendView) => void;
 };
 
-export function TrendPanel({ areas, comparisonLoading, retryComparison, level, view, onChange }: Props) {
+export function TrendPanel({ areas, comparisonLoading, retryComparison, level, view, onChange, localOnly }: Props) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ key: string; history: HistoryResponse | null } | null>(null);
   const { open, frequency, metric } = view;
@@ -43,7 +44,7 @@ export function TrendPanel({ areas, comparisonLoading, retryComparison, level, v
     <HistoricalTrends
       view={view} onChange={onChange} level={level} areas={areas}
       trrebEnabled={level === "municipality" && TRREB_MODE === "archive"}
-      data={current?.history ? buildTrendSeries(current.history, areas, level, view) : null}
+      data={current?.history ? buildTrendSeries(current.history, areas, level, view, localOnly) : null}
       loading={comparisonLoading || (active && !current)}
       error={retryComparison ? "Comparison areas could not be loaded." :
         current && !current.history ? "Historical data could not be loaded." : null}

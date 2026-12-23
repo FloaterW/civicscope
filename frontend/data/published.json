@@ -1,5 +1,5 @@
 {
-  "published": "2026-12-18",
+  "published": "2026-12-23",
   "sources": [
     {
       "source": "census",
@@ -16,22 +16,40 @@
     {
       "source": "transit",
       "observation_year": null,
-      "packaged_at": "2026-12-18T16:03:32.785631+00:00",
+      "packaged_at": "2026-12-23T14:37:28.997062+00:00",
       "coverage": "complete"
+    },
+    {
+      "source": "population",
+      "observation_year": 2025,
+      "packaged_at": null,
+      "coverage": null
+    },
+    {
+      "source": "rental_survey",
+      "observation_year": 2026,
+      "packaged_at": null,
+      "coverage": null
+    },
+    {
+      "source": "construction",
+      "observation_year": 2025,
+      "packaged_at": null,
+      "coverage": null
     }
   ],
   "files": {
     "municipality": {
-      "sha256": "26cea6399f66404f113a006b7c28708ff294d6719f3de1e801684208323aa15f",
-      "bytes": 898224
+      "sha256": "96834ccbf30af8cace3c983b357ffb8502e103efe0a4ef5b563c549bf5f09a26",
+      "bytes": 1154069
     },
     "census_tract": {
-      "sha256": "6258e5eb4359be935949f6090c795d1fbde8701e3f3322572e34874eb5c20901",
-      "bytes": 13274515
+      "sha256": "7099d61930d57fc0c88861351100088940fa9ea6fb1f4cc5d11c240d03960ce2",
+      "bytes": 26584385
     },
     "transit": {
-      "sha256": "5bb849bf491b5d91e561c32bf17f9ca8bf670ce084cd48fc50224c19a19e5869",
-      "bytes": 732580
+      "sha256": "29be955d6c4930bbfc2bca9b381c857fd52464cb2e87335e76021a87ddcf458f",
+      "bytes": 929028
     }
   }
 }

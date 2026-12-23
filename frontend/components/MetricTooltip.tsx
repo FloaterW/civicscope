@@ -11,7 +11,31 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+function rentDefinition(size: string) {
+  return {
+    term: `${size} rent`,
+    definition: `Average monthly rent for ${size.toLowerCase()} units in the October purpose-built rental survey. This includes existing tenants. See the area and reliability grade beside each figure.`,
+    source: "CMHC Rental Market Survey"
+  };
+}
+
+function startsDefinition(type: string) {
+  return {
+    term: `${type} starts`,
+    definition: `Number of ${type.toLowerCase()} dwellings where construction began during the calendar year. Counts refer to individual homes, including each unit in a multi-unit building.`,
+    source: "CMHC Starts and Completions Survey"
+  };
+}
+
 const metricDefinitions: Record<string, { term: string; definition: string; source: string }> = {
+  average_rent_bachelor: rentDefinition("Bachelor"),
+  average_rent_1br: rentDefinition("1-bedroom"),
+  average_rent_2br: rentDefinition("2-bedroom"),
+  average_rent_3br_plus: rentDefinition("3-bedroom and larger"),
+  housing_starts_single: startsDefinition("Single-detached"),
+  housing_starts_semi: startsDefinition("Semi-detached"),
+  housing_starts_row: startsDefinition("Row house"),
+  housing_starts_apartment: startsDefinition("Apartment and other"),
   trreb_median_price: {
     term: "Median sale price",
     definition: "The middle sale price of MLS® resale transactions for all home types in the selected TRREB reporting area and period. Annual medians come directly from year-end tables, not averages of monthly medians. This is not a rent measure or a current asking price.",
@@ -63,6 +87,11 @@ const metricDefinitions: Record<string, { term: string; definition: string; sour
       "Total population count from the 2021 Census of Population. Includes all persons who have a usual place of residence in Canada, as well as Canadians abroad.",
     source: "Statistics Canada, 2021 Census of Population, Table 98-10-0001-01"
   },
+  population_estimate: {
+    term: "Population estimate",
+    definition: "Statistics Canada's estimate of residents on July 1 each year, on 2021 municipal boundaries. It accounts for population changes and census coverage. The 2025 estimate is preliminary. Compare July estimates with other July estimates.",
+    source: "Statistics Canada, Table 17-10-0155-01"
+  },
   population_growth_pct: {
     term: "Population growth",
     definition:
@@ -108,13 +137,13 @@ const metricDefinitions: Record<string, { term: string; definition: string; sour
   units_under_construction: {
     term: "Housing under construction",
     definition:
-      "Homes still being built at the end of December in the selected year. CivicScope estimates each census tract’s count using its share of renter households in the municipality.",
+      "Homes still being built at the end of December in the selected year. Counts before 2023 use earlier tract boundaries and are shown only where a match was verified.",
     source: "CMHC Starts and Completions Survey (SCSS)"
   },
   unabsorbed_units: {
     term: "Unabsorbed units",
     definition:
-      "Completed new homes intended for ownership or condominium sale that have not yet been sold. CivicScope shows the December inventory for the selected year, not an annual total. Census-tract figures are allocated estimates from the parent municipality.",
+      "Completed new homes intended for ownership or condominium sale that have not yet been sold. This is the December inventory. Before 2023, counts use earlier tract boundaries. Gaps mean that a match could not be verified.",
     source: "CMHC Market Absorption Survey (MAS)"
   },
   rental_universe: {

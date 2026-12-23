@@ -6,7 +6,7 @@ import { fetchJson } from "@/lib/api";
 import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 
 type Source = {
-  source: "census" | "cmhc" | "transit";
+  source: keyof typeof names;
   observation_year: number | null;
   last_checked_at: string | null;
   check_status: string;
@@ -14,7 +14,11 @@ type Source = {
   coverage: string | null;
 };
 
-const names = { census: "Census", cmhc: "CMHC", transit: "Transit" };
+const names = {
+  census: "Census", population: "July population estimates", transit: "Transit",
+  cmhc: "CMHC annual series", construction: "CMHC dwelling types & inventory",
+  rental_survey: "CMHC October rental survey"
+};
 const validDate = (value: unknown) => typeof value === "string" &&
   /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value) && Number.isFinite(Date.parse(value));
 
@@ -54,7 +58,7 @@ export function DataStatus() {
   useEffect(() => {
     if (!open || sources) return;
     const controller = new AbortController();
-    fetchJson<{ sources: unknown }>("/api/data-status", controller.signal)
+    fetchJson<{ sources: unknown }>("/api/data-status?detail=extended", controller.signal)
       .then(data => {
         if (!controller.signal.aborted) setSources(parseSources(data.sources));
       })
@@ -96,7 +100,7 @@ export function DataStatus() {
       {copy
         ? <p>This copy was prepared on {dataCopyDate}. Observation years describe the figures. Reconnect for current source checks.</p>
         : <p>Observation years describe the figures. A source check verifies the files. Packaging records when CivicScope prepared a snapshot.</p>}
-      <p>CMHC checks cover municipal, tract and survey-zone files. {TRREB_MODE === "archive" && "TRREB resale covers 2020–2025 full years and months through November 2026. Apartment leases cover Q1 2020 through Q3 2026, with some local gaps."}</p>
+      <p>CMHC checks cover municipal, tract and survey-zone files. Construction uses complete calendar years. The October survey can be newer. {TRREB_MODE === "archive" && "TRREB resale covers 2020–2025 full years and months through November 2026. Apartment leases cover Q1 2020 through Q3 2026, with some local gaps."}</p>
     </details>
   );
 }

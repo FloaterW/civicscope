@@ -222,15 +222,15 @@ test.describe("critical cross-browser journeys", () => {
     const picker = page.getByLabel("Map metric", { exact: true });
     await expect(panel.locator('[data-metric="vacancy_rate"]')).toContainText("Not published");
     await expect(selection).toHaveText("Vacancy rate · Unavailable");
-    await expect(layer).toHaveText("CMHC survey-zone values");
+    await expect(layer).toHaveText("Tract and wider-area survey data");
     await picker.selectOption("average_rent_total");
     await expect(selection).toHaveText("Average rent · CMHC survey zone");
     await page.getByLabel("CMHC data year", { exact: true }).selectOption("2022");
     await expect(selection).toHaveText("Average rent · Parent municipality");
     await picker.selectOption("housing_starts_total");
     await expect(layer).toHaveText("CMHC tract values (official + estimated)");
-    await expect(selection).toHaveText("Housing starts · CMHC tract count");
-    await expect(selection.locator("svg")).toHaveClass(/lucide-badge-check/);
+    await expect(selection).toHaveText("Housing starts · CMHC · 2016 tract boundaries");
+    await expect(selection.locator("svg")).toHaveClass(/lucide-triangle-alert/);
     const starts = panel.locator('[data-metric="housing_starts_total"]');
     await expect(starts.locator(".tabular-nums")).toHaveText("0");
     await expect(starts.getByTestId("official-flag")).toHaveText("CMHC tract data");
@@ -443,6 +443,7 @@ test.describe("critical cross-browser journeys", () => {
       const popup = map.locator(".civic-map-popup");
       await expect(popup.locator(".civic-map-popup__name")).toHaveText("Markham census tract 0400.16");
       await expect(popup.locator(".civic-map-popup__value")).toHaveText("0");
+      await expect(popup.locator(".civic-map-popup__scope")).toHaveText("2016 tract boundaries");
     }
   });
 
@@ -477,6 +478,7 @@ test.describe("critical cross-browser journeys", () => {
     };
     await hover("Markham census tract 0400.16");
     await expect(popup.locator(".civic-map-popup__value")).toHaveText(originalValue);
+    await expect(popup.locator(".civic-map-popup__scope")).toContainText("Survey zone");
 
     await worker.pause();
     try {
@@ -517,7 +519,7 @@ test.describe("critical cross-browser journeys", () => {
     });
     const { resume } = await pauseDashboardAssets(page, "script");
     let requests = 0;
-    await page.route("**/api/data-status", route => {
+    await page.route("**/api/data-status?**", route => {
       requests++;
       return route.fulfill({ json: { sources: [
         { source: "census", observation_year: 2021, last_checked_at: null, check_status: "unknown" }
@@ -566,7 +568,7 @@ test.describe("critical cross-browser journeys", () => {
           release();
         }
         await expect(map).toHaveAttribute("data-selected-geoid", "5350400.16");
-        await expect(page.getByTestId("map-panel")).toContainText("Tracts in the same CMHC survey zone");
+        await expect(page.getByTestId("map-panel")).toContainText(/\d+ direct · [\d,]+ wider-area · \d+ unavailable/);
         expect(Math.abs(await mapTop() - top)).toBeLessThan(8);
         await expect(toggle).toHaveAttribute("aria-expanded", String(copy));
         if (!copy) await toggle.click();
@@ -595,7 +597,7 @@ test.describe("critical cross-browser journeys", () => {
       await page.mouse.down();
       release();
       await expect(page.getByTestId("detail-panel")).toContainText("Markham census tract 0400.16");
-      await expect(page.getByTestId("map-panel")).toContainText("Tracts in the same CMHC survey zone");
+      await expect(page.getByTestId("map-panel")).toContainText(/\d+ direct · [\d,]+ wider-area · \d+ unavailable/);
       expect(Math.abs((await toggle.boundingBox())!.y - before.y)).toBeLessThan(4);
     } finally {
       release();
@@ -640,7 +642,7 @@ test.describe("critical cross-browser journeys", () => {
     test(`source status distinguishes loading from ${succeeds ? "success" : "failure"}`, async ({ page }) => {
       let release!: () => void;
       const pending = new Promise<void>((resolve) => { release = resolve; });
-      await page.route("**/api/data-status", async (route) => {
+      await page.route("**/api/data-status?**", async (route) => {
         await pending;
         await route.fulfill({
           status: succeeds ? 200 : 503,
@@ -666,7 +668,7 @@ test.describe("critical cross-browser journeys", () => {
   test("inconsistent source checks can be retried without reloading the dashboard", async ({ page }) => {
     const row = { source: "census", observation_year: 2021, check_status: "checked", last_checked_at: "2026-12-18T15:00:00Z" };
     let attempts = 0;
-    await page.route("**/api/data-status", route => {
+    await page.route("**/api/data-status?**", route => {
       const sources = ++attempts === 1 ? [row, row] : attempts === 2 ? [{ ...row, last_checked_at: "bad date" }] : [row];
       return route.fulfill({ json: { sources } });
     });
@@ -677,7 +679,7 @@ test.describe("critical cross-browser journeys", () => {
     await retry.click();
     await expect(page.locator("footer")).toContainText("Latest observation year 2021");
     await expect(page.locator("footer")).not.toContainText("Invalid Date");
-    await expect(page.getByText("Source check unavailable", { exact: true })).toHaveCount(2);
+    await expect(page.getByText("Source check unavailable", { exact: true })).toHaveCount(5);
     expect(attempts).toBe(3);
   });
 
@@ -696,16 +698,21 @@ test.describe("critical cross-browser journeys", () => {
     expect(count("data-status")).toBe(0);
     const metric = page.getByLabel("Map metric", { exact: true });
     await metric.selectOption("average_rent_total");
-    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2025");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC Oct 2026");
     await expect(page.getByTestId("civic-map")).toHaveAttribute("aria-busy", "false");
-    expect(count("map-data")).toBe(1);
+    // A mixed 2026 survey/2025 construction profile must never be cached
+    // as a single-year response. Same-survey switches still reuse geometry.
+    expect(count("map-data")).toBe(2);
+    await metric.selectOption("vacancy_rate");
+    await expect(page.getByTestId("civic-map")).toHaveAttribute("data-metric", "vacancy_rate");
+    expect(count("map-data")).toBe(2);
     const year = page.getByLabel("CMHC data year", { exact: true });
     await year.selectOption("2024");
-    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2024");
-    await year.selectOption("2025");
-    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2025");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC Oct 2024");
+    await year.selectOption("2026");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC Oct 2026");
     await expect(page.getByTestId("civic-map")).toHaveAttribute("aria-busy", "false");
-    expect(count("map-data")).toBe(2);
+    expect(count("map-data")).toBe(3);
     expect(count("summary")).toBe(0);
     await page.getByRole("button", { name: "Clear selected geography" }).click();
     await expect(page.getByTestId("summary-panel")).toContainText("25 GTA municipalities");

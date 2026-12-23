@@ -72,8 +72,8 @@ Verify geographic definitions before joining report values to Census polygons.
 
 ## Reproducible local pilot
 
-Use an extraction environment with `pdfplumber==0.11.9` (tested here). This is
-optional tooling, not a new production API dependency. Run from the repository root:
+Install the current [optional text reader](backend-dependency-locks.md)
+in a separate extraction environment. Run from the repository root
 
 ```text
 python backend/etl/pilot_trreb.py --pdf out/trreb-mw2608.pdf --period 2026-08 --source-url https://trreb.ca/wp-content/files/market-stats/market-watch/mw2608.pdf --output out/trreb-august-reviewed-candidate.json

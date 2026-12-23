@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, CircleHelp } from "lucide-react";
 import {
   transitAgencyNames,
   transitCoverageLabel,
+  transitCoverageNote,
   transitServicePeriod,
   transitSnapshotDate
 } from "@/lib/transit";
@@ -42,9 +43,7 @@ export function TransitCoverageNotice({ snapshot, loading = false }: { snapshot?
         {transitCoverageLabel(snapshot)}
       </p>
       <p>Included agencies: {transitAgencyNames(snapshot?.included_agencies)}.</p>
-      {snapshot?.missing_agencies.length ? (
-        <p>Not included: {transitAgencyNames(snapshot.missing_agencies)}.</p>
-      ) : null}
+      {snapshot && <p>{transitCoverageNote(snapshot)}</p>}
       <p>{period ? `Scheduled service from ${period}.` : `Snapshot date: ${transitSnapshotDate(snapshot)}.`}</p>
     </div>
   );

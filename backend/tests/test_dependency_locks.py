@@ -46,7 +46,7 @@ def test_local_rebuild_keeps_both_inputs_and_the_runtime_constraint(tmp_path):
         assert validate_lock(tmp_path / f"{name}.in", tmp_path / f"{name}.txt") == []
 
 
-def test_update_proposals_target_all_installed_locks_and_pair_the_pdf_readers():
+def test_update_proposals_target_all_installed_locks_including_dated_pdf_releases():
     root = Path(__file__).resolve().parents[2]
     config = yaml.safe_load((root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
     pip = next(item for item in config["updates"] if item["package-ecosystem"] == "pip")
@@ -66,9 +66,16 @@ def test_update_proposals_target_all_installed_locks_and_pair_the_pdf_readers():
         return next(group for group in pip["groups"].values()
                     if any(fnmatchcase(package, pattern) for pattern in group["patterns"]))
 
-    readers = first_group("pdfplumber")
-    assert readers is first_group("pdfminer.six") is first_group("pdfminer-six")
+    readers = first_group("pdfminer.six")
+    assert readers is first_group("pdfminer-six")
     assert "major" in readers.get("update-types", ["major"]), "pdfminer.six uses date-based releases"
+
+
+def test_optional_trreb_reader_has_no_image_stack():
+    lock = Path(__file__).resolve().parents[1] / "etl" / "trreb-runner-requirements.txt"
+    names = {row.split("==")[0].lower() for row in lock.read_text().splitlines() if "==" in row}
+    assert "pdfminer.six" in names
+    assert names.isdisjoint({"pdfplumber", "pillow", "pypdfium2"})
 
 
 def test_input_minimum_cannot_silently_exceed_tested_lock(tmp_path):

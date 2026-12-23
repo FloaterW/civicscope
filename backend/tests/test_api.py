@@ -106,7 +106,24 @@ def test_map_data_includes_metric_catalog_for_local_repaint(client):
     assert payload["metadata"]["transit_snapshot"]["missing_agencies"] == []
 
 
-def test_transit_snapshot_discloses_actual_agency_coverage(client):
+def test_municipal_transit_is_unavailable_in_both_map_and_repaint_catalog(client):
+    for key in ("transit_score", "transit_route_count"):
+        result = client.get("/api/map-data", params={"metric": key, "type": "municipality"}).json()
+        metadata = result["metadata"]
+        assert metadata["data_quality"]["metric_status"] == "unavailable"
+        assert metadata["metric_catalog"][key]["data_quality"] == metadata["data_quality"]
+        assert result["features"]
+        assert all(feature["properties"]["value"] is None for feature in result["features"])
+
+
+def test_transit_snapshot_discloses_actual_agency_coverage(client, db_session):
+    import csv
+
+    from app.services.seed import seed_transit_scores
+    from etl.load_transit import CANONICAL_SCORES_PATH
+
+    # The base fixture leaves scores unset for the import/repair tests.
+    seed_transit_scores(db_session)
     routes = client.get("/api/transit-routes").json()
     manifest = routes["metadata"]
     assert manifest["coverage_status"] == "complete"
@@ -118,6 +135,8 @@ def test_transit_snapshot_discloses_actual_agency_coverage(client):
         "brampton",
         "up_express",
         "oakville",
+        "milton",
+        "yrt",
     }
     assert manifest["missing_agencies"] == []
     assert manifest["service_calendar_policy"]["calendar_filtering"] is True
@@ -134,6 +153,22 @@ def test_transit_snapshot_discloses_actual_agency_coverage(client):
     assert "Brampton Transit" in map_payload["metadata"]["data_quality"]["description"]
     assert "UP Express" in map_payload["metadata"]["data_quality"]["description"]
     assert "Oakville Transit" in map_payload["metadata"]["data_quality"]["description"]
+    assert "Milton Transit" in map_payload["metadata"]["data_quality"]["description"]
+    assert "York Region Transit" in map_payload["metadata"]["data_quality"]["description"]
+    assert "Burlington Transit" not in map_payload["metadata"]["data_quality"]["description"]
+
+    # A new overlay must not mask old or missing scores in the seeded database.
+    with CANONICAL_SCORES_PATH.open(encoding="utf-8", newline="") as handle:
+        expected = {
+            row["geoid"]: (int(row["transit_route_count"]), float(row["transit_score"]))
+            for row in csv.DictReader(handle)
+        }
+    observed = {
+        props["geoid"]: (props["metrics"]["transit_route_count"], props["metrics"]["transit_score"])
+        for props in (feature["properties"] for feature in map_payload["features"])
+    }
+    assert len(map_payload["features"]) == len(observed) == manifest["artifacts"]["transit_scores.csv"]["tract_count"]
+    assert observed == expected
 
 
 def test_tract_missing_value_is_unavailable_not_fabricated(client):

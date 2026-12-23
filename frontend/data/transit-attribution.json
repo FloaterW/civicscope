@@ -1,5 +1,9 @@
 {
   "oakville": "Contains information licensed under the Open Government Licence — Town of Oakville.",
   "oakvilleLicense": "https://www.oakville.ca/town-hall/plans-strategies/open-data/open-data-licence/",
+  "yrt": "Contains public transit Information made available under YRT's Open Data Licence.",
+  "yrtLicense": "https://www.yrt.ca/about-yrt/open-data/",
+  "milton": "Contains information licensed under the Open Government Licence – Milton.",
+  "miltonLicense": "https://discover-milton.hub.arcgis.com/pages/disclaimer-and-terms-of-use",
   "metrolinx": "Data used in this product or service is provided with the permission of Metrolinx. Metrolinx makes no representations or warranties of any kind, express or implied, with respect to the Data and assumes no responsibility for the accuracy or currency of the data used in this product or service."
 }

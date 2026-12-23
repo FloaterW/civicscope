@@ -1,5 +1,6 @@
 import manifest from "@/data/published.json";
 import { applyMetricToMapData, isCmhcMetric } from "@/lib/api";
+import { INVENTORY, isRentalMetric, START_TYPES, SURVEY_FIELDS } from "@/lib/observation-scope";
 import type { CmhcMetricValues, MapData, MetricKey, Summary } from "@/types";
 
 type FileKey = keyof typeof manifest.files;
@@ -71,7 +72,10 @@ export async function readPublished(path: string, signal: AbortSignal) {
   const items = features.map(feature => feature.properties);
   const metric = params.get("metric") as MetricKey;
   const cmhc = pathname !== "/api/map-data" || isCmhcMetric(metric);
-  const year = Number(cmhc && params.has("year") ? params.get("year") : metadata.cmhc_year);
+  const latest = params.get("latest_rentals") === "true" && (!cmhc || !params.has("year"));
+  const defaultYear = pathname === "/api/map-data" && isRentalMetric(metric)
+    ? metadata.rental_years?.at(-1) ?? metadata.cmhc_year : metadata.cmhc_year;
+  const year = Number(cmhc && params.has("year") ? params.get("year") : defaultYear);
   const annual = years[year];
   if (!annual) throw new Error("Unknown data year");
   const ids = params.get("ids")?.split(",") ?? defaults;
@@ -81,13 +85,14 @@ export async function readPublished(path: string, signal: AbortSignal) {
       if (!metadata.metric_catalog?.[metric]) throw new Error("Unknown map metric");
       return applyMetricToMapData({
         ...base,
-        metadata: cmhc ? annual.metadata : metadata,
+        metadata: !cmhc && latest ? metadata : annual.metadata,
         features: features.map(({ properties, geometry, type }) => ({
           type, geometry, properties: {
-            ...properties, cmhc_metrics: annual.rows[properties.geoid], cmhc_year: year
+            ...properties, cmhc_metrics: latest ? properties.cmhc_metrics : annual.rows[properties.geoid], cmhc_year: year
           }
         }))
-      }, metric);
+      }, metric, false, metric === "population_estimate" && params.has("year")
+        ? Number(params.get("year")) : undefined);
     case "/api/summary":
       if (params.has("ids")) throw new Error("Only regional summaries are published");
       return annual.summary;
@@ -110,12 +115,13 @@ export async function readPublished(path: string, signal: AbortSignal) {
           const item = items.find(area => area.geoid === geoid);
           if (!item) return [];
           const { name, type, county, metrics } = item;
-          return [{ geoid, name, type, county, metrics, cmhc_metrics: annual.rows[geoid] }];
+          return [{ geoid, name, type, county, metrics, cmhc_metrics: latest ? item.cmhc_metrics : annual.rows[geoid] }];
         })
       };
     case "/api/history":
       return {
-        years: metadata.available_years,
+        years: metadata.rental_years,
+        construction_years: metadata.available_years,
         items: ids.map(geoid => {
           const item = items.find(area => area.geoid === geoid);
           if (!item) throw new Error("Unknown historical area");
@@ -123,10 +129,23 @@ export async function readPublished(path: string, signal: AbortSignal) {
           const observations = Object.values(years).map(({ rows }) => {
             const { year, housing_starts_total, housing_completions, vacancy_rate, average_rent_total,
               starts_source, completions_source, vacancy_rate_source, average_rent_total_source,
-              survey_zone, rms_cautions } = rows[geoid];
-            return { year, housing_starts_total, housing_completions, vacancy_rate, average_rent_total,
+              survey_zone, rms_cautions, rms_grades, rms_suppressed, construction_boundary_match,
+              same_sample_rent_change_status, same_sample_rent_change_pct } = rows[geoid];
+            const extended = params.get("detail") === "extended";
+            const row = rows[geoid];
+            const extra = extended ? {
+              inventory_discrepancies: row.inventory_discrepancies ?? [],
+              ...Object.fromEntries([...SURVEY_FIELDS.slice(2), "rental_universe", ...START_TYPES, ...INVENTORY].flatMap(
+                key => [key, `${key}_source`].map(field => [field, row[field as keyof CmhcMetricValues] ?? null])
+              ))
+            } : {};
+            const inHistory = (field: string) => extended || field === "vacancy_rate" || field === "average_rent_total"
+              || field === "same_sample_rent_change_pct";
+            return { ...extra, year, housing_starts_total, housing_completions, vacancy_rate, average_rent_total,
               starts_source, completions_source, vacancy_rate_source, average_rent_total_source, survey_zone,
-              rms_cautions: rms_cautions?.filter(field => field === "vacancy_rate" || field === "average_rent_total") };
+              construction_boundary_match, same_sample_rent_change_status, same_sample_rent_change_pct,
+              rms_grades: Object.fromEntries(Object.entries(rms_grades ?? {}).filter(([key]) => inHistory(key))),
+              rms_suppressed: rms_suppressed?.filter(inHistory), rms_cautions: rms_cautions?.filter(inHistory) };
           });
           return { geoid, name, type, county, observations };
         })

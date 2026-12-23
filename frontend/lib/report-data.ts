@@ -1,6 +1,8 @@
+import { getMetricLabel } from "@/lib/api";
 import { buildTrendSeries, fetchHistory, type HistoryResponse } from "@/lib/trends";
-import { TREND_METRICS, trendPeriods, type TrendMetric, type TrendView } from "@/lib/trend-model";
+import { isCmhcTrend, TREND_METRICS, trendPeriods, type TrendMetric, type TrendView } from "@/lib/trend-model";
 import type { ResaleViewState } from "@/lib/dashboard-url";
+import { inventoryNote, INVENTORY, isConstruction, isStartsBreakdown } from "@/lib/observation-scope";
 import { metricCell, type ReportContext } from "@/lib/reporting";
 import { periodLabel, valueLabel } from "@/components/trends/presentation";
 import { transitServicePeriod, transitSnapshotDate } from "@/lib/transit";
@@ -20,9 +22,9 @@ export function reportPeriods(map: MapData, { trend, resale }: ReportOptions) {
   const leasePeriod = (source === "lease" && trend.period) || trendPeriods("lease", "quarterly").at(-1)!;
   const { metric, cmhc_year } = map.metadata;
   const view: TrendView = trend.open ? trend : {
-    open: true, frequency: "annual", period: cmhc_year?.toString(),
-    metric: metric === "vacancy_rate" || metric === "housing_completions" || metric === "housing_starts_total"
-      ? metric : "average_rent_total"
+    open: true, frequency: "annual", period: (isConstruction(metric)
+      ? cmhc_year : map.features[0]?.properties.cmhc_metrics?.rental_year ?? cmhc_year)?.toString(),
+    metric: isCmhcTrend(metric) ? metric : "average_rent_total"
   };
   return { archive, salePeriod, leasePeriod, view };
 }
@@ -30,7 +32,7 @@ export function reportPeriods(map: MapData, { trend, resale }: ReportOptions) {
 const suffix: Record<string, string> = {
   "Estimated": " est.", "Estimated from parent tract": " split",
   "Parent municipality": " parent", "Survey-zone value": " zone",
-  "low confidence": " !", "derived": " calc."
+  "low confidence": " !", "derived": " calc.", "2016 tract boundaries": " 2016"
 };
 
 export async function reportData({ map, areas }: ReportContext, options: ReportOptions, signal: AbortSignal) {
@@ -53,7 +55,7 @@ export async function reportData({ map, areas }: ReportContext, options: ReportO
   const optional = (selection: TrendView) => archive ? history(selection).catch(() => null) : null;
   const [historical, sales, rents] = await Promise.all([history(view), optional(resale), optional(leases)]);
   signal.throwIfAborted();
-  const series = buildTrendSeries(historical, areas, level, view);
+  const series = buildTrendSeries(historical, areas, level, view, map.metadata.local_only);
   const groups: Group[] = [];
   function row(name: string, metric: MetricKey): Row {
     return { name, active: metric === map.metadata.metric, values: areas.map(area => {
@@ -62,6 +64,8 @@ export async function reportData({ map, areas }: ReportContext, options: ReportO
     }) };
   }
   const cmhcYear = map.metadata.cmhc_year ?? areas[0].cmhc_metrics?.year;
+  const rentalYear = areas[0].cmhc_metrics?.rental_year ?? cmhcYear;
+  const populationYear = areas[0].metrics.population_estimate_year;
   const snapshot = map.metadata.transit_snapshot;
   groups.push({
     title: "Households and affordability   /   Statistics Canada · 2021 Census",
@@ -71,23 +75,51 @@ export async function reportData({ map, areas }: ReportContext, options: ReportO
       row("Rent burden", "rent_burden_pct"), row("Affordability index", "affordability_index")
     ]
   });
-  if (cmhcYear) {
+  if (level === "municipality" && populationYear) {
     groups.push({
-      title: `Rental market   /   CMHC · October ${cmhcYear} survey`,
+      title: `Population   /   Statistics Canada · July 1, ${populationYear}${populationYear === 2025 ? " · preliminary" : ""}`,
+      rows: [row("Population estimate", "population_estimate")]
+    });
+  }
+  if (rentalYear) {
+    groups.push({
+      title: `Rental market   /   CMHC · October ${rentalYear} survey`,
       rows: [
-        row("Average rent", "average_rent_total"), row("Two-bedroom rent", "average_rent_2br"),
+        row("Average rent", "average_rent_total"),
+        row("Two-bedroom rent", "average_rent_2br"),
+        ...(map.metadata.metric.startsWith("average_rent_") &&
+          !["average_rent_total", "average_rent_2br"].includes(map.metadata.metric)
+          ? [row(getMetricLabel(map.metadata.metric), map.metadata.metric)] : []),
         row("Vacancy rate", "vacancy_rate"), row("Rental universe", "rental_universe")
       ]
-    }, {
+    });
+  }
+  if (cmhcYear && areas[0].cmhc_metrics?.construction_year !== null) {
+    groups.push({
       title: `Construction   /   CMHC · ${cmhcYear} calendar year`,
       rows: [
-        row("Housing starts", "housing_starts_total"), row("Completions", "housing_completions"),
+        row("Housing starts", "housing_starts_total"),
+        ...(isStartsBreakdown(map.metadata.metric) ? [row(getMetricLabel(map.metadata.metric), map.metadata.metric)] : []),
+        row("Completions", "housing_completions"),
         row("Under construction, Dec", "units_under_construction"), row("Unabsorbed, Dec", "unabsorbed_units")
       ]
     });
   }
   const notices = new Set<string>();
+  for (const area of areas) {
+    for (const field of INVENTORY) {
+      const note = inventoryNote(area.cmhc_metrics, field);
+      if (note) notices.add(`${level === "census_tract" ? area.county : area.name} · ${note}`);
+    }
+  }
+  if (areas[0].cmhc_metrics?.construction_year === null) {
+    notices.add("Construction is omitted because this survey year has no complete annual construction totals.");
+  }
   if (level === "census_tract") {
+    if (map.metadata.local_only) notices.add("Only direct observations for the mapped tracts are shown. Wider-area and allocated CMHC figures are hidden.");
+    else if (areas.some(area => area.cmhc_metrics?.construction_boundary_match === false)) {
+      notices.add("2016 = previous tract boundaries. These historical construction counts can cover a different area.");
+    }
     groups.push({
       title: `Transit access   /   GTFS · ${transitServicePeriod(snapshot) ?? transitSnapshotDate(snapshot)} · calculated`,
       rows: [row("Nearby routes", "transit_route_count"), row("Access score", "transit_score")]

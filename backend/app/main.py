@@ -1,3 +1,4 @@
+from asyncio import Semaphore
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -58,6 +59,10 @@ def create_app(auto_initialize: bool = True) -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Limit peak GeoJSON memory before the worker thread borrows a database
+    # connection. Full downloads cannot occupy the dashboard's display slots.
+    app.state.full_map_slots = Semaphore(1)
+    app.state.display_map_slots = Semaphore(2)
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_middleware(SlowAPIMiddleware)

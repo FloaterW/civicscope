@@ -29,10 +29,12 @@ def build_layer(get, level, count):
     def layer(metric, **params):
         return get("map-data", type=level, detail="display", metric=metric, **params)
 
-    base = layer("rent_burden_pct")
-    years = base["metadata"]["available_years"]
+    base = layer("rent_burden_pct", latest_rentals="true")
+    years = base["metadata"]["rental_years"]
+    construction = base["metadata"]["available_years"]
     ids = [feature["properties"]["geoid"] for feature in base["features"]]
-    if len(ids) != count or len(set(ids)) != count or years != list(range(2018, 2026)):
+    if (len(ids) != count or len(set(ids)) != count or years != list(range(2018, 2027))
+            or construction != years[:-1] or base["metadata"]["cmhc_year"] != construction[-1]):
         raise ValueError(f"Review the new area or year coverage for {level}")
     # The app repaints all metrics from the same per-year catalog. Keep just
     # one copy of the boundaries, Census observations and transit scores.
@@ -43,15 +45,24 @@ def build_layer(get, level, count):
         summary = get("summary", type=level, year=year)
         if (set(rows) != set(ids) or data["metadata"]["cmhc_year"] != year
                 or summary["region_count"] != count
-                or any(not row or row["year"] != year for row in rows.values())):
+                or any(not row or row["year"] != year or row["rental_year"] != year
+                       or row["construction_year"] != (year if year in construction else None)
+                       for row in rows.values())):
             raise ValueError(f"Incomplete data for {level} in {year}")
         annual[year] = {"metadata": data["metadata"], "summary": summary, "rows": rows}
 
-    latest = annual[base["metadata"]["cmhc_year"]]["rows"]
+    # The default profile combines the last completed calendar year with
+    # the most recent October survey. Check every field against its own year.
     for feature in base["features"]:
         props = feature["properties"]
-        if props.pop("cmhc_metrics") != latest[props["geoid"]]:
-            raise ValueError(f"Inconsistent CMHC observations for {props['geoid']}")
+        latest = props["cmhc_metrics"]
+        for field, value in latest.items():
+            construction_field = (field in ("year", "allocated", "starts_source", "completions_source",
+                                            "inventory_discrepancies")
+                                  or field.startswith(("construction_", "housing_", "units_", "unabsorbed_")))
+            period = construction[-1] if construction_field else years[-1]
+            if annual[period]["rows"][props["geoid"]][field] != value:
+                raise ValueError(f"Inconsistent {field} for {props['geoid']} in {period}")
     defaults = [item["geoid"] for item in get("compare", type=level)["items"]]
     return {"base": base, "years": annual, "defaults": defaults}
 
@@ -88,7 +99,7 @@ def build(db: Path, *, write: bool = False):
             # frozen copy. Show observation and packaging dates only.
             sources = [
                 {key: source[key] for key in ("source", "observation_year", "packaged_at", "coverage")}
-                for source in get("data-status")["sources"]
+                for source in get("data-status", detail="extended")["sources"]
             ]
             return files, sources
     finally:

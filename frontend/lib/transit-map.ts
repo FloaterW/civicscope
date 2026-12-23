@@ -8,6 +8,8 @@ export const TRANSIT_LAYERS = [
   { key: "oakville" as const, label: "Oakville Transit", color: "#30589C" },
   { key: "miway" as const, label: "MiWay", color: "#8C7356" },
   { key: "durham_rt" as const, label: "Durham RT", color: "#7A6B8C" },
+  { key: "yrt" as const, label: "York Region Transit", color: "#20699C" },
+  { key: "milton" as const, label: "Milton Transit", color: "#8F4B78" },
   { key: "brampton" as const, label: "Brampton Transit", color: "#A36343" }
 ] as const;
 
@@ -106,6 +108,8 @@ export const TRANSIT_FILTERS_OFF: TransitFilters = {
   oakville: false,
   miway: false,
   durham_rt: false,
+  yrt: false,
+  milton: false,
   brampton: false
 };
 
@@ -117,6 +121,8 @@ export const TRANSIT_FILTERS_ON: TransitFilters = {
   oakville: true,
   miway: true,
   durham_rt: true,
+  yrt: true,
+  milton: true,
   brampton: true
 };
 

@@ -95,7 +95,10 @@ describe("mapDataCacheKey", () => {
       metadata: {
         cmhc_year: 2025, available_years: [2024, 2025],
         metric_catalog: {
-          average_rent_total: entry, vacancy_rate: entry, housing_starts_total: entry, housing_completions: entry
+          average_rent_total: entry, vacancy_rate: entry, rental_universe: entry,
+          average_rent_bachelor: entry, average_rent_1br: entry, average_rent_2br: entry, average_rent_3br_plus: entry,
+          housing_starts_single: entry, housing_starts_semi: entry, housing_starts_row: entry, housing_starts_apartment: entry,
+          housing_starts_total: entry, housing_completions: entry, units_under_construction: entry, unabsorbed_units: entry
         }
       },
       features: [2025, 2025].map(year => ({ properties: { cmhc_metrics: { year } } }))
@@ -103,11 +106,19 @@ describe("mapDataCacheKey", () => {
     expect(hasCmhcMapData(data, 2025)).toBe(true);
     expect(hasCmhcMapData(data, 2024)).toBe(false);
     expect(hasCmhcMapData({ ...data, features: [] }, 2025)).toBe(false);
+    data.features[0].properties.cmhc_metrics!.rental_year = 2026;
+    expect(hasCmhcMapData(data, 2025)).toBe(false);
+    data.features[0].properties.cmhc_metrics!.rental_year = 2025;
     data.features[0].properties.cmhc_metrics!.year = 2024;
     expect(hasCmhcMapData(data, 2025)).toBe(false);
     data.features[0].properties.cmhc_metrics = null;
     expect(hasCmhcMapData(data, 2025)).toBe(true);
-    delete data.metadata.metric_catalog!.vacancy_rate;
+    const catalog = data.metadata.metric_catalog!;
+    const bedroom = catalog.average_rent_1br;
+    delete catalog.average_rent_1br;
+    expect(hasCmhcMapData(data, 2025)).toBe(false);
+    catalog.average_rent_1br = bedroom;
+    delete catalog.vacancy_rate;
     expect(hasCmhcMapData(data, 2025)).toBe(false);
   });
 

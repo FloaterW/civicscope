@@ -119,28 +119,25 @@ def test_tract_zone_rates_only_override_matching_observation_year(
     assert payload["average_rent_total_source"] == source
 
 
-@pytest.mark.parametrize("year", [2018, 2024, 2025])
+@pytest.mark.parametrize("year", [2018, 2024, 2025, 2026])
 def test_tract_map_and_compare_use_selected_year_for_zone_rates(
     client, db_session, year
 ):
     geoid = "5350017.01"
     zone = routes.TRACT_ZONE_CROSSWALK[geoid]
-    with (Path(__file__).parents[1] / "app/data/cmhc_zone_rms.csv").open(
+    with (Path(__file__).parents[1] / "app/data/cmhc_rms_observations.csv").open(
         encoding="utf-8", newline=""
     ) as handle:
-        matching = next((
-            row for row in csv.DictReader(handle)
-            if row["zone_name"] == zone and int(row["year"]) == year
-        ), None)
-    municipal = db_session.query(CmhcMetric).filter_by(
-        geoid="3520005", year=year
-    ).one()
-    expected = {
-        "vacancy_rate": float(matching["vacancy_rate"])
-        if matching and matching["vacancy_rate"] else municipal.vacancy_rate,
-        "average_rent_total": float(matching["average_rent_total"])
-        if matching and matching["average_rent_total"] else municipal.average_rent_total,
-    }
+        rows = {(row["level"], row["area"]): row for row in csv.DictReader(handle)
+                if int(row["year"]) == year}
+    matching = rows.get(("survey_zone", zone))
+    municipal = rows["municipality", "3520005"]
+    expected = {}
+    for field in ("vacancy_rate", "average_rent_total"):
+        if matching:
+            assert rows["census_tract", geoid][field] == "**"
+        published = matching if matching and matching[field] not in ("", "**") else municipal
+        expected[field] = float(published[field])
     compare_response = client.get(
         f"/api/compare?type=census_tract&ids={geoid}&year={year}"
     )
@@ -162,7 +159,17 @@ def test_tract_map_and_compare_use_selected_year_for_zone_rates(
             else "inherited_municipality"
         )
         assert payload["metadata"]["year"] == year
-        assert ("survey-zone" in payload["metadata"]["data_quality"]["label"]) == bool(matching)
+        quality = payload["metadata"]["data_quality"]
+        if matching:
+            # The map as a whole includes direct tracts even though both
+            # measures for this particular tract use its survey zone.
+            assert quality["metric_status"] == "mixed"
+            assert quality["label"] == "Tract and wider-area survey data"
+            assert any(f["properties"]["cmhc_metrics"][f"{metric_key}_source"] == "official"
+                       for f in payload["features"] if f["properties"].get("cmhc_metrics"))
+            assert metric_key in mapped["rms_suppressed"]
+        else:
+            assert quality["label"] == "CMHC municipal value (inherited)"
         assert feature["properties"]["value"] == expected_value
         assert mapped[metric_key] == expected_value
         assert compared[metric_key] == expected_value

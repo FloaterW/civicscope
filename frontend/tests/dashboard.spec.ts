@@ -517,11 +517,14 @@ test.describe("CivicScope dashboard regressions", () => {
 
     const select = page.getByLabel("Map metric");
     const optgroups = select.locator("optgroup");
-    await expect(optgroups).toHaveCount(4);
+    await expect(optgroups).toHaveCount(7);
     await expect(optgroups.nth(0)).toHaveAttribute("label", "Census Profile");
-    await expect(optgroups.nth(1)).toHaveAttribute("label", "CMHC Rental Market");
-    await expect(optgroups.nth(2)).toHaveAttribute("label", "CMHC Construction");
-    await expect(optgroups.nth(3)).toHaveAttribute("label", "Transit Access");
+    await expect(optgroups.nth(1)).toHaveAttribute("label", "Statistics Canada · July 1");
+    await expect(optgroups.nth(2)).toHaveAttribute("label", "CMHC Rental Market");
+    await expect(optgroups.nth(3)).toHaveAttribute("label", "CMHC Rent by Bedroom");
+    await expect(optgroups.nth(4)).toHaveAttribute("label", "CMHC Construction");
+    await expect(optgroups.nth(5)).toHaveAttribute("label", "CMHC Starts by Type");
+    await expect(optgroups.nth(6)).toHaveAttribute("label", "Transit Access");
 
     await select.selectOption("vacancy_rate");
     await expect(page.getByText("Vacancy rate by municipality")).toBeVisible();
@@ -536,13 +539,15 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(page.getByLabel("Census data year", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("dashboard-toolbar")).toContainText("GTFS snapshot");
     const coverage = page.getByTestId("transit-coverage-notice");
-    await expect(coverage).toContainText("All 7 configured agencies included");
+    await expect(coverage).toContainText("Schedules from 9 agencies");
     await expect(coverage).toContainText("TTC");
     await expect(coverage).toContainText("Brampton Transit");
     await expect(coverage).toContainText("UP Express");
     await expect(coverage).toContainText("Oakville Transit");
+    await expect(coverage).toContainText("Milton Transit");
+    await expect(coverage).toContainText("York Region Transit");
     await expect(coverage).toContainText("2026-12-13 to 2026-12-19");
-    await expect(coverage).not.toContainText("Not included");
+    await expect(coverage).toContainText("Burlington Transit is excluded");
     await expect(page.getByText(/all GTA transit agencies/i)).toHaveCount(0);
     const comparisonPanel = page.getByTestId("comparison-panel");
     await expect(comparisonPanel.getByText(/^Transit snapshot \d{4}-\d{2}-\d{2}$/)).toBeVisible();
@@ -553,19 +558,32 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(comparisonPanel.getByRole("columnheader", { name: "Ratio" })).toHaveCount(0);
   });
 
+  test("a zero route count in Burlington qualifies the limits of scheduled service", async ({ page }) => {
+    await blockExternalMapAssets(page);
+    await page.goto("/?level=census_tract&metric=transit_route_count&geoid=5370223.18");
+    const panel = page.getByTestId("detail-panel");
+    await expect(panel).toContainText("Burlington census tract");
+    await expect(panel.locator('[data-metric="transit_route_count"] .tabular-nums')).toHaveText(/^0(?:derived)?$/);
+    for (const id of ["transit-coverage-notice", "transit-detail-coverage", "comparison-panel"]) {
+      await expect(page.getByTestId(id)).toContainText("Burlington Transit is excluded. A zero route count refers only to the listed agencies.");
+    }
+  });
+
   test("Brampton shows the calendar-filtered routes and score from the audited release", async ({ page }) => {
     await blockExternalMapAssets(page);
     await page.goto("/?level=census_tract&metric=transit_route_count&geoid=5350528.31");
     const panel = page.getByTestId("detail-panel");
     await expect(panel).toContainText("Brampton census tract");
     await expect(panel.locator('[data-metric="transit_route_count"] .tabular-nums')).toContainText("15");
-    await expect(panel.locator('[data-metric="transit_score"] .tabular-nums')).toHaveText(/^69(?:\.0)?(?:derived)?$/);
+    await expect(panel.locator('[data-metric="transit_score"] .tabular-nums')).toHaveText(/^57\.9(?:derived)?$/);
     const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/transit-routes");
     const transit = page.getByRole("button", { name: "Transit", exact: true });
     await transit.focus();
     await transit.press("Enter");
     expect(new URL((await response).url()).searchParams.get("detail")).toBe("display");
-    await expect(page.getByRole("checkbox", { name: "Brampton Transit" })).toBeEnabled();
+    for (const name of ["Brampton Transit", "Milton Transit", "York Region Transit"]) {
+      await expect(page.getByRole("checkbox", { name, exact: true })).toBeEnabled();
+    }
     await page.keyboard.press("Tab");
     const clear = page.getByRole("button", { name: "Clear all", exact: true });
     await expect(clear).toBeFocused();
@@ -680,7 +698,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(subway).not.toBeChecked();
     await page.getByLabel("Map metric", { exact: true }).selectOption("average_rent_total");
     await page.getByLabel("CMHC data year", { exact: true }).selectOption("2018");
-    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2018");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC Oct 2018");
     await expect(subway).not.toBeChecked();
     await expect(brampton).toBeDisabled();
     await expect(page.getByTestId("civic-map")).toHaveAttribute("data-transit-visible", "false");
@@ -819,10 +837,10 @@ test.describe("CivicScope dashboard regressions", () => {
 
     await page.goBack();
     await expect(yearSelect).toHaveValue(earliestYear);
-    await expect(page.getByTestId("map-panel")).toContainText(`CMHC ${earliestYear}`);
+    await expect(page.getByTestId("map-panel")).toContainText(`CMHC Oct ${earliestYear}`);
     await page.goForward();
     await expect(yearSelect).toHaveValue(latestYear);
-    await expect(page.getByTestId("map-panel")).toContainText(`CMHC ${latestYear}`);
+    await expect(page.getByTestId("map-panel")).toContainText(`CMHC Oct ${latestYear}`);
 
     await page.getByLabel("Map metric").selectOption("rent_burden_pct");
     await expect(page.getByLabel("Census data year", { exact: true })).toBeDisabled();
@@ -952,9 +970,9 @@ test.describe("CivicScope dashboard regressions", () => {
 
       const response = await route.fetch();
       const payload = (await response.json()) as {
-        metadata: { available_years?: number[]; cmhc_year?: number };
+        metadata: { rental_years?: number[]; cmhc_year?: number };
       };
-      payload.metadata.available_years = catalogShrunk ? [2023] : [2018, 2023];
+      payload.metadata.rental_years = catalogShrunk ? [2023] : [2018, 2023];
       payload.metadata.cmhc_year = 2023;
       await route.fulfill({ response, json: payload });
     });
@@ -970,7 +988,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await year.selectOption("2018");
 
     await expect(year).toHaveValue("2023");
-    await expect(page.getByTestId("map-panel")).toContainText("CMHC 2023");
+    await expect(page.getByTestId("map-panel")).toContainText("CMHC Oct 2023");
     await expect.poll(() => new URL(page.url()).searchParams.get("year")).toBe("2023");
   });
 
@@ -1132,9 +1150,8 @@ test.describe("CivicScope dashboard regressions", () => {
     const panel = page.getByTestId("detail-panel");
     await page.getByLabel("Map metric").selectOption("population_growth_pct");
     await expect(panel.getByTestId("low-confidence-flag").first()).toBeVisible();
-    await expect(panel).toContainText("very small 2016 base");
+    await expect(panel).toContainText("Fewer than 100 residents were counted in 2016.");
 
-    await page.getByLabel("Map metric").selectOption("population_growth_pct");
     const comparisonPanel = page.getByTestId("comparison-panel");
     await expect(comparisonPanel).toContainText("Low confidence — very small 2016 base");
     await expect(comparisonPanel).toContainText(
@@ -1225,7 +1242,7 @@ test.describe("CivicScope dashboard regressions", () => {
       await expect(map).toHaveAttribute("aria-busy", "false");
       await expect(map).toHaveAttribute("data-selected-geoid", "5350017.01");
       await expect(panel).toContainText("census tract 0017.01");
-      await expect(construction.locator("summary")).toContainText(state.year);
+      await expect(construction.locator(":scope > summary")).toContainText(state.year);
       const label = state.official
         ? "Official CMHC tract values"
         : "CMHC tract values (official + estimated)";
@@ -1313,18 +1330,19 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(stock).toContainText("1,492");
     await expect(stock).toContainText("Published tract count");
     await expect(missing).toHaveCount(0);
-    await expect(rent).toContainText("$1,630");
+    await expect(rent).toContainText("$1,773");
+    await expect(rent).toContainText("This tract · Grade A");
   });
 
-  test("census tract CMHC rent varies by survey zone, not flat per city", async ({ request }) => {
+  test("CMHC tract rents mix direct observations and wider-area fallbacks", async ({ request }) => {
     const response = await request.get(
       `${API_BASE}/api/map-data?metric=average_rent_total&type=census_tract&detail=display&year=2024`
     );
     expect(response.ok()).toBeTruthy();
     const payload = (await response.json()) as MapPayload;
 
-    expect(payload.metadata.data_quality.metric_status).toBe("zone");
-    expect(payload.metadata.data_quality.label).toBe("CMHC survey-zone values");
+    expect(payload.metadata.data_quality.metric_status).toBe("mixed");
+    expect(payload.metadata.data_quality.label).toBe("Tract and wider-area survey data");
 
     const toronto = payload.features.filter((f) => f.properties.name?.includes("Toronto census tract"));
     const values = new Set(toronto.map((f) => (f.properties as Record<string, unknown>).value));
@@ -1340,6 +1358,11 @@ test.describe("CivicScope dashboard regressions", () => {
     await page.getByRole("option").filter({ hasText: "Richmond Hill" }).first().click();
 
     const panel = page.getByTestId("detail-panel");
+    const year = page.getByLabel("CMHC data year", { exact: true });
+    await expect(year).toHaveValue("2026");
+    await expect(panel.locator('[data-metric="vacancy_rate"] .tabular-nums')).toContainText("4.1%");
+    await expect(panel.locator('[data-metric="average_rent_total"] .tabular-nums')).toContainText("$1,812");
+    await year.selectOption("2025");
     await expect(panel.locator('[data-metric="vacancy_rate"] .tabular-nums')).toContainText("2.4%");
     await expect(panel.locator('[data-metric="average_rent_total"] .tabular-nums')).toContainText("$1,726");
     await expect(panel.getByTestId("survey-zone-note")).toHaveCount(0);
@@ -1372,7 +1395,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(footer).toContainText("CMHC");
   });
 
-  test("CMHC rate metric in tract mode shows survey-zone badge", async ({ page }) => {
+  test("CMHC rates disclose direct and wider-area coverage independently", async ({ page }) => {
     await blockExternalMapAssets(page);
     await page.goto("/?year=2024&metric=average_rent_total&level=census_tract");
     await page.getByRole("button", { name: "Census tracts" }).click();
@@ -1383,7 +1406,8 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(map).toHaveAttribute("data-metric", "average_rent_total");
 
     const badge = page.getByTestId("data-quality-badge").first();
-    await expect(badge).toContainText(/survey-zone/i);
+    await expect(badge).toContainText("Tract and wider-area survey data");
+    await expect(page.locator("#tract-scope-note")).toContainText("196 direct");
     await expect(badge).not.toContainText(/allocation/i);
   });
 
@@ -1603,7 +1627,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await page.goto("/");
     await page.getByLabel("Map metric").selectOption("transit_score");
     await expect(page.getByTestId("transit-coverage-notice")).toContainText(
-      "All 7 configured agencies included"
+      "Schedules from 9 agencies"
     );
     await page.getByTestId("geography-search").fill("5350001.00");
     await page.getByRole("option").filter({ hasText: "5350001.00" }).click();

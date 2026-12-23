@@ -54,13 +54,16 @@ jobs:
           REFRESH_POSTGIS_URL: postgresql+psycopg://refresh:local-refresh-only@127.0.0.1:5432/refresh
         run: python backend/etl/refresh_candidate.py --source "$REFRESH_SOURCE" --output "out/candidate-$REFRESH_SOURCE" --diagnostics-output "out/diagnostics-$REFRESH_SOURCE"
       - name: Save validated candidate for review
-        if: success() && (github.event_name == 'schedule' || inputs.source == 'all' || inputs.source == matrix.source)
+        if: success() && steps.refresh.outputs.transit_pending != 'true' && (github.event_name == 'schedule' || inputs.source == 'all' || inputs.source == matrix.source)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: candidate-${{ matrix.source }}
           path: out/candidate-${{ matrix.source }}
           if-no-files-found: error
           retention-days: 30
+      - name: Explain transit review hold
+        if: steps.refresh.outputs.transit_pending == 'true'
+        run: echo 'York Region Transit has no new timetable after Dec 19. The remaining eight operators passed their checks. No transit candidate was produced. Existing incidents stay open.' >> "$GITHUB_STEP_SUMMARY"
       - name: Save sanitized refresh diagnostics including failed attempts
         if: always() && (github.event_name == 'schedule' || inputs.source == 'all' || inputs.source == matrix.source)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -70,7 +73,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
       - name: Open or resolve a source refresh incident
-        if: always() && (github.event_name == 'schedule' || inputs.source == 'all' || inputs.source == matrix.source)
+        if: always() && (steps.refresh.outputs.transit_pending != 'true' || failure()) && (github.event_name == 'schedule' || inputs.source == 'all' || inputs.source == matrix.source)
         env:
           GH_TOKEN: ${{ github.token }}
           REFRESH_SOURCE: ${{ matrix.source }}

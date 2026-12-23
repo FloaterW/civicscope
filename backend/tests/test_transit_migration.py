@@ -19,6 +19,7 @@ def load_migration(name):
 MIGRATIONS = [
     ("0013_transit_service_week", 1140),
     ("0016_transit_up_express", 1090),
+    ("0019_transit_york_milton", 1194),
 ]
 
 
@@ -39,7 +40,8 @@ def check_snapshot(db, migration, size):
         rows = list(csv.DictReader(fh))
     assert len(rows) == size
     data = [dict(geoid=r["geoid"], count=int(r["old_count"]), score=float(r["old_score"]),
-                 boundary=migration.BOUNDARY) for r in rows]
+                 boundary=migration.BOUNDARIES[r["location"]] if "location" in r else migration.BOUNDARY)
+            for r in rows]
     db.execute(text("INSERT INTO geographies VALUES (:geoid, 'census_tract', :boundary)"), data)
     db.execute(text("INSERT INTO metrics VALUES (:geoid, 2021, :count, :score)"), data)
     db.execute(text("INSERT INTO metrics VALUES (:geoid, 2016, :count, :score)"), data[:1])

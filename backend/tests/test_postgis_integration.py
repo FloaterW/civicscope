@@ -137,18 +137,24 @@ def test_cmhc_history_on_packaged_postgis_data(postgis_engine):
         municipal = client.get("/api/history?type=municipality&ids=3520005,3519038")
         tracts = client.get("/api/history?type=census_tract&ids=5320001.00,5370201.00,5350017.01")
     assert municipal.status_code == tracts.status_code == 200
-    assert municipal.json()["years"] == tracts.json()["years"] == list(range(2018, 2026))
+    assert municipal.json()["years"] == tracts.json()["years"] == list(range(2018, 2027))
+    assert municipal.json()["construction_years"] == tracts.json()["construction_years"] == list(range(2018, 2026))
     toronto, richmond_hill = (item["observations"] for item in municipal.json()["items"])
-    assert toronto[-1]["housing_starts_total"] == 10561
+    assert toronto[-2]["housing_starts_total"] == 10561
+    assert toronto[-1]["housing_starts_total"] is None
+    assert toronto[-1]["same_sample_rent_change_pct"] == 1.0
     assert richmond_hill[-1]["survey_zone"] is None
-    assert richmond_hill[-1]["average_rent_total"] == 1726
+    assert richmond_hill[-2]["average_rent_total"] == 1726
+    assert richmond_hill[-1]["average_rent_total"] == 1812
     assert richmond_hill[-1]["average_rent_total_source"] == "municipality"
     oshawa, burlington, central = (item["observations"] for item in tracts.json()["items"])
-    assert (oshawa[-1]["housing_starts_total"], oshawa[-1]["average_rent_total"]) == (6, 1743)
-    assert (burlington[-1]["housing_starts_total"], burlington[-1]["average_rent_total"]) == (0, 1977)
+    assert (oshawa[-2]["housing_starts_total"], oshawa[-2]["average_rent_total"]) == (6, 1743)
+    assert (burlington[-2]["housing_starts_total"], burlington[-2]["average_rent_total"]) == (0, 1977)
     assert central[4]["starts_source"] == "estimated_parent"
     assert central[5]["starts_source"] == "official"
-    assert (central[-1]["housing_completions"], central[-1]["completions_source"]) == (206, "official")
+    assert (central[-2]["housing_completions"], central[-2]["completions_source"]) == (206, "official")
+    for area in (oshawa, burlington, central):
+        assert area[-1]["housing_completions"] is area[-1]["completions_source"] is None
 
 
 def test_transit_spatial_index_preserves_counts_and_zero_service_tracts(postgis_engine):

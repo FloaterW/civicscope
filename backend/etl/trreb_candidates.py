@@ -228,10 +228,9 @@ def inspect_pdf(family, period, data):
         municipalities = sum(area in areas for area, _ in MUNICIPALITIES.values())
         note = f'{len(rows)} area rows, {municipalities}/25 municipalities, {issues} total warnings'
         if family == 'resale' and period.endswith('-12'):
-            import pdfplumber
+            from .trreb_pdf import report_page
             try:
-                with pdfplumber.open(path) as pdf:
-                    annual = annual_rows(pdf.pages[4], period[:4])
+                annual = annual_rows(report_page(path, 5), period[:4])
                 count = len(validate(annual, collect_total_issues=True))
                 note += f', {len(annual)} year-end rows with {count} total warnings'
             except (ImportError, OSError):

@@ -16,7 +16,22 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.services.refresh_provenance import ARTIFACTS
+from app.services.refresh_provenance import ARTIFACTS, SUPPLEMENTAL
+
+
+# These comparison steps use published controls or an independent bulk file.
+# A weekly comparison is narrower than a full historical source replay.
+SUPPLEMENT_CHECKS = {
+    "census": {
+        "population": (("etl.verify_population",), "All July estimates against the table and WDS vectors"),
+    },
+    "cmhc": {
+        "rental_survey": (("etl.verify_cmhc_rms", "--live", "--latest"),
+                          "Latest October survey and geography checks, packaged history validation"),
+        "construction": (("etl.verify_cmhc_construction", "--check-live"),
+                         "Metro controls, affected municipalities and packaged tract consistency"),
+    },
+}
 
 
 def digest(path):
@@ -226,22 +241,50 @@ def refresh(source, output, diagnostics=None):
             else:
                 run("-m", "alembic", "upgrade", "head", transit=True)
                 run("etl/seed_demo_data.py", transit=True)
-                run("etl/load_transit.py", "--refresh", "--generate-csv", "--routes-output", str(stage / "app/data/transit_routes.geojson"), transit=True)
+                try:
+                    run("etl/load_transit.py", "--refresh", "--review-timetables", "--generate-csv",
+                        "--routes-output", str(stage / "app/data/transit_routes.geojson"), transit=True)
+                except subprocess.CalledProcessError as error:
+                    from zoneinfo import ZoneInfo
+                    from etl.load_transit import AWAITING_TIMETABLE, SERVICE_TIMEZONE, awaiting_yrt
+
+                    archive = stage / "app/data/gtfs_cache/yrt.zip"
+                    if (error.returncode != AWAITING_TIMETABLE
+                            or not awaiting_yrt(archive, datetime.now(ZoneInfo(SERVICE_TIMEZONE)).date())):
+                        raise
+                    state["steps"][-1].update(status="awaiting-timetable")
+                    state["steps"][-1].pop("error_type", None)
+                    state.update(status="awaiting-timetable", phase="agency-calendar", agency="yrt",
+                                 feed_sha256=digest(archive), service_end_date="2026-12-19",
+                                 note="The York Region schedule ended December 19. No new candidate was produced.")
+                    return "awaiting-timetable"
+            checked = {}
+            for series, (command, scope) in SUPPLEMENT_CHECKS.get(source, {}).items():
+                run("-m", *command)
+                checked[series] = {"last_checked_at": datetime.now(UTC).isoformat(), "check_scope": scope}
+
             before, after = ROOT / "app/data", stage / "app/data"
             state["phase"] = "validation"
             validate_candidate(source, before, after)
             manifest_path = before / "refresh_manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {"schema_version": 1, "sources": {}}
-            manifest["sources"][source] = {
-                "last_checked_at": datetime.now(UTC).isoformat(),
-                "artifacts": {name: {"sha256": digest(after / name), "changed": digest(before / name) != digest(after / name)} for name in ARTIFACTS[source]},
-            }
+            checked[source] = {"last_checked_at": datetime.now(UTC).isoformat()}
+            release_files = set()
+            for series, check in checked.items():
+                names = (ARTIFACTS | SUPPLEMENTAL)[series]
+                release_files.update(names)
+                manifest["sources"][series] = {
+                    **check, "artifacts": {
+                        name: {"sha256": digest(after / name), "changed": digest(before / name) != digest(after / name)}
+                        for name in names
+                    },
+                }
             output.parent.mkdir(parents=True, exist_ok=True)
             state["phase"] = "candidate-export"
             with tempfile.TemporaryDirectory(prefix=".candidate-", dir=output.parent) as publishing:
                 candidate = Path(publishing) / "data"
                 candidate.mkdir()
-                for name in ARTIFACTS[source]:
+                for name in sorted(release_files):
                     shutil.copy2(after / name, candidate / name)
                 if source == "transit":
                     evidence = retain_transit_inputs(after, candidate)
@@ -270,4 +313,13 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--diagnostics-output", type=Path, help="New directory for sanitized success/failure evidence")
     args = parser.parse_args()
-    refresh(args.source, args.output.resolve(), args.diagnostics_output.resolve() if args.diagnostics_output else None)
+    outcome = refresh(args.source, args.output.resolve(), args.diagnostics_output.resolve() if args.diagnostics_output else None)
+    if outcome == "awaiting-timetable":
+        print("::warning title=Transit refresh held::Waiting for York Region service dates after December 19. "
+              "The other eight feeds were checked. No candidate was generated or published.")
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+                handle.write("transit_pending=true\n")
+        else:
+            from etl.load_transit import AWAITING_TIMETABLE
+            raise SystemExit(AWAITING_TIMETABLE)

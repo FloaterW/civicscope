@@ -21,14 +21,25 @@ def test_shoreline_snapshot_matches_census_and_transit_and_reconciles_both_citie
     seed = {g["geoid"]: g for g in load_demo_seed()["geographies"]}
     with (ROOT / "app/data/transit_scores.csv").open(encoding="utf8") as f:
         scores = {r["geoid"]: r for r in csv.DictReader(f)}
+    # The shoreline migration is immutable. Check its original scores against
+    # the before side of 0019 and check today's published values separately.
+    with (ROOT / "alembic/versions/0019_transit_20261213.csv").open(encoding="utf-8") as f:
+        changed = {r["geoid"]: r for r in csv.DictReader(f) if r["geoid"] in IDS}
+    assert set(changed) == set(IDS[:3])
     records = coast.snapshot()
     assert sorted(row["geoid"] for row in records) == list(IDS)
     for row in records:
         geo = seed[row["geoid"]]
         m = geo["metrics"][0]
         t = scores[row["geoid"]]
+        count, score = int(t["transit_route_count"]), float(t["transit_score"])
+        update = changed.get(row["geoid"])
+        if update:
+            assert update["location"] == "interior"
+            assert (count, score) == (int(update["new_count"]), float(update["new_score"]))
+            count, score = int(update["old_count"]), float(update["old_score"])
         assert row.pop("metric") == {
-            **m, "transit_score": float(t["transit_score"]), "transit_route_count": int(t["transit_route_count"]),
+            **m, "transit_score": score, "transit_route_count": count,
             "affordability_index": calculate_affordability_index(m["median_rent"], m["median_income"]),
         }
         assert row == {k: v for k, v in geo.items() if k != "metrics"}

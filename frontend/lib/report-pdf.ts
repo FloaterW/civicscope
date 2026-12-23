@@ -5,7 +5,7 @@ import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 import { mapArtwork, png, trendArtwork } from "@/lib/report-graphics";
 import { reportData, type ReportOptions } from "@/lib/report-data";
 import { mapPeriod, metricCell, type ReportContext } from "@/lib/reporting";
-import { transitAgencyNames, transitCoverageLabel } from "@/lib/transit";
+import { transitAgencyNames, transitCoverageLabel, transitCoverageNote } from "@/lib/transit";
 import attribution from "@/data/transit-attribution.json";
 
 const ink = rgb(.09, .16, .23), teal = rgb(.03, .38, .36), muted = rgb(.27, .34, .41);
@@ -78,7 +78,9 @@ export async function createReport(context: ReportContext, options: ReportOption
     text(area.geoid, edge, 114, 8.5, muted, false, true, col-5);
   });
   let y = 120;
-  const rowHeight = archive ? (notices.length >= 3 ? 13 : 14.7) : 16.6;
+  const rowCount = groups.reduce((total, group) => total + group.rows.length, 0);
+  const rowHeight = Math.min(archive ? 14.7 : 16.6, Math.max(12.5,
+    (405 - 20 * groups.length) / Math.max(1, rowCount)));
   for (const group of groups) {
     rect(margin, y, tableRight-margin, 18, pale);
     text(group.title, margin+5, y+12, 9.5, teal, true, false, tableRight-margin-10);
@@ -107,11 +109,12 @@ export async function createReport(context: ReportContext, options: ReportOption
       "Rent burden measures the share of tenant households spending at least 30% of income on shelter. Median rent is the monthly Census shelter cost for rented dwellings.",
       "The affordability index compares median rent with median household income. A score of 100 corresponds to 30% of income. Higher scores indicate greater affordability.",
       "CMHC measures purpose-built rental housing in October. The survey includes existing tenants, so its rents can differ from prices on new leases.",
-      tract ? "A census tract is a statistical area. Some figures apply to a larger area. Check the flags beside each figure." :
+      tract ? map.metadata.local_only ? "Selected geography only. Blank CMHC values indicate gaps in direct coverage." :
+        "A census tract is a statistical area. Some figures apply to a larger area. Check the flags beside each figure." :
         archive ? "TRREB figures describe transactions in its reporting area. Property days on market includes eligible relistings. Annual figures come from the year-end report." :
         "Housing starts and completions are annual flows. Under-construction and unabsorbed units are December snapshots."
     ];
-    if (tract && areas[0].cmhc_metrics?.survey_zone) notes.push("CMHC survey zone · " + areas[0].cmhc_metrics.survey_zone);
+    if (tract && !map.metadata.local_only && areas[0].cmhc_metrics?.survey_zone) notes.push("CMHC survey zone · " + areas[0].cmhc_metrics.survey_zone);
     for (const note of notes) top = paragraph(note, x, top, w, 10, 13) + 9;
     y = Math.max(y, top - 8);
   }
@@ -121,29 +124,28 @@ export async function createReport(context: ReportContext, options: ReportOption
     ...(groups.some(group => group.rows.some(row => row.values.some(value => value.endsWith("*"))))
       ? ["* CMHC grade D. Use the marked survey estimates with caution."] : []),
     ...(tract ? [
-      "zone = CMHC survey zone   /   parent = parent municipality   /   split = estimated from a parent tract. Other estimated counts use renter-household shares.",
-      `${transitCoverageLabel(snapshot)} · ${transitAgencyNames(snapshot?.included_agencies)}. Unique routes with a passenger stop within 800 m.`,
+      ...(!map.metadata.local_only ? ["zone = CMHC survey zone   /   parent = parent municipality   /   split = estimated from a parent tract. Other estimated counts use renter-household shares."] : []),
+      `${transitCoverageLabel(snapshot)} · ${transitAgencyNames(snapshot?.included_agencies)}. Unique routes with a passenger stop within 800 m. ${transitCoverageNote(snapshot)}`,
       attribution.metrolinx,
-      attribution.oakville
+      attribution.oakville,
+      attribution.yrt,
+      attribution.milton
     ] : archive ? [
       "Toronto Regional Real Estate Board (TRREB) reporting areas may differ from Census boundaries. Lease rents cover MLS apartment transactions."
     ] : []),
     ...notices
   ];
-  // Wrap at the actual font width. Never truncate a source qualification or
-  // fail the download if a future release introduces longer disclosures.
-  let footnote = text;
+  // Reserve space under each graphic for longer attributions and notices.
+  // Keep a complete notice together and never trim it to meet a page budget.
+  const overflow: string[][] = [];
   for (const note of notes) {
     const lines = wrap(note, span, 8.7);
-    if (y + (lines.length - 1) * 11 > 570) {
-      const continuation = pageTools(doc.addPage([width, height]), regular, bold);
-      continuation.rect(0, 0, width, 6, teal);
-      continuation.text("Sources and notes", margin, 46, 18, teal, true);
-      footnote = continuation.text;
-      y = 76;
+    if (overflow.length || y + (lines.length - 1) * 11 > 570) {
+      overflow.push(lines);
+      continue;
     }
     for (const value of lines) {
-      footnote(value, margin, y, 8.7, muted);
+      text(value, margin, y, 8.7, muted);
       y += 11;
     }
   }
@@ -152,6 +154,31 @@ export async function createReport(context: ReportContext, options: ReportOption
     const sheet = doc.addPage([width, height]);
     const image = await doc.embedPng(await (await png(makeGraphic())).arrayBuffer());
     sheet.drawImage(image, { x: 0, y: height - width * 760 / 1200, width, height: width * 760 / 1200 });
+    if (overflow.length) {
+      const extra = pageTools(sheet, regular, bold);
+      let top = 518;
+      while (overflow.length && top + (overflow[0].length - 1) * 11 <= 570) {
+        for (const value of overflow.shift()!) {
+          extra.text(value, margin, top, 8.7, muted);
+          top += 11;
+        }
+      }
+    }
+  }
+  if (overflow.length) {
+    let top = 580;
+    let next = text;
+    for (const value of overflow.flat()) {
+      if (top > 570) {
+        const continuation = pageTools(doc.addPage([width, height]), regular, bold);
+        continuation.rect(0, 0, width, 6, teal);
+        continuation.text("Sources and notes", margin, 46, 18, teal, true);
+        next = continuation.text;
+        top = 76;
+      }
+      next(value, margin, top, 8.7, muted);
+      top += 11;
+    }
   }
   for (const [i, sheet] of doc.getPages().entries()) {
     const footer = pageTools(sheet, regular, bold);

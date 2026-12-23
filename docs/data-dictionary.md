@@ -1,128 +1,265 @@
-# Data Dictionary
+# Data dictionary
+
+Use the [reporting guide](phase5-reporting.md) to choose a view or export.
+This reference covers the **December 23, 2026** release. Use each series’
+reference period when comparing observations across releases.
+
+| Series | Reference period | Coverage |
+| --- | --- | --- |
+| Statistics Canada Census Profile | 2021, with 2016 population and 2020 income | 25 municipalities and 1,338 census tracts |
+| Statistics Canada population estimates | July 1 each year, 2018–2025 | 25 municipalities on 2021 boundaries. The 2025 estimates are preliminary. |
+| [CMHC Rental Market Survey](phase5-rentals.md) | October each year, 2018–2026 | Municipalities, with direct tract and survey-zone data from 2023 where published |
+| [CMHC construction](phase5-construction.md) | Calendar years 2018–2025 and December inventories | Municipalities and tracts. Earlier tract geography varies. |
+| [Transit schedules](phase5-transit.md) | December 13–19, 2026 in Toronto time | 1,338 tracts, nine operators |
+| [TRREB reports](phase4-trreb.md) | Monthly resales January 2020–November 2026, full years 2020–2025, apartment leases Q1 2020–Q3 2026 | Municipal reporting areas where covered. Census boundary equivalence is unverified. |
 
 ## geographies
 
-| Column | Meaning |
+| Field | Meaning |
 | --- | --- |
-| `id` | Internal primary key. |
-| `geoid` | Stable geography identifier. Municipality rows use official 2021 CSDUID values such as `3520005` for Toronto. Census tract rows use official CTUID values such as `5350001.00`. |
-| `name` | Display name. |
-| `type` | Geography type: `municipality` or `census_tract`. |
-| `county` | Region-like display field. Municipality rows store upper-tier region names; census tract rows store the assigned parent municipality. This column is retained from the original schema and should be renamed to `region` or split into parent fields in a future migration. |
-| `state` | Province/region code, currently `ON`. |
-| `geometry` | Stored GeoJSON geometry retained for provenance, portability, and seed loading. |
-| `geom` | Native PostGIS geometry in EPSG:4326, backfilled from `geometry` and indexed with GiST. Its polygon signature identifies the matching display layer. |
-| `bbox` | Bounding box used by the frontend when selecting a geography. |
-| `geometry_source` | Human-readable provenance note. |
+| `id` | Internal database primary key. |
+| `geoid` | String identifier. Municipalities use the 2021 census subdivision ID (CSDUID), e.g. Toronto `3520005`. Tracts use the census tract ID (CTUID), e.g. `5350001.00`. Preserve trailing zeroes. |
+| `name`, `type` | Display name and level, either `municipality` or `census_tract`. |
+| `county`, `state` | Upper-tier region for municipalities or assigned municipality for tracts. The province is `ON`. |
+| `geometry`, `geom` | Stored GeoJSON and its GiST-indexed PostGIS geometry in EPSG:4326. The polygon signature identifies the matching display layer. |
+| `bbox`, `geometry_source` | Bounding box for selecting an area and a description of its boundary source. |
+
+The map uses Statistics Canada’s 2021 cartographic boundaries. The tract loader
+uses the centroid when inside the tract and an interior point otherwise.
+Tract populations reconcile to 23 municipality counts. **Brock and Scugog
+appear only in the municipal view.** See the [coverage checks](tract-metric-upgrade.md).
 
 ## metrics
 
-| Column | Meaning |
+These fields appear in the API’s `metrics` object. Monetary amounts are in
+Canadian dollars. A missing numeric observation is `null`. A measured zero is
+a value.
+
+| Field | Meaning |
 | --- | --- |
-| `geoid` | Joins to `geographies.geoid`. |
-| `year` | Metric vintage. |
-| `median_income` | Median household income in dollars. |
-| `median_rent` | Median monthly gross rent in dollars. |
-| `population` | Official 2021 Census population count. |
-| `previous_population` | Official 2016 population count reported for comparison in the 2021 Census Profile. |
-| `renter_households` | Renter household count used as a weight. |
-| `rent_burden_pct` | Percent of tenant households spending 30 percent or more of income on shelter costs. Stored as the **official** Statistics Canada 2021 Census Profile value, or **null** when Statistics Canada suppressed it. No estimate is ever persisted to the database. When the official value is missing the API returns a clearly-labeled **estimate** derived from rent and income (see Field-level provenance). |
-| `affordability_index` | Derived score where 100 equals the 30 percent rent-to-income threshold; higher is more affordable. Computed from median rent and income, not a published Statistics Canada value. |
-| `dwellings_*`, `owner_households`, `tenure_renter_households` | Official dwelling-type and tenure counts for both municipalities and census tracts, subject to Census rounding and suppression. `tenure_renter_households` uses the same tenure universe as `owner_households`; it is distinct from the renter count used for shelter-cost measures. Missing values remain null. |
+| `geoid`, `year` | The stored row joins to `geographies.geoid`. The serialized `metrics.year` is the Census year, 2021. |
+| `population`, `previous_population` | 2021 count and the comparable 2016 count reported in the 2021 Census Profile. |
+| `population_growth_pct` | Percentage change over the entire 2016–2021 interval. |
+| `population_estimates`, `population_estimate`, `population_estimate_year` | On municipalities, a year-to-count map, the selected July 1 count and its year. All three are null on tracts. |
+| `median_income` | Median total household income before tax in 2020. |
+| `median_rent` | Median monthly shelter costs for rented dwellings in the 2021 Census, including applicable utility charges. |
+| `renter_households` | Renter count in the shelter-cost population. Also used to weight some historical tract allocations. |
+| `rent_burden_pct` | Share of tenant households spending at least 30% of before-tax income on shelter. The database stores only the published percentage or null. The API can supply a labelled estimate when the figure is missing. |
+| `rent_to_income_ratio`, `affordability_index` | Area-level calculations from two medians. They cannot tell how many individual households meet the affordability threshold. |
+| `dwellings_*` | Occupied private dwellings and selected structural types. Census rounding, suppression and omitted categories can affect sums. |
+| `owner_households`, `tenure_renter_households` | Counts from the same tenure population. The renter count can differ from `renter_households`. See the [tenure review](census-tenure-correction-2026-09-24.md). |
+
+### July population estimates
+
+[Statistics Canada table 17-10-0155-01](https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid=1710015501)
+adjusts for census coverage and demographic change. Compare July estimates
+to July estimates. For example, Toronto’s **2021 Census count was 2,794,356**
+and its **July 1, 2021 estimate was 2,917,666**. The difference does not
+measure growth between the two dates. Annual change in the profile compares
+successive July estimates. The first year, 2018, has no prior year in this series.
+
+`GET /api/map-data?type=municipality&metric=population_estimate&year=2024`
+selects a July estimate. The year defaults to 2025. The map and
+`/api/metrics` reject tract requests and unsupported years for this metric.
+For `/api/compare`, read the desired entry in `metrics.population_estimates`.
+Its request year selects CMHC data. The [packaged population table](../backend/app/data/statcan_population.csv)
+contains 200 estimates. The [verifier](../backend/etl/verify_population.py)
+checks all 25 subdivision IDs and compares the table download with Statistics
+Canada’s vector service.
 
 ## Field-level provenance (`data_quality`)
 
-Every serialized `metrics` object includes a `data_quality` map giving the provenance of each census field so the UI never implies an estimated or missing number is official:
+`metrics.data_quality` describes individual fields. The map’s
+`metadata.data_quality.metric_status` summarizes the selected measure across
+the features with values. A map badge cannot identify the source of a
+particular tract. Use the field’s own source for that.
 
-| Status | Meaning | UI treatment |
-| --- | --- | --- |
-| `official` | Published Statistics Canada 2021 Census Profile value. | Shown plainly. |
-| `derived` | Calculated from published inputs, such as affordability, rent-to-income, population growth, or transit access. | Shown with a derived indicator and formula/source explanation. |
-| `estimated` | Official value was suppressed; a labeled fallback was computed (currently only `rent_burden_pct`). | Value shown with an "est." flag and an explanatory note. |
-| `unavailable` | Suppressed/missing and not estimable; value is null. | Rendered as "Not available". |
-| `low_confidence` | Derived value off an unreliable base (currently `population_growth_pct` where the 2016 base population is below 100). | Value shown with a caution flag and note. |
-
-The map badge uses `data_quality.metric_status` for the selected metric.
-It reports `official`, `derived`, `estimated`, `mixed`, `zone` or `unavailable`.
-CMHC maps classify the sources actually shown. A zone-only map stays
-`zone` when some tracts have no value. A `mixed` status indicates more
-than one source class among the values shown.
+| Status | Meaning |
+| --- | --- |
+| `official` | Published value from the named provider. Statistics Canada’s July estimates are official estimates. |
+| `derived` | Calculation from source inputs, such as growth or transit access. |
+| `estimated` | CivicScope estimate, such as the rent-burden fallback or a tract allocation. The map also uses this status for inherited municipal figures. The field source distinguishes these cases. |
+| `unavailable` | No value available. |
+| `low_confidence` | Growth calculated with a 2016 population of 1–99 people. The value remains on the feature and is excluded from the map scale. |
+| `zone`, `mixed` | Map summaries for zone coverage or several source classes. Missing values alone do not turn a zone map into a mixed map. |
 
 ## Formulas
 
-`rent_to_income_ratio = (median_rent * 12) / median_income`
+| Measure | Calculation |
+| --- | --- |
+| `rent_to_income_ratio` | `12 × median_rent / median_income`, rounded to four decimal places and displayed as a percentage |
+| `affordability_index` | `100 × 0.30 / rent_to_income_ratio`, rounded to one decimal. At 100, annualized median rent equals 30% of median income. Higher scores mean greater affordability. |
+| `population_growth_pct` | `100 × (population − previous_population) / previous_population`, rounded to one decimal |
+| Estimated `rent_burden_pct` | `18 + (rent_to_income_ratio − 0.20) × 150`, clamped to 12–65 and rounded to one decimal. Used only when the published percentage is missing and the ratio is available. |
 
-`affordability_index = 100 * (0.30 / rent_to_income_ratio)`
+A missing input or nonpositive denominator leaves the corresponding result
+empty. The [tract Census file](../backend/app/data/statcan_ct_metrics.csv)
+has all 1,338 population pairs. It preserves eight missing burden percentages,
+18 missing rents, six missing incomes and five missing shelter-cost renter
+counts. Each dwelling field has two gaps and each tenure count has five.
+All eight missing burden figures also lack median rent, so the fallback
+cannot fill those gaps in this release.
 
-`population_growth_pct = ((population - previous_population) / previous_population) * 100`
-
-When the prior (2016) base population is below 100, the result is flagged `low_confidence`: a handful of GTA tracts were largely undeveloped in 2016, so an ordinary increase becomes an extreme percentage that must not be read as a stable trend.
-
-`rent_burden_pct` estimated fallback (used only when the official value is suppressed, and always labeled `estimated`):
-
-`estimate = clamp(18 + (rent_to_income_ratio - 0.20) * 150, 12, 65)`
-
-Municipal geometries in the seed data come from Statistics Canada 2021 cartographic census subdivision boundaries filtered to GTA municipalities. They can now be refreshed with `backend/etl/load_geo.py`.
-
-Packaged seed metrics use official Statistics Canada 2021 Census Profile values for the selected GTA municipalities. Refresh them with `backend/etl/load_census.py --update-seed`, or refresh the database directly with `backend/etl/load_census.py --official-gta`.
-
-The 1,338 tracts use Statistics Canada 2021 cartographic boundaries. `backend/etl/load_tracts.py` assigns a municipality using the centroid where it lies inside the tract, with an interior point fallback for concave shapes and holes. The counts reconcile to the 2021 population of all 23 municipalities with tracts. Brock and Scugog appear only in the municipal view. See the [coverage checks](tract-metric-upgrade.md).
-
-The 1,338 rows of `backend/app/data/statcan_ct_metrics.csv` preserve Census Profile suppression. The December 18, 2026 check found eight missing rent burden figures, 18 missing median rents, six missing median incomes and five missing renter household counts. Both population fields are complete. Each dwelling-type field has two gaps. Owner and renter tenure counts each have five. A calculated or estimated display value never overwrites a missing source observation.
-
-From `backend/`, run `python -m etl.load_tract_census --from-csv app/data/statcan_ct_metrics.csv` to sync the packaged seed. Use `--generate-csv` with an isolated `--output` path to build a candidate. Development volumes can refresh from the package. Keep `SEED_ON_STARTUP=false` in production and apply reviewed migrations. Unexpected drift during a production seed check requires investigation. A forced reseed can erase custom data.
+For boundary and Census loading, see the [ETL guide](etl.md). Use reviewed
+migrations in production with `SEED_ON_STARTUP=false`. A forced reseed can
+erase custom data.
 
 ## cmhc_metrics
 
-Municipal observations are stored by municipality and year. Construction
-counts cover a calendar year, inventory uses the final month or quarter,
-and the rental survey describes October. [The source review](cmhc-source-review-2026-12-18.md)
-gives the table IDs, population definitions and verification totals.
+The map and comparison combine database records with reviewed survey and
+construction files. Use `rental_year` and `construction_year` for the dates.
+On maps, `metadata.rental_years`, `metadata.available_years` and
+`metadata.population_years` list the October survey, complete construction
+and July estimate years respectively.
 
-| API field | Meaning |
+- A 2026 CMHC request has October figures only. `construction_year` and
+  construction values are null. A 2025 CMHC request uses 2025 for both series.
+- A non-CMHC map with `latest_rentals=true`, or a comparison with that flag
+  and no year, pairs October 2026 with construction in 2025. A single
+  `year` or `cmhc_year` cannot describe both periods.
+- The trend period is independent. TRREB transactions, Census shelter costs
+  and transit service dates have their own calendars.
+
+### Measures and source fields
+
+The map and comparison support the following 15 CMHC measures. History
+returns the four standard measures by default. Extended history adds the
+other eleven. Each value has one corresponding source field.
+
+| Value | Unit and period | Source field | History |
+| --- | --- | --- | --- |
+| `vacancy_rate` | Percent vacant and immediately available in October | `vacancy_rate_source` | Standard |
+| `average_rent_total` | Monthly rent, all bedroom types in October | `average_rent_total_source` | Standard |
+| `housing_starts_total` | Dwellings started during the year | `starts_source` | Standard |
+| `housing_completions` | Dwellings completed during the year | `completions_source` | Standard |
+| `average_rent_bachelor` | Monthly bachelor rent in October | `average_rent_bachelor_source` | Extended |
+| `average_rent_1br` | Monthly one-bedroom rent in October | `average_rent_1br_source` | Extended |
+| `average_rent_2br` | Monthly two-bedroom rent in October | `average_rent_2br_source` | Extended |
+| `average_rent_3br_plus` | Monthly rent for three or more bedrooms in October | `average_rent_3br_plus_source` | Extended |
+| `rental_universe` | Units in the October survey population | `rental_universe_source` | Extended |
+| `housing_starts_single` | Single-detached dwellings started during the year | `housing_starts_single_source` | Extended |
+| `housing_starts_semi` | Semi-detached dwellings started during the year | `housing_starts_semi_source` | Extended |
+| `housing_starts_row` | Row dwellings started during the year | `housing_starts_row_source` | Extended |
+| `housing_starts_apartment` | Apartment and other dwellings started during the year | `housing_starts_apartment_source` | Extended |
+| `units_under_construction` | Dwellings still being built at the end of December | `units_under_construction_source` | Extended |
+| `unabsorbed_units` | Completed, unsold homeowner and condominium dwellings at the end of December | `unabsorbed_units_source` | Extended |
+
+A missing value has a null source. A published zero keeps its source.
+On tract rows the legacy `rms_surveyed` flag describes the parent
+municipality. To check for a 2023–2026 tract survey row, look for
+`rental_universe_source` equal to `official`. For a specific rent or
+vacancy rate always check that field’s own source. CMHC can publish the
+stock count while withholding one or more rents.
+
+`allocated` on a map or comparison row means at least one count was
+allocated. It does not classify every value in that row. The older
+`availability_rate` and `turnover_rate` fields have no observations
+in this release and are outside the 15 history series.
+
+### History API
+
+```http
+GET /api/history?type=municipality&ids=3520005,3524001
+GET /api/history?type=census_tract&ids=5350004.00,5350017.01&detail=extended
+```
+
+Specify one level and one to six unique IDs in display order. Malformed,
+duplicate or repeated parameters for `type`, `ids` or `detail` return 422.
+An unknown or wrong-level area returns 404 for the request. The response
+lists `years` (2018–2026), `construction_years` (2018–2025) and ordered
+`items`. Each item carries `geoid`, `name`, `type`, `county` and one
+`observations` entry per year, including years with missing values.
+
+- Omitting `detail` preserves the `detail=standard` response. Each observation
+  includes `year`, the four standard value/source pairs, `survey_zone`,
+  `construction_boundary_match`, the two same-building change fields and
+  `rms_grades`, `rms_cautions`, `rms_suppressed` for the applicable measures.
+- The dashboard requests `detail=extended`. This adds the eleven value/source
+  pairs marked Extended above and `inventory_discrepancies`. The same reliability
+  and suppression fields then also cover rents by bedroom. The 2026 row keeps
+  construction counts and sources null, with an empty discrepancy list.
+- `scope=local` is a dashboard link setting. The API returns available
+  geographic context. To reproduce the filter on tracts, keep only
+  `official` sources. For 2018–2022 construction also require
+  `construction_boundary_match` to be true. Apply these rules to both years
+  before calculating change.
+
+### Interpreting the rental fields
+
+CMHC surveys privately initiated row and apartment properties with at least
+three rental units on the market for at least three months. The average
+covers occupied and vacant units. Survey stock counts units in that market.
+It excludes secondary-market condo rentals and social and affordable housing.
+See [survey definitions, sources and coverage by year](phase5-rentals.md).
+
+| Field or code | Interpretation |
 | --- | --- |
-| `starts_source`, `completions_source` | `official` for a published count or a measured zero across a whole parent tract, `estimated_parent` for a nonzero split-parent allocation, `estimated` for a residual municipal allocation. |
-| `vacancy_rate_source`, `average_rent_total_source` | `municipality` for an observed city value, `survey_zone` for a wider zone or `inherited_municipality` for a parent city's value shown on a tract. Each field is checked independently. |
-| `rental_universe_source` | `official` for a published municipal or tract stock count, `estimated` for an earlier municipal allocation, null for a missing count. Only map and comparison records include rental stock. |
-| `other_rms_source` | Geographic context for rents by bedroom. Tracts use their parent municipality. |
-| `rms_cautions` | List of fields CMHC marked grade D for this observation. The grade follows the actual rental geography. Use these values with caution. History returns warnings for average rent and vacancy only. An empty list does not establish statistical precision. |
+| `municipality` | Published municipal rent or vacancy shown for that municipality. |
+| `official` | Direct tract rent or vacancy, or a published stock count at the requested level. |
+| `survey_zone`, `inherited_municipality` | A tract displays the rent or vacancy for its CMHC zone or parent municipality. A zone can span municipalities. `survey_zone` on the row names the zone. Check each field’s source before attributing a value to it. |
+| `estimated` | Tract stock allocated from the municipality in 2018–2022. |
+| `rms_grades`, `rms_cautions` | Grades follow the source supplying each displayed estimate. A is excellent, B very good, C good and D poor. The caution list names the D fields. A missing grade does not imply high precision. |
+| `rms_suppressed` | Fields CMHC withheld for the requested area. A suppressed tract rent can have a visible zone value. An absent survey row contributes no suppression flags. |
+| `same_sample_rent_change_pct`, `same_sample_rent_change_status` | CMHC municipal change for buildings surveyed in consecutive Octobers. `published` has a numeric percentage. `not_significant` (`++`) and `suppressed` (`**`) have null values. Both fields are null for tracts and absent municipal rows. |
 
-A missing individual observation has a null value and null source.
-`/api/history` returns starts, completions, average rent and vacancy only.
-The record's `allocated` flag describes how the tract record was built.
-Use the individual field source to interpret each value.
+The dashboard checks the tract, zone and parent municipality separately
+for each rent and vacancy field in 2023–2026. For 2018–2022, wider-area
+figures come from the parent municipality. Use the specific bedroom source
+instead of the older shared `other_rms_source`. In 2026, 727 tracts had
+published stock, 197 a direct average rent and 164 a direct vacancy rate.
+Stock has no fallback from 2023 onward. A tract with no published stock
+stays blank. King has no published municipal survey row in 2018–2026.
+The 2018 same-building change, where available, compares 2018 with 2017.
 
-All 1,338 tracts have published starts and completions in 2023–25. For
-2018–22, each year has 1,213 direct or parent-tract matches. A deterministic
-largest-remainder allocation distributes a positive municipal residual
-after reserving published counts. Estimated counts remain labeled even
-when they equal zero.
+### Interpreting the construction fields
 
-For 2023–25, 34 CMHC survey zones supply October average rent to 1,325
-tracts in each year. The corresponding zone vacancy coverage is 1,267,
-1,301 and 1,264 tracts. Missing rates use a disclosed municipal fallback
-where available. CMHC published tract rental stock for 716, 722 and 725
-tracts respectively. Other recent tracts remain missing for this count.
+The [construction review](phase5-construction.md) lists the primary tables,
+boundary comparisons and differences between published totals.
+
+- Brock and Scugog are outside the Market Absorption Survey coverage here.
+  Their municipal unabsorbed counts are unavailable in all eight years.
+- All 1,338 tracts have direct starts, completions, starts by type and both
+  inventories for 2023–2025. The four start types appear together only when
+  they sum to the official total. The apartment category includes other forms
+  such as stacked townhouses and duplexes.
+- For 2018–2022, 1,194 tracts have a reviewed historical match for starts by
+  type and inventories. Of these, 340 have identical 2016 and 2021 boundaries.
+  `construction_boundary_match` is true for those 340, false for other older
+  tracts and null where the historical test does not apply. The remaining
+  144 tracts lack historical type and inventory values. Those fields are
+  never allocated. Historical totals for starts and completions have
+  separate coverage, including split-parent observations.
+- For total starts and completions, `official` includes a measured zero for
+  an entire parent tract. `estimated_parent` indicates an allocation from a
+  split parent tract. `estimated` indicates a municipal allocation. The
+  allocator reserves published counts, then distributes any positive residual
+  among uncovered sibling tracts by renter-household share using largest
+  remainders. Allocated zeroes retain their estimation label.
+- `inventory_discrepancies` lists applicable December differences by
+  `level`, `geoid`, `year`, `month`, and `metric`. The signed `difference`
+  equals `tract_sum − published_total`. The release has nine December
+  discrepancies, all for units under construction in 2023 or 2024.
+  Each geography keeps its published count. The city total takes precedence
+  for a city question.
 
 ## Transit snapshot
 
-`app/data/transit_manifest.json` records the packaged GTFS method, buffer distance,
-coverage status, included and missing agencies, build timestamp, feed timestamps when
-known, and SHA-256 checksums for the route and score artifacts. The December 13–19,
-2026 snapshot includes all seven configured agencies (TTC, MiWay, GO Transit,
-Brampton Transit, Durham Region Transit, UP Express and Oakville Transit). Other GTA operators remain outside
-this measure. Transit fields are `derived`.
+The [transit manifest](../backend/app/data/transit_manifest.json) records
+the dates, checksums and coverage for TTC, MiWay, GO Transit, Brampton
+Transit, Durham Region Transit, UP Express, Oakville Transit, Milton Transit
+and York Region Transit. All nine configured operators are included.
+The [transit review](phase5-transit.md) explains the 629-route service
+week, feed sources and the effect of adding two agencies.
 
-`routes-within-800m-service-week-v4` counts each distinct agency and route ID
-with a passenger stop inside or within 800 metres of a tract on at least one of seven
-consecutive Toronto service dates. Calendar exceptions can add or remove trips.
-At least one trip must permit boarding or alighting at the stop. An on-request
-stop counts. Timing points prohibiting both actions do not count.
-The score maps the 10th and 90th percentiles across all supported tracts,
-including zero counts, to 0 and 100 and clamps values outside this range.
-It measures route availability. It does not estimate walking distance, frequency,
-travel times or actual service delivered. The map shows one representative shape
-per route. All active trip variants contribute stops to the count.
-
-See the [December 18 review](transit-review-2026-12-18.md) for coverage,
-the change in percentile thresholds, previous methods and validation results.
+- `transit_route_count` counts each operator and route ID once if a passenger
+  stop lies inside a tract or within 800 metres of its polygon on any service
+  day. The method `routes-within-800m-service-week-v4` applies calendar
+  exceptions. At least one trip must permit boarding or alighting. On-request
+  stops qualify. All active branches contribute stops, while the overlay
+  draws one representative shape per route.
+- `transit_score` scales the 10th and 90th percentiles across all 1,338 tracts,
+  including zero counts, to 0 and 100. This release uses 4 and 23 routes.
+  Scores are clamped to 0–100 and rounded to one decimal. A score of
+  zero can mean up to four routes. Both transit fields are derived and
+  tract-only. They measure scheduled route availability. Frequency, walking
+  distance, travel time and actual service delivered are outside the measure.

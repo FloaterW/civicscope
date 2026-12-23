@@ -39,10 +39,7 @@ Use the locked backend Python environment, which includes Shapely.
 Run the same check on a dedicated development API with `--port 8000` or
 a different loopback port. Keep the production rate limit unchanged.
 
-The check covers 25 municipalities and 1,338 tracts over 2018–25. It checks
-the map against the source files, polygon types and rings, geographic totals,
-sampled comparisons and the observation and source for every historical data point. A mismatch
-stops the check with the relevant field and area. No remote URL is accepted.
+The check covers 25 municipalities and 1,338 tracts in all nine October survey years from 2018 through 2026. It checks eight complete construction years and the absence of construction observations in 2026. It reconciles the map, comparisons, standard and extended history against the source files, polygon types, closed rings and geographic controls, including the nine published year-end differences. A mismatch names the field and area. Only loopback addresses are accepted.
 
 ## Run against an exact release
 
@@ -92,7 +89,10 @@ The command verifies selected CMHC API provenance/year cases, map/detail badges,
 historical URL-state reloads and the TRREB archive. It also checks the restored
 shoreline tract, local saved views and PDF and map PNG downloads for both
 Toronto and a Markham census tract in a temporary browser session. This
-exercises both map layers against the deployed API. It records browser errors and classifies only
+exercises both map layers against the deployed API. It checks Toronto’s raw
+and same-building rent changes, the nine-operator transit snapshot, population
+estimates against the Census count, and the exclusion of borrowed rents when
+using the tract filter in the dated copy. It records browser errors and classifies only
 explicitly justified navigation cancellations and external map limitations.
 Unexplained application/network errors fail the run, including errors observed
 during browser cleanup.
