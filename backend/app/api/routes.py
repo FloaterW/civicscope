@@ -1091,6 +1091,12 @@ def data_quality(
             ),
         }
     if metric_key is not None and metric_key in TRANSIT_METRICS:
+        if geography_type != "census_tract":
+            return {
+                "metric_status": "unavailable",
+                "label": "Census tracts only",
+                "description": "Transit access scores and nearby route counts are calculated for census tracts only.",
+            }
         return transit_data_quality()
     if metric_key in {"affordability_index", "rent_to_income_ratio", "population_growth_pct"}:
         return {

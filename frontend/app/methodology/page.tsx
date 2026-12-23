@@ -83,7 +83,7 @@ export default function Methodology() {
             <h2>Transit access</h2>
             <p>We count distinct scheduled routes with an eligible stop inside a tract or within 800 m of its boundary during the stated service week. Boarding or alighting must be permitted. The count includes on-request stops. Check the agencies included for that week.</p>
             <p>Scores scale linearly between the 10th and 90th percentiles across GTA tracts, with 0 and 100 as the limits. A zero score can include areas with a few routes. A high score describes route choice. It gives no information about walking paths, frequency or travel time.</p>
-            <p>The December 13–19, 2026 service week covers nine providers, including York Region Transit and Milton Transit. “Complete” refers to the configured feeds. It does not establish that every local operator is included. Use agency schedules to plan a trip.</p>
+            <p>The December 13–19, 2026 service week covers nine providers, including York Region Transit and Milton Transit. Burlington Transit is excluded. A zero route count means no qualifying passenger stops from the nine providers within 800 metres. Other operators may serve the area. Use agency schedules to plan a trip.</p>
             <p className="border-l-2 border-civic-line pl-4 text-sm leading-6 text-civic-muted">{attribution.metrolinx}</p>
             <p><a className={sourceLink} href={attribution.oakvilleLicense}>{attribution.oakville}</a></p>
             <p><a className={sourceLink} href={attribution.yrtLicense}>{attribution.yrt}</a></p>

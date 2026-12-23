@@ -145,6 +145,12 @@ other eleven. Each value has one corresponding source field.
 | `unabsorbed_units` | Completed, unsold homeowner and condominium dwellings at the end of December | `unabsorbed_units_source` | Extended |
 
 A missing value has a null source. A published zero keeps its source.
+On tract rows the legacy `rms_surveyed` flag describes the parent
+municipality. To check for a 2023–2026 tract survey row, look for
+`rental_universe_source` equal to `official`. For a specific rent or
+vacancy rate always check that field’s own source. CMHC can publish the
+stock count while withholding one or more rents.
+
 `allocated` on a map or comparison row means at least one count was
 allocated. It does not classify every value in that row. The older
 `availability_rate` and `turnover_rate` fields have no observations

@@ -297,6 +297,7 @@ test("transit comparisons wait for map provenance before exporting", async ({ pa
   const comparison = await downloadCsv(page, "Export CSV for comparison");
   expect(comparison).toContain("York Region Transit");
   expect(comparison).toContain("Milton Transit");
+  expect(comparison).toContain("Burlington Transit is excluded");
   expect(comparison).toContain("2026-12-13");
   expect(comparison).not.toContain("Unknown");
 });

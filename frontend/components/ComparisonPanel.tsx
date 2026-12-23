@@ -19,7 +19,7 @@ import { formatMetric, getMetricLabel } from "@/lib/api";
 import { comparisonAreaLabels, formatChartLabel } from "@/lib/chart-format";
 import { COMPARISON_BAR_COLOR } from "@/lib/colors";
 import { buildGeographyExportRows, rowsToCsv } from "@/lib/csv-export";
-import { isTransitMetric, transitAgencyNames, transitSnapshotDate } from "@/lib/transit";
+import { isTransitMetric, transitAgencyNames, transitCoverageNote, transitSnapshotDate } from "@/lib/transit";
 import attribution from "@/data/transit-attribution.json";
 import type { CompareResponse, Geography, GeographyLevel, MetricKey, TransitSnapshot } from "@/types";
 import { MetricTooltip } from "./MetricTooltip";
@@ -192,7 +192,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
     if (!comparison || (isTransit && !transitSnapshot)) return;
     const metricLabel = getMetricLabel(metric);
     const transitHeaders = isTransit
-      ? ["Transit coverage", "Included agencies", "Missing agencies", "Snapshot date", "Transit attribution"]
+      ? ["Transit coverage", "Included agencies", "Coverage notes", "Snapshot date", "Transit attribution"]
       : [];
     const rows = [[
       "Area",
@@ -222,7 +222,7 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
           ? [
               transitSnapshot?.coverage_status ?? "unknown",
               transitAgencyNames(transitSnapshot?.included_agencies),
-              transitAgencyNames(transitSnapshot?.missing_agencies),
+              transitCoverageNote(transitSnapshot),
               transitSnapshotDate(transitSnapshot),
               [attribution.metrolinx, attribution.oakville, attribution.oakvilleLicense,
                 attribution.yrt, attribution.yrtLicense, attribution.milton, attribution.miltonLicense].join(" ")
@@ -252,6 +252,9 @@ export function ComparisonPanel({ comparison, metric, geographyLevel, loading, l
           <p className="text-xs text-civic-muted">
             {getMetricLabel(metric)} across {cohortDescription}
           </p>
+          {isTransit && transitSnapshot && (
+            <p className="mt-1 text-xs text-civic-muted">{transitCoverageNote(transitSnapshot)}</p>
+          )}
           {missingCount > 0 && (
             <p className="mt-1 text-xs text-civic-muted">
               {missingCount} {missingCount === 1 ? "area is" : "areas are"} listed as Not available.

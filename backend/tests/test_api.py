@@ -106,6 +106,16 @@ def test_map_data_includes_metric_catalog_for_local_repaint(client):
     assert payload["metadata"]["transit_snapshot"]["missing_agencies"] == []
 
 
+def test_municipal_transit_is_unavailable_in_both_map_and_repaint_catalog(client):
+    for key in ("transit_score", "transit_route_count"):
+        result = client.get("/api/map-data", params={"metric": key, "type": "municipality"}).json()
+        metadata = result["metadata"]
+        assert metadata["data_quality"]["metric_status"] == "unavailable"
+        assert metadata["metric_catalog"][key]["data_quality"] == metadata["data_quality"]
+        assert result["features"]
+        assert all(feature["properties"]["value"] is None for feature in result["features"])
+
+
 def test_transit_snapshot_discloses_actual_agency_coverage(client, db_session):
     import csv
 

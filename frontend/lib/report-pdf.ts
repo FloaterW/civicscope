@@ -5,7 +5,7 @@ import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
 import { mapArtwork, png, trendArtwork } from "@/lib/report-graphics";
 import { reportData, type ReportOptions } from "@/lib/report-data";
 import { mapPeriod, metricCell, type ReportContext } from "@/lib/reporting";
-import { transitAgencyNames, transitCoverageLabel } from "@/lib/transit";
+import { transitAgencyNames, transitCoverageLabel, transitCoverageNote } from "@/lib/transit";
 import attribution from "@/data/transit-attribution.json";
 
 const ink = rgb(.09, .16, .23), teal = rgb(.03, .38, .36), muted = rgb(.27, .34, .41);
@@ -125,7 +125,7 @@ export async function createReport(context: ReportContext, options: ReportOption
       ? ["* CMHC grade D. Use the marked survey estimates with caution."] : []),
     ...(tract ? [
       ...(!map.metadata.local_only ? ["zone = CMHC survey zone   /   parent = parent municipality   /   split = estimated from a parent tract. Other estimated counts use renter-household shares."] : []),
-      `${transitCoverageLabel(snapshot)} · ${transitAgencyNames(snapshot?.included_agencies)}. Unique routes with a passenger stop within 800 m.`,
+      `${transitCoverageLabel(snapshot)} · ${transitAgencyNames(snapshot?.included_agencies)}. Unique routes with a passenger stop within 800 m. ${transitCoverageNote(snapshot)}`,
       attribution.metrolinx,
       attribution.oakville,
       attribution.yrt,

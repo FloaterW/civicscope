@@ -156,6 +156,15 @@ describe("buildGeographyExportRows", () => {
     expect(stock({ rental_universe: null, rental_universe_source: null }).slice(4)).toEqual(["Suppressed or unavailable", "unavailable"]);
   });
 
+  it("distinguishes a complete set of configured feeds from regional coverage", () => {
+    const snapshot: TransitSnapshot = { ...transitSnapshot, coverage_status: "complete", missing_agencies: [] };
+    const notes = () => buildGeographyExportRows("census_tract", metrics, undefined, undefined, snapshot)
+      .find(row => row[0] === "Transit snapshot coverage")?.[4];
+    expect(notes()).toContain("Burlington Transit is excluded");
+    snapshot.included_agencies = [...snapshot.included_agencies, { id: "burlington", name: "Burlington Transit" }];
+    expect(notes()).not.toContain("excluded");
+  });
+
   it("preserves genuine transit zeros as derived values", () => {
     const rows = buildGeographyExportRows(
       "census_tract",
@@ -173,7 +182,7 @@ describe("buildGeographyExportRows", () => {
       "partial",
       "2026-06-24",
       "Included agencies: TTC",
-      "Missing agencies: Brampton Transit",
+      "Brampton Transit and Burlington Transit are excluded. A zero route count refers only to the listed agencies.",
       "partial"
     ]);
   });

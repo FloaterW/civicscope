@@ -9,6 +9,7 @@ import type {
 } from "@/types";
 import {
   transitAgencyNames,
+  transitCoverageNote,
   transitMetricStatus,
   transitServicePeriod,
   transitSnapshotDate
@@ -269,7 +270,7 @@ export function buildGeographyExportRows(
     transitSnapshot?.coverage_status ?? "unknown",
     transitSnapshotDate(transitSnapshot),
     `Included agencies: ${transitAgencyNames(transitSnapshot?.included_agencies)}`,
-    `Missing agencies: ${transitAgencyNames(transitSnapshot?.missing_agencies)}`,
+    transitCoverageNote(transitSnapshot),
     transitSnapshot?.coverage_status ?? "unknown"
   ]);
 

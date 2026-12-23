@@ -539,7 +539,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(page.getByLabel("Census data year", { exact: true })).toHaveCount(0);
     await expect(page.getByTestId("dashboard-toolbar")).toContainText("GTFS snapshot");
     const coverage = page.getByTestId("transit-coverage-notice");
-    await expect(coverage).toContainText("All 9 configured agencies included");
+    await expect(coverage).toContainText("Schedules from 9 agencies");
     await expect(coverage).toContainText("TTC");
     await expect(coverage).toContainText("Brampton Transit");
     await expect(coverage).toContainText("UP Express");
@@ -547,7 +547,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await expect(coverage).toContainText("Milton Transit");
     await expect(coverage).toContainText("York Region Transit");
     await expect(coverage).toContainText("2026-12-13 to 2026-12-19");
-    await expect(coverage).not.toContainText("Not included");
+    await expect(coverage).toContainText("Burlington Transit is excluded");
     await expect(page.getByText(/all GTA transit agencies/i)).toHaveCount(0);
     const comparisonPanel = page.getByTestId("comparison-panel");
     await expect(comparisonPanel.getByText(/^Transit snapshot \d{4}-\d{2}-\d{2}$/)).toBeVisible();
@@ -556,6 +556,17 @@ test.describe("CivicScope dashboard regressions", () => {
     );
     await expect(comparisonPanel.getByRole("columnheader")).toHaveCount(2);
     await expect(comparisonPanel.getByRole("columnheader", { name: "Ratio" })).toHaveCount(0);
+  });
+
+  test("a zero route count in Burlington qualifies the limits of scheduled service", async ({ page }) => {
+    await blockExternalMapAssets(page);
+    await page.goto("/?level=census_tract&metric=transit_route_count&geoid=5370223.18");
+    const panel = page.getByTestId("detail-panel");
+    await expect(panel).toContainText("Burlington census tract");
+    await expect(panel.locator('[data-metric="transit_route_count"] .tabular-nums')).toHaveText(/^0(?:derived)?$/);
+    for (const id of ["transit-coverage-notice", "transit-detail-coverage", "comparison-panel"]) {
+      await expect(page.getByTestId(id)).toContainText("Burlington Transit is excluded. A zero route count refers only to the listed agencies.");
+    }
   });
 
   test("Brampton shows the calendar-filtered routes and score from the audited release", async ({ page }) => {
@@ -1616,7 +1627,7 @@ test.describe("CivicScope dashboard regressions", () => {
     await page.goto("/");
     await page.getByLabel("Map metric").selectOption("transit_score");
     await expect(page.getByTestId("transit-coverage-notice")).toContainText(
-      "All 9 configured agencies included"
+      "Schedules from 9 agencies"
     );
     await page.getByTestId("geography-search").fill("5350001.00");
     await page.getByRole("option").filter({ hasText: "5350001.00" }).click();

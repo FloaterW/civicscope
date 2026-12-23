@@ -11,6 +11,7 @@ import { selectionQuality } from "@/lib/selection-quality";
 import {
   transitAgencyNames,
   transitCoverageLabel,
+  transitCoverageNote,
   transitServicePeriod,
   transitSnapshotDate
 } from "@/lib/transit";
@@ -409,9 +410,7 @@ export function DetailPanel({ resaleView, onResaleViewChange, geography, metric,
               </p>
               <p data-testid="transit-detail-coverage" className="mt-2 text-xs leading-5 text-civic-ink">
                 {transitCoverageLabel(transitSnapshot)}. Included: {transitAgencyNames(transitSnapshot?.included_agencies)}.
-                {transitSnapshot?.missing_agencies.length
-                  ? ` Not included: ${transitAgencyNames(transitSnapshot.missing_agencies)}.`
-                  : ""} Snapshot date: {transitSnapshotDate(transitSnapshot)}.
+                {" "}{transitCoverageNote(transitSnapshot)} Snapshot date: {transitSnapshotDate(transitSnapshot)}.
               </p>
             </TopicSection>
           )}

@@ -4,7 +4,7 @@ import { buildChoroplethScale, NULL_COLOR } from "@/lib/colors";
 import { formatLegendClass } from "@/lib/legend";
 import { mapPeriod, metricCell, type ReportContext } from "@/lib/reporting";
 import { dataCopyDate, usingDataCopy } from "@/lib/data-copy";
-import { isTransitMetric, transitAgencyNames, transitCoverageLabel } from "@/lib/transit";
+import { isTransitMetric, transitAgencyNames, transitCoverageLabel, transitCoverageNote } from "@/lib/transit";
 import { isCmhcTrend, TREND_METRICS, type TrendSeries, type TrendView } from "@/lib/trend-model";
 import { cmhcMethod } from "@/lib/trends";
 import { changeLabel, periodLabel, periodWarnings, trendRows, valueLabel } from "@/components/trends/presentation";
@@ -73,7 +73,7 @@ function credits(pen: Pen, notes: string[]) {
 function mapCredits(map: MapData) {
   const { metric, data_quality, transit_snapshot } = map.metadata;
   if (isTransitMetric(metric)) {
-    return [`GTFS · ${transitCoverageLabel(transit_snapshot)} · ${transitAgencyNames(transit_snapshot?.included_agencies)}`, attribution.metrolinx, attribution.oakville, attribution.yrt, attribution.milton];
+    return [`GTFS · ${transitCoverageLabel(transit_snapshot)} · ${transitAgencyNames(transit_snapshot?.included_agencies)}. ${transitCoverageNote(transit_snapshot)}`, attribution.metrolinx, attribution.oakville, attribution.yrt, attribution.milton];
   }
   if (metric === "population_estimate") {
     return ["Statistics Canada · Table 17-10-0155-01 · Municipal population estimates on 2021 boundaries."];
