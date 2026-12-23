@@ -13,7 +13,8 @@ from etl.trreb_tables import glyph_rows, legacy_rows
 
 
 @pytest.mark.parametrize("family", ["resale", "resale_annual", "rental"])
-def test_pdf_dependency_lock_changes_invalidate_cached_extraction(monkeypatch, family):
+@pytest.mark.parametrize("source", ["trreb-runner-requirements.txt", "trreb_pdf.py"])
+def test_pdf_reader_changes_invalidate_cached_extraction(monkeypatch, family, source):
     from etl.trreb_parser_version import parser_version
 
     previous = parser_version(family)
@@ -21,7 +22,7 @@ def test_pdf_dependency_lock_changes_invalidate_cached_extraction(monkeypatch, f
 
     def changed(path):
         data = read(path)
-        return data + b"\n# new reader pins" if path.name == "trreb-runner-requirements.txt" else data
+        return data + b"\n# updated reader" if path.name == source else data
 
     monkeypatch.setattr(Path, "read_bytes", changed)
     assert parser_version(family) != previous

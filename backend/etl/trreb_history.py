@@ -33,8 +33,8 @@ def resale_page(page, period):
                   and abs(c['x0'] - 96.581) < 0.1 and abs(c['top'] - 80.738) < 0.1]
         if len(starts) != 1:
             raise ValueError('Unrecognized May 2022 layered export')
-        retained = {id(c) for c in page.chars[starts[0]:]}
-        page = page.filter(lambda obj: obj.get('object_type') != 'char' or id(obj) in retained)
+        from dataclasses import replace
+        page = replace(page, chars=page.chars[starts[0]:])
     text = page.extract_text() or ''
     label = datetime.strptime(period, '%Y-%m').strftime('%B %Y').upper()
     if (page.width, page.height) == (1650, 1290):
@@ -85,12 +85,9 @@ def resale_page(page, period):
 
 
 def parse_resale(path, period):
-    import pdfplumber
-    with pdfplumber.open(path) as document:
-        if len(document.pages) < 3:
-            raise ValueError('Missing summary page')
-        # Page 3 is a reviewed contract, never fall back to a YTD or type table.
-        return resale_page(document.pages[2], period), 3
+    from .trreb_pdf import report_page
+    # Page 3 is a reviewed contract, never fall back to a YTD or type table.
+    return resale_page(report_page(path, 3), period), 3
 
 
 def connect(path):

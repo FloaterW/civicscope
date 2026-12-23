@@ -110,23 +110,25 @@ def extract_page(page, period, *, collect_total_issues=False):
 
 
 def build_candidate(pdf, period, source_url):
-    import pdfplumber  # Optional pilot dependency, not required by the API.
+    if __package__:
+        from .trreb_pdf import report_pages
+    else:  # The original pilot also runs as a standalone script.
+        from trreb_pdf import report_pages
     url = urlparse(source_url)
     if url.scheme != 'https' or url.hostname not in {'trreb.ca', 'public.trreb.ca', 'www.trreb.ca'} or url.username or url.password:
         raise ValueError('Expected an official HTTPS TRREB source URL')
     if not re.fullmatch(r'20\d{2}-(?:0[1-9]|1[0-2])', period):
         raise ValueError('Expected YYYY-MM')
-    with pdfplumber.open(pdf) as document:
-        matches = []
-        for i, page in enumerate(document.pages):
-            heading = page.crop((0, 0, page.width, min(75, page.height))).extract_text() or ''
-            label = datetime.strptime(period, '%Y-%m').strftime('%B %Y')
-            if f'All Home Types, {label}' in heading and 'SUMMARY OF EXISTING HOME TRANSACTIONS' in heading and 'ALL TRREB AREAS' in heading:
-                matches.append((i + 1, page))
-        if len(matches) != 1:
-            raise ValueError('Expected exactly one monthly summary; refusing YTD or ambiguous tables')
-        page_number, page = matches[0]
-        rows = extract_page(page, period)
+    matches = []
+    label = datetime.strptime(period, '%Y-%m').strftime('%B %Y')
+    for index, page in enumerate(report_pages(pdf), start=1):
+        heading = page.crop((0, 0, page.width, min(75, page.height))).extract_text()
+        if f'All Home Types, {label}' in heading and 'SUMMARY OF EXISTING HOME TRANSACTIONS' in heading and 'ALL TRREB AREAS' in heading:
+            matches.append((index, page))
+    if len(matches) != 1:
+        raise ValueError('Expected exactly one monthly summary; refusing YTD or ambiguous tables')
+    page_number, page = matches[0]
+    rows = extract_page(page, period)
     return {'schema_version': 1, 'status': 'staging_only', 'public_display_enabled': False,
             'public_export_enabled': False, 'permission': 'user_reports_written_permission; conditions_unreviewed',
             'source_url': source_url, 'source_sha256': hashlib.sha256(pdf.read_bytes()).hexdigest(),
