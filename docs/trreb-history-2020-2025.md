@@ -173,7 +173,7 @@ off. See [production operations](trreb-production-operations.md).
 
 ## Reproduction
 
-Use the [pinned PDF readers](../backend/etl/trreb-runner-requirements.txt)
+Use the [pinned PDF reader](../backend/requirements-trreb.txt)
 with Python 3.12 on Linux. Run these commands from the repository root.
 
 ```text

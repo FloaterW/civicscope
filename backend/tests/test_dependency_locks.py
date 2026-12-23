@@ -57,7 +57,7 @@ def test_update_proposals_target_all_installed_locks_including_dated_pdf_release
 
     for name in ("requirements.in", "requirements-dev.in"):
         assert not scanned(name), "A host-only pip-compile pass loses the Windows dependency markers"
-    for name in ("requirements.txt", "requirements-dev.txt", "etl/trreb-runner-requirements.txt"):
+    for name in ("requirements.txt", "requirements-dev.txt", "requirements-trreb.txt"):
         assert scanned(name)
         lines = (root / "backend" / name).read_text(encoding="utf-8").splitlines()
         assert not any(line.startswith(("-r ", "-c ", "--requirement ", "--constraint ")) for line in lines)
@@ -71,8 +71,26 @@ def test_update_proposals_target_all_installed_locks_including_dated_pdf_release
     assert "major" in readers.get("update-types", ["major"]), "pdfminer.six uses date-based releases"
 
 
+def test_reader_lock_is_shared_by_report_checks_and_security_scan():
+    root = Path(__file__).resolve().parents[2]
+    lock = root / "backend" / "requirements-trreb.txt"
+    assert lock.is_file()
+    # Overlapping directory scans can retain an older inventory of the same reader.
+    assert not list((root / "backend" / "etl").glob("*requirements*.txt"))
+    for name, job, expected in (("trreb-candidates", "compare", 1), ("dependency-security", "backend", 2)):
+        workflow = root / ".github" / "workflows" / f"{name}.yml"
+        steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"][job]["steps"]
+        references = []
+        for step in steps:
+            directory = root / step.get("working-directory", ".")
+            for line in step.get("run", "").splitlines():
+                if " -r " in line and "trreb" in line:
+                    references.append(directory / line.split(" -r ")[1].strip())
+        assert references == [lock] * expected
+
+
 def test_optional_trreb_reader_has_no_image_stack():
-    lock = Path(__file__).resolve().parents[1] / "etl" / "trreb-runner-requirements.txt"
+    lock = Path(__file__).resolve().parents[1] / "requirements-trreb.txt"
     names = {row.split("==")[0].lower() for row in lock.read_text().splitlines() if "==" in row}
     assert "pdfminer.six" in names
     assert names.isdisjoint({"pdfplumber", "pillow", "pypdfium2"})

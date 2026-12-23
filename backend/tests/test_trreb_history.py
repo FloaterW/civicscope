@@ -13,7 +13,7 @@ from etl.trreb_tables import glyph_rows, legacy_rows
 
 
 @pytest.mark.parametrize("family", ["resale", "resale_annual", "rental"])
-@pytest.mark.parametrize("source", ["trreb-runner-requirements.txt", "trreb_pdf.py"])
+@pytest.mark.parametrize("source", ["requirements-trreb.txt", "trreb_pdf.py"])
 def test_pdf_reader_changes_invalidate_cached_extraction(monkeypatch, family, source):
     from etl.trreb_parser_version import parser_version
 

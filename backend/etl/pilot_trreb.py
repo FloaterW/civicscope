@@ -1,6 +1,6 @@
 """Staging-only Market Watch parser. Never writes production data.
 
-Use the PDF reader pinned in trreb-runner-requirements.txt. Layout contract: landscape
+Use the PDF reader pinned in backend/requirements-trreb.txt. Layout contract: landscape
 2026 all-home-types monthly summary. Unknown layouts fail closed.
 """
 import argparse

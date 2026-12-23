@@ -1,6 +1,6 @@
 # Backend dependency locks
 
-Production and CI use CPython 3.12. Both committed locks must include dependencies
+Production and CI use CPython 3.12. The runtime and development locks must include dependencies
 for Linux deployment and Windows development. Uvicorn's `standard` extra requires
 `uvloop` on CPython Linux, even though Windows does not install it. A Windows-only
 `pip-compile` run omits that dependency; a passing base-version check or `pip check`
@@ -11,7 +11,9 @@ The canonical pairs are `requirements.in` / `requirements.txt` and
 hashed locks. The development compiler input includes the runtime lock as a
 constraint. `backend/.python-version` declares the supported Python 3.12 series.
 The optional Linux PDF extractor uses a third, independent hashed lock in
-`backend/etl/trreb-runner-requirements.txt`.
+`backend/requirements-trreb.txt`. Keep all three files in `backend/` so the
+same GitHub scan and cache key cover them. When the reader lived in `etl/`,
+the parent and child scans could report different versions of the same file.
 
 Generate portable hash locks using **uv 0.13.7**, installed in a separate tooling
 environment. From the repository root:
@@ -70,7 +72,7 @@ Use a clean CPython 3.12 Linux x86-64 environment to check the optional
 reader. From `backend`, run
 
 ```sh
-python -m pip install --only-binary=:all: --require-hashes -r etl/trreb-runner-requirements.txt
+python -m pip install --only-binary=:all: --require-hashes -r requirements-trreb.txt
 python -m unittest discover -s tests -p test_trreb_pdf.py -v
 ```
 

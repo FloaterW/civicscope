@@ -85,7 +85,7 @@ versions. A revised file is recorded independently. Missing or superseded
 files might require the earlier private cache to reproduce a selected vintage.
 
 For a complete reconstruction, use an isolated environment with the backend
-dependencies and the [locked PDF readers](../backend/etl/trreb-runner-requirements.txt)
+dependencies and the [locked PDF reader](../backend/requirements-trreb.txt)
 on Linux with Python 3.12. Pick a fresh output directory.
 
 ```sh
