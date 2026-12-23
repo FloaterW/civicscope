@@ -60,33 +60,28 @@ The app tracks where every value comes from instead of silently filling gaps:
 
 ## Screenshots
 
-Demo video:
+[Watch the dashboard walkthrough](docs/demo/civicscope-demo.webm) or [open the October 2026 rental map](https://civicscope-gold.vercel.app/?level=census_tract&metric=average_rent_total&year=2026&geoid=5350004.00&scope=local).
 
-[CivicScope demo walkthrough](docs/demo/civicscope-demo.webm)
+**Show selected geography only** keeps direct CMHC average rents for 197 of 1,338 tracts. The other tracts appear in grey. Clear the filter to see wider-area figures where available.
 
-Overview dashboard with GTA municipal rent burden:
+![Toronto tract 0004.00 with an October 2026 average rent of $1,502 and the direct observation filter enabled](docs/screenshots/direct-tract-rents.png)
 
-![CivicScope overview dashboard](docs/screenshots/overview-dashboard.png)
-
-Selected municipality drilldown:
+<details>
+<summary>View the municipal profile, reports, population growth, census tracts and mobile layout</summary>
 
 ![Selected Toronto municipality](docs/screenshots/selected-toronto.png)
 
 ![Area report options](docs/screenshots/area-report.png)
 
-### Population growth
-
 ![Population growth metric view](docs/screenshots/population-growth.png)
-
-Census tract map layer:
 
 ![Census tract map layer](docs/screenshots/census-tracts.png)
 
-Responsive mobile overview:
-
 ![CivicScope mobile overview](docs/screenshots/mobile-overview.png)
 
-Regenerate screenshots from the running app:
+</details>
+
+To regenerate the screenshots from the running app, use the following commands.
 
 ```bash
 cd frontend
