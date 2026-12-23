@@ -28,6 +28,6 @@ jobs:
         working-directory: backend
         run: |
           python -m etl.trreb_candidates verify
-          python -m pip install --only-binary=:all: --require-hashes -r etl/trreb-runner-requirements.txt
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-trreb.txt
           python -m unittest discover -s tests -p test_trreb_pdf.py
           python -m etl.trreb_candidates scan --inspect --summary "$GITHUB_STEP_SUMMARY"

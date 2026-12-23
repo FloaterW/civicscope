@@ -36,14 +36,14 @@ jobs:
       - name: Resolve the complete hashed PDF reader environment on Linux
         run: >-
           python -m pip install --dry-run --ignore-installed --only-binary=:all:
-          --require-hashes -r backend/etl/trreb-runner-requirements.txt
+          --require-hashes -r backend/requirements-trreb.txt
       - name: Audit runtime and development locks
         working-directory: backend
         run: |
           python scripts/check_dependency_locks.py
           pip-audit --require-hashes -r requirements.txt
           pip-audit --require-hashes -r requirements-dev.txt
-          pip-audit --require-hashes --disable-pip -r etl/trreb-runner-requirements.txt
+          pip-audit --require-hashes --disable-pip -r requirements-trreb.txt
 
   frontend-audit:
     name: Audit frontend dependency vulnerabilities
